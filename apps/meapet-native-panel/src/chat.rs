@@ -21,6 +21,15 @@ fn compact_request(text: &str) -> bool {
     text.trim() == "/compact"
 }
 
+fn truncate_window_title(title: &str, max_chars: usize) -> String {
+    if title.chars().count() <= max_chars {
+        title.to_owned()
+    } else {
+        let kept: String = title.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{kept}…")
+    }
+}
+
 // UTF-16 comes from the compatibility protocol. Reject split surrogate pairs.
 fn material(text: &str, range: &Value) -> Option<String> {
     let [a, b] = range.as_array()?.as_slice() else {
@@ -149,7 +158,6 @@ struct Compact {
     version: u64,
 }
 
-#[derive(Default)]
 pub struct Screen {
     rows: Vec<Row>,
     active: String,
@@ -189,8 +197,65 @@ pub struct Screen {
     voice_guide: bool,
     watch_open: bool,
     watch_busy: bool,
+    watch_scope: String,
+    watch_window: String,
+    watch_windows: Vec<(String, u32, u32)>,
+    watch_windows_loading: bool,
+    watch_windows_error: Option<String>,
     watcher_saving: bool,
     config_cache: Option<Value>,
+}
+
+impl Default for Screen {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            active: String::new(),
+            pending: None,
+            recovery: VecDeque::new(),
+            recovery_hidden: false,
+            files: Vec::new(),
+            matches: Match::default(),
+            qq_reading: false,
+            qq_checked: None,
+            version: 0,
+            match_version: 0,
+            timeline: 0,
+            focus: String::new(),
+            revision: 0,
+            history_rev: 0,
+            serial: 0,
+            compact: None,
+            status: Value::Null,
+            once: Value::Null,
+            choosing: false,
+            route_tree: crate::model_tree::Tree::default(),
+            route_draft: None,
+            saving: false,
+            failed: false,
+            cancel_queued: false,
+            voice_state: String::new(),
+            voice_detail: String::new(),
+            voice_enabled: false,
+            voice_mode: String::new(),
+            ptt_hotkey: String::new(),
+            kws_enabled: false,
+            vision_enabled: false,
+            watcher_enabled: false,
+            watcher_idle_only: false,
+            voice_pending: false,
+            voice_guide: false,
+            watch_open: false,
+            watch_busy: false,
+            watch_scope: "full_screen".into(),
+            watch_window: String::new(),
+            watch_windows: Vec::new(),
+            watch_windows_loading: false,
+            watch_windows_error: None,
+            watcher_saving: false,
+            config_cache: None,
+        }
+    }
 }
 
 impl Screen {
@@ -267,6 +332,11 @@ impl Screen {
     fn refresh_controls(&mut self, cx: &mut Ctx) {
         cx.request("chat.state", PanelCommand::GetState);
         cx.request("chat.cfg", PanelCommand::GetConfig);
+    }
+    fn request_watch_windows(&mut self, cx: &mut Ctx) {
+        self.watch_windows_loading = true;
+        self.watch_windows_error = None;
+        cx.request("chat.watch.windows", PanelCommand::ListWindows);
     }
     fn apply_state(&mut self, v: &Value) {
         let st = if v["state"].is_object() {
@@ -870,6 +940,56 @@ impl Screen {
             cx.redraw();
             return;
         }
+        if tag == "chat.watch.windows" {
+            self.watch_windows_loading = false;
+            match result {
+                Ok(v) => {
+                    self.watch_windows_error = None;
+                    let mut windows: Vec<(String, u32, u32)> = Vec::new();
+                    for item in array(v, "windows") {
+                        let title = s(item, "title");
+                        if title.trim().is_empty()
+                            || windows
+                                .iter()
+                                .any(|(existing, _, _)| existing.as_str() == title)
+                        {
+                            continue;
+                        }
+                        let width = item["width"]
+                            .as_u64()
+                            .and_then(|n| u32::try_from(n).ok())
+                            .unwrap_or(0);
+                        let height = item["height"]
+                            .as_u64()
+                            .and_then(|n| u32::try_from(n).ok())
+                            .unwrap_or(0);
+                        windows.push((title.to_owned(), width, height));
+                        if windows.len() >= 32 {
+                            break;
+                        }
+                    }
+                    self.watch_windows = windows;
+                    if self.watch_window.is_empty()
+                        || !self
+                            .watch_windows
+                            .iter()
+                            .any(|(title, _, _)| title.as_str() == self.watch_window.as_str())
+                    {
+                        self.watch_window = self
+                            .watch_windows
+                            .first()
+                            .map(|(title, _, _)| title.clone())
+                            .unwrap_or_default();
+                        cx.reset("chat.watch.window");
+                    }
+                }
+                Err(message) => {
+                    self.watch_windows_error = Some(message.clone());
+                }
+            }
+            cx.redraw();
+            return;
+        }
         if tag == "chat.watch.now" {
             self.watch_busy = false;
             match result {
@@ -1154,6 +1274,7 @@ impl Screen {
                     self.voice_guide = false;
                     self.choosing = false;
                     self.refresh_controls(cx);
+                    self.request_watch_windows(cx);
                     cx.redraw();
                     cx.bottom();
                 } else {
@@ -1164,18 +1285,53 @@ impl Screen {
                 self.watch_open = false;
                 cx.redraw();
             }
+            "chat.watch.scope" => {
+                let scope = cx.get("chat.watch.scope");
+                self.watch_scope = if scope == "application" {
+                    "application".into()
+                } else {
+                    "full_screen".into()
+                };
+                if self.watch_scope == "application"
+                    && self.watch_windows.is_empty()
+                    && !self.watch_windows_loading
+                {
+                    self.request_watch_windows(cx);
+                }
+                cx.redraw();
+            }
+            "chat.watch.window" => {
+                self.watch_window = cx.get("chat.watch.window");
+                cx.redraw();
+            }
+            "chat.watch.refresh_windows" => {
+                if self.watch_windows_loading {
+                    return;
+                }
+                self.request_watch_windows(cx);
+                cx.redraw();
+            }
             "chat.watch.now" => {
                 if self.watch_busy {
                     return;
                 }
+                let (scope, application) = if self.watch_scope == "application" {
+                    if self.watch_window.trim().is_empty() {
+                        cx.status("请先选择一个可见窗口。");
+                        return;
+                    }
+                    (
+                        Some("application".to_owned()),
+                        Some(self.watch_window.clone()),
+                    )
+                } else {
+                    (None, None)
+                };
                 self.watch_busy = true;
                 self.watch_open = false;
                 cx.request(
                     "chat.watch.now",
-                    PanelCommand::TriggerWatchNow {
-                        scope: None,
-                        application: None,
-                    },
+                    PanelCommand::TriggerWatchNow { scope, application },
                 );
                 cx.status("正在请求单次屏幕观察确认…");
                 cx.redraw();
@@ -1414,27 +1570,58 @@ impl Page for Screen {
             if !self.voice_detail.is_empty() {
                 ui.muted(&self.voice_detail);
             }
-            ui.actions(&[
-                (
-                    "chat.watch.now",
-                    if self.watch_busy {
-                        "正在看屏…"
-                    } else {
-                        "立即看屏（单次确认）"
-                    },
-                ),
-                (
-                    "chat.watcher.toggle",
-                    if self.watcher_saving {
-                        "保存中…"
-                    } else if self.watcher_enabled {
-                        "暂停自动观察"
-                    } else {
-                        "开启自动观察"
-                    },
-                ),
-                ("chat.watch.settings", "隐私与看屏设置"),
-            ]);
+            ui.select(
+                "chat.watch.scope",
+                "观察范围",
+                &self.watch_scope,
+                &[("full_screen", "整个屏幕"), ("application", "指定窗口")],
+            );
+            if self.watch_scope == "application" {
+                if self.watch_windows_loading {
+                    ui.muted("正在读取当前可见窗口…");
+                } else if let Some(err) = &self.watch_windows_error {
+                    ui.warn(err);
+                } else if self.watch_windows.is_empty() {
+                    ui.muted("暂未检测到可截取的可见窗口，可点「刷新窗口」重试。");
+                } else {
+                    let labels: Vec<(&str, String)> = self
+                        .watch_windows
+                        .iter()
+                        .map(|(title, w, h)| {
+                            let short = truncate_window_title(title, 40);
+                            (title.as_str(), format!("{short} ({w}×{h})"))
+                        })
+                        .collect();
+                    let opts: Vec<(&str, &str)> = labels
+                        .iter()
+                        .map(|(id, label)| (*id, label.as_str()))
+                        .collect();
+                    ui.select("chat.watch.window", "目标窗口", &self.watch_window, &opts);
+                }
+            }
+            let mut actions = vec![(
+                "chat.watch.now",
+                if self.watch_busy {
+                    "正在看屏…"
+                } else {
+                    "立即看屏（单次确认）"
+                },
+            )];
+            if self.watch_scope == "application" {
+                actions.push(("chat.watch.refresh_windows", "刷新窗口"));
+            }
+            actions.push((
+                "chat.watcher.toggle",
+                if self.watcher_saving {
+                    "保存中…"
+                } else if self.watcher_enabled {
+                    "暂停自动观察"
+                } else {
+                    "开启自动观察"
+                },
+            ));
+            actions.push(("chat.watch.settings", "隐私与看屏设置"));
+            ui.actions(&actions);
             ui.card_end();
         }
         if !self.recovery.is_empty() {
@@ -2555,5 +2742,135 @@ mod tests {
             Effect::Request(tag, PanelCommand::TriggerWatchNow { scope: None, application: None })
                 if tag == "chat.watch.now"
         )));
+    }
+
+    #[test]
+    fn watch_card_lists_windows_and_dispatches_application_scope_trigger() {
+        let (mut chat, mut cx) = (Screen::default(), Ctx::default());
+        assert_eq!(chat.watch_scope, "full_screen");
+
+        action(&mut chat, &mut cx, "chat.watch");
+        assert!(chat.watch_windows_loading);
+        assert!(cx.effects.iter().any(|e| matches!(
+            e,
+            Effect::Request(tag, PanelCommand::ListWindows) if tag == "chat.watch.windows"
+        )));
+
+        let long_title =
+            "Very Long Application Window Title That Exceeds Forty Characters For Truncation";
+        chat.on(
+            &Event::Reply(
+                "chat.watch.windows".into(),
+                Ok(json!({
+                    "windows": [
+                        { "title": "", "width": 100, "height": 100 },
+                        { "title": "   ", "width": 100, "height": 100 },
+                        { "title": "Mea Studio", "width": 1280, "height": 720 },
+                        { "title": "Mea Studio", "width": 800, "height": 600 },
+                        { "title": long_title, "width": 1920, "height": 1080 }
+                    ]
+                })),
+            ),
+            &mut cx,
+        );
+        assert!(!chat.watch_windows_loading);
+        assert_eq!(chat.watch_windows.len(), 2);
+        assert_eq!(chat.watch_window, "Mea Studio");
+
+        cx.set("chat.watch.scope", "application");
+        action(&mut chat, &mut cx, "chat.watch.scope");
+        let ui = render(&chat);
+        assert!(ui.rows.iter().any(|n| matches!(
+            n,
+            Node::Select(k, _, sel, _, false) if k == "chat.watch.scope" && sel == "application"
+        )));
+        assert!(ui.rows.iter().any(|n| matches!(
+            n,
+            Node::Select(k, _, sel, items, false)
+                if k == "chat.watch.window"
+                    && sel == "Mea Studio"
+                    && items.iter().any(|(id, label)| id == long_title
+                        && label.contains('…')
+                        && label.ends_with("(1920×1080)"))
+        )));
+        assert!(ui.rows.iter().any(|n| matches!(
+            n,
+            Node::Actions(keys, _)
+                if keys.iter().any(|(k, l)| k == "chat.watch.refresh_windows" && l == "刷新窗口")
+        )));
+
+        cx.set("chat.watch.window", long_title);
+        action(&mut chat, &mut cx, "chat.watch.window");
+        assert_eq!(chat.watch_window, long_title);
+
+        cx.effects.clear();
+        action(&mut chat, &mut cx, "chat.watch.now");
+        assert!(chat.watch_busy);
+        assert!(!chat.watch_open);
+        assert!(cx.effects.iter().any(|e| matches!(
+            e,
+            Effect::Request(
+                tag,
+                PanelCommand::TriggerWatchNow {
+                    scope: Some(scope),
+                    application: Some(app),
+                }
+            ) if tag == "chat.watch.now" && scope == "application" && app == long_title
+        )));
+    }
+
+    #[test]
+    fn watch_application_scope_blocks_trigger_without_selected_window() {
+        let (mut chat, mut cx) = (Screen::default(), Ctx::default());
+        action(&mut chat, &mut cx, "chat.watch");
+        chat.on(
+            &Event::Reply("chat.watch.windows".into(), Ok(json!({ "windows": [] }))),
+            &mut cx,
+        );
+        assert!(chat.watch_windows.is_empty());
+        assert!(chat.watch_window.is_empty());
+
+        cx.effects.clear();
+        cx.set("chat.watch.scope", "application");
+        action(&mut chat, &mut cx, "chat.watch.scope");
+        assert!(cx.effects.iter().any(|e| matches!(
+            e,
+            Effect::Request(tag, PanelCommand::ListWindows) if tag == "chat.watch.windows"
+        )));
+        chat.on(
+            &Event::Reply("chat.watch.windows".into(), Err("窗口枚举失败".into())),
+            &mut cx,
+        );
+        let ui = render(&chat);
+        assert!(ui.rows.iter().any(|n| matches!(
+            n,
+            Node::Label(Tone::Warning, msg) if msg == "窗口枚举失败"
+        )));
+
+        cx.effects.clear();
+        action(&mut chat, &mut cx, "chat.watch.now");
+        assert!(!chat.watch_busy);
+        assert!(chat.watch_open);
+        assert_eq!(cx.message, "请先选择一个可见窗口。");
+        assert!(!cx
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Request(_, PanelCommand::TriggerWatchNow { .. }))));
+
+        cx.effects.clear();
+        action(&mut chat, &mut cx, "chat.watch.refresh_windows");
+        action(&mut chat, &mut cx, "chat.watch.refresh_windows");
+        assert!(chat.watch_windows_loading);
+        assert!(chat.watch_windows_error.is_none());
+        assert_eq!(
+            cx.effects
+                .iter()
+                .filter(|e| matches!(
+                    e,
+                    Effect::Request(tag, PanelCommand::ListWindows) if tag == "chat.watch.windows"
+                ))
+                .count(),
+            1
+        );
     }
 }

@@ -1,4 +1,14 @@
-# MeaPet Rust 交接 · 2026-12-31
+# MeaPet Rust 交接 · 2027-01-01
+
+## 1 月 1 日（凌晨）· 原生面板补齐后端操控能力、CI/StaticCrt 发版闭环
+
+- **CI 与免依赖发版流水线闭环**：[`.github/workflows/release.yml`](.github/workflows/release.yml) 正式启用 `-StaticCrt` 与 PE 导入表静态门禁（云端干跑 `#53001791088` 7m18s 全绿，4 个可执行文件零 `VCRUNTIME140.dll` 依赖）；[`.github/workflows/ci.yml`](.github/workflows/ci.yml) Windows 作业接入 [`scripts/test-skills.ps1`](scripts/test-skills.ps1)（隔离 `meapet-skill-worker` + 合成 CLI 监管 35 项集成测试，云端 CI `#53003140534` 三路全绿）；同步修复 `crates/meapet-pet-window/src/live2d_host.rs` 在 Rust 1.97 `--features live2d` 下的 `clippy::manual_is_multiple_of` 告警。
+- **原生面板补齐 4 组后端现成 IPC 能力（`apps/meapet-native-panel`）**：
+  - **诊断页实时连通性与试听（`doctor.rs`）**：接入 `PanelCommand::TestConnectivity`（`direct` / `agent` / `tts` / `tts_audition` / `vision`），防并发重复点击，展示合成耗时/音频时长/播放状态与脱敏失败摘要，严守诊断页隐私红线。
+  - **对话页看屏目标窗口选择（`chat.rs`）**：在「屏幕观察与语音状态」卡片接入 `PanelCommand::ListWindows`，支持「整个屏幕 / 指定窗口」切换、窗口尺寸展示、手动刷新与空目标保护，向宿主派发 `TriggerWatchNow { scope: Some("application"), application }`。
+  - **设置 → 语音与听写（`settings.rs` + `settings/live.rs`）**：接入 `TestConnectivity`（语音合成检测 + 试听）、`ListInputDevices`（麦克风枚举下拉选择并安全落盘 `/voice_input/input_device_name`、保留未枚举到的已保存设备名并清理旧版 `input_device_index`）及 `ListVoicePacks`（本机离线语音包扫描与就绪/缺件展示）。
+  - **设置 → 外观与互动实时桌宠操控（`settings/live.rs`）**：新增「实时桌宠操控（立即生效）」卡片，接入 `GetState`、`SetStandbyClickThrough`、`SetVolume`（步进/静音恢复）、`UpdatePetDisplay`（立绘比例与 Live2D 缩放/偏移微调，内置异步 `CommandAck` 防回弹与失败回滚）、`GetLive2dPreview`、`SetExpression` 与 `TriggerMotion`。
+- **测试覆盖**：`apps/meapet-native-panel` 增至 **155/155** 项单测通过（含新增 10 项逻辑单测与 `native/layout.rs` 的 5 DPI × 7 宽度 × 深浅主题 Win32 Memory-DC 零重叠/零重键布局回归）。
 
 ## 12 月 31 日（晚）· 原生面板语音/看屏入口、HiDPI 气泡、实用技能模板与免依赖测试包
 

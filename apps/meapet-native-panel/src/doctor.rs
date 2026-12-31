@@ -31,6 +31,140 @@ pub struct Screen {
     impact: &'static str,
     core: Vec<Check>,
     options: Vec<Check>,
+    probe_busy: Option<&'static str>,
+    probe_result: Option<(bool, String)>,
+}
+
+const PROBE_ACTIONS: &[(&str, &str)] = &[
+    ("probe.direct", "测直连模型"),
+    ("probe.agent", "测智能体"),
+    ("probe.tts", "测语音合成"),
+    ("probe.tts_audition", "试听朗读"),
+    ("probe.vision", "测看屏通道"),
+];
+
+fn probe_target(key: &str) -> Option<&'static str> {
+    match key {
+        "probe.direct" => Some("direct"),
+        "probe.agent" => Some("agent"),
+        "probe.tts" => Some("tts"),
+        "probe.tts_audition" => Some("tts_audition"),
+        "probe.vision" => Some("vision"),
+        _ => None,
+    }
+}
+
+fn probe_label(target: &str) -> &'static str {
+    match target {
+        "direct" => "直连模型",
+        "agent" => "外部智能体",
+        "tts" => "语音合成",
+        "tts_audition" => "朗读试听",
+        "vision" => "看屏通道",
+        _ => "连通性",
+    }
+}
+
+fn probe_busy_label(target: &str) -> &'static str {
+    match target {
+        "direct" => "正在检测直连模型连通性…",
+        "agent" => "正在检测外部智能体连接…",
+        "tts" => "正在检测语音合成…",
+        "tts_audition" => "正在试听当前朗读…",
+        "vision" => "正在检测看屏通道…",
+        _ => "正在检测连通性…",
+    }
+}
+
+fn sanitize_probe_error(msg: &str) -> &str {
+    const FALLBACK: &str = "请检查对应设置与服务状态。";
+    let trimmed = msg.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > 200
+        || trimmed.chars().any(char::is_control)
+        || lower.contains("http://")
+        || lower.contains("https://")
+        || trimmed.contains(":\\")
+        || trimmed.contains(['/', '\\', '{', '}'])
+        || [
+            "bearer ",
+            "api_key",
+            "password",
+            "sk-",
+            "token=",
+            "apikey",
+            "authorization:",
+        ]
+        .iter()
+        .any(|k| lower.contains(k))
+    {
+        FALLBACK
+    } else {
+        trimmed
+    }
+}
+
+fn format_tts_metrics(payload: &Value) -> String {
+    match (
+        payload["duration_ms"].as_u64(),
+        payload["synthesis_ms"].as_u64(),
+    ) {
+        (Some(duration), Some(synthesis)) => {
+            format!("（音频 {duration} ms，合成耗时 {synthesis} ms）")
+        }
+        (Some(duration), None) => format!("（音频 {duration} ms）"),
+        (None, Some(synthesis)) => format!("（合成耗时 {synthesis} ms）"),
+        (None, None) => String::new(),
+    }
+}
+
+fn format_probe_result(target: &str, outcome: &Result<Value, String>) -> (bool, String) {
+    match outcome {
+        Ok(payload) if payload.get("ok").and_then(Value::as_bool) == Some(false) => {
+            let msg = payload.get("message").and_then(Value::as_str).unwrap_or("");
+            (
+                false,
+                format!(
+                    "{}检测未通过：{}",
+                    probe_label(target),
+                    sanitize_probe_error(msg)
+                ),
+            )
+        }
+        Ok(payload) => {
+            let summary = match target {
+                "direct" => "直连模型连通性检测通过。".into(),
+                "agent" => "外部智能体连接正常。".into(),
+                "tts" => format!("语音合成检测通过{}。", format_tts_metrics(payload)),
+                "tts_audition" => {
+                    let metrics = format_tts_metrics(payload);
+                    if payload["played"].as_bool() == Some(false) {
+                        format!("朗读试听已完成，但未实际播放音频{metrics}。")
+                    } else {
+                        format!("朗读试听已完成{metrics}。")
+                    }
+                }
+                "vision" => match payload["status"]["state"].as_str() {
+                    Some("ready") => "看屏通道已就绪。",
+                    Some("disabled") => "看屏功能当前未开启。",
+                    Some("blocked") => "看屏通道受当前设置限制。",
+                    _ => "看屏通道检测通过。",
+                }
+                .into(),
+                _ => "连通性检测通过。".into(),
+            };
+            (true, summary)
+        }
+        Err(msg) => (
+            false,
+            format!(
+                "{}检测未通过：{}",
+                probe_label(target),
+                sanitize_probe_error(msg)
+            ),
+        ),
+    }
 }
 
 fn speech(report: &Value, output: bool) -> (&'static str, &'static str) {
@@ -256,6 +390,24 @@ impl Screen {
             "控制设置",
         );
     }
+
+    fn render_probes(&self, ui: &mut Ui) {
+        ui.divider();
+        ui.heading("实时连通性与试听");
+        ui.muted("按需发起单次连通性检查或语音试听，不会改动已保存的配置。");
+        if let Some(target) = self.probe_busy {
+            ui.progress(probe_busy_label(target));
+        } else {
+            ui.actions(PROBE_ACTIONS);
+        }
+        if let Some((ok, summary)) = &self.probe_result {
+            if *ok {
+                ui.text(summary);
+            } else {
+                ui.warn(summary);
+            }
+        }
+    }
 }
 
 impl Page for Screen {
@@ -298,18 +450,24 @@ impl Page for Screen {
                 item.show(ui);
             }
         }
+        self.render_probes(ui);
     }
     fn on(&mut self, event: &Event, cx: &mut Ctx) {
         match event {
             Event::Open(_) => self.refresh(cx),
-            Event::Reply(tag, result)
-                if tag == &format!("report_{}", self.generation) && self.pending =>
-            {
-                self.pending = false;
-                if let Ok(data) = result {
-                    if data.is_object() {
-                        self.read(data);
+            Event::Reply(tag, result) => {
+                if self.pending && *tag == format!("report_{}", self.generation) {
+                    self.pending = false;
+                    if let Ok(data) = result {
+                        if data.is_object() {
+                            self.read(data);
+                        }
                     }
+                } else if let Some(target) = tag.strip_prefix("probe.") {
+                    self.probe_busy = None;
+                    self.probe_result = Some(format_probe_result(target, result));
+                } else {
+                    return;
                 }
             }
             Event::Action(key) => match key.as_str() {
@@ -320,7 +478,22 @@ impl Page for Screen {
                 "privacy" | "vision" | "watcher" => return cx.go("settings", "privacy"),
                 "messages" => return cx.go("settings", "messages"),
                 "control" => return cx.go("settings", "tools"),
-                _ => return,
+                other => {
+                    let Some(target) = probe_target(other) else {
+                        return;
+                    };
+                    if self.probe_busy.is_some() {
+                        return;
+                    }
+                    self.probe_busy = Some(target);
+                    self.probe_result = None;
+                    cx.request(
+                        other,
+                        PanelCommand::TestConnectivity {
+                            target: target.into(),
+                        },
+                    );
+                }
             },
             _ => return,
         }
@@ -331,7 +504,7 @@ impl Page for Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::{Effect, Node};
+    use crate::ui::{Effect, Node, Tone};
     use serde_json::json;
 
     #[test]
@@ -405,5 +578,299 @@ mod tests {
             .iter()
             .chain(&page.options)
             .all(|item| item.status == "未检查"));
+    }
+
+    fn loaded_screen() -> (Screen, Ctx) {
+        let (mut page, mut cx) = (Screen::default(), Ctx::default());
+        page.on(&Event::Open(String::new()), &mut cx);
+        let Some(Effect::Request(tag, PanelCommand::RunDoctor)) = cx.effects.pop() else {
+            panic!()
+        };
+        page.on(
+            &Event::Reply(
+                tag,
+                Ok(json!({"summary":{"chat":"ready","memory":"ready"}})),
+            ),
+            &mut cx,
+        );
+        cx.effects.clear();
+        cx.dirty = false;
+        (page, cx)
+    }
+
+    #[test]
+    fn connectivity_probes_dispatch_all_targets_and_guard_busy_state() {
+        let (mut page, mut cx) = loaded_screen();
+
+        let mut initial_ui = Ui::default();
+        page.render(&mut initial_ui);
+        assert!(initial_ui.rows.iter().any(|row| {
+            matches!(
+                row,
+                Node::Actions(actions, false)
+                    if actions.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>()
+                        == [
+                            "probe.direct",
+                            "probe.agent",
+                            "probe.tts",
+                            "probe.tts_audition",
+                            "probe.vision",
+                        ]
+            )
+        }));
+
+        for (action_key, expected_target) in [
+            ("probe.direct", "direct"),
+            ("probe.agent", "agent"),
+            ("probe.tts", "tts"),
+            ("probe.tts_audition", "tts_audition"),
+            ("probe.vision", "vision"),
+        ] {
+            cx.effects.clear();
+            cx.dirty = false;
+
+            page.on(&Event::Action(action_key.into()), &mut cx);
+            assert_eq!(page.probe_busy, Some(expected_target));
+            assert!(page.probe_result.is_none());
+            assert!(cx.dirty);
+            assert_eq!(cx.effects.len(), 1);
+            assert!(matches!(
+                &cx.effects[0],
+                Effect::Request(tag, PanelCommand::TestConnectivity { target })
+                    if tag == action_key && target == expected_target
+            ));
+
+            let mut busy_ui = Ui::default();
+            page.render(&mut busy_ui);
+            assert!(busy_ui.rows.iter().any(|row| matches!(
+                row,
+                Node::Label(Tone::Progress, s) if s == probe_busy_label(expected_target)
+            )));
+            assert!(!busy_ui.rows.iter().any(|row| matches!(
+                row,
+                Node::Actions(actions, _) if actions.iter().any(|(k, _)| k.starts_with("probe."))
+            )));
+
+            // Duplicate clicks while busy must be ignored.
+            cx.dirty = false;
+            page.on(&Event::Action("probe.direct".into()), &mut cx);
+            page.on(&Event::Action(action_key.into()), &mut cx);
+            assert_eq!(cx.effects.len(), 1);
+            assert!(!cx.dirty);
+
+            page.on(
+                &Event::Reply(
+                    action_key.into(),
+                    Ok(json!({
+                        "ok": true,
+                        "target": expected_target,
+                        "message": "raw https://secret.example/internal"
+                    })),
+                ),
+                &mut cx,
+            );
+            assert!(page.probe_busy.is_none());
+            assert!(matches!(page.probe_result.as_ref(), Some((true, _))));
+            assert!(cx.dirty);
+
+            let mut done_ui = Ui::default();
+            page.render(&mut done_ui);
+            for row in done_ui.rows {
+                if let Node::Label(_, s) | Node::Pair(_, s) = row {
+                    assert!(!s.contains("https://"));
+                    assert!(!s.contains("secret.example"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tts_audition_and_vision_probe_summaries_format_metrics_and_states() {
+        let (mut page, mut cx) = loaded_screen();
+
+        page.on(
+            &Event::Reply(
+                "probe.tts".into(),
+                Ok(json!({
+                    "ok": true,
+                    "target": "tts",
+                    "duration_ms": 1200,
+                    "synthesis_ms": 340,
+                    "played": false,
+                    "message": "C:\\private\\tts.wav"
+                })),
+            ),
+            &mut cx,
+        );
+        assert_eq!(
+            page.probe_result,
+            Some((
+                true,
+                "语音合成检测通过（音频 1200 ms，合成耗时 340 ms）。".into()
+            ))
+        );
+
+        page.on(
+            &Event::Reply(
+                "probe.tts_audition".into(),
+                Ok(json!({
+                    "ok": true,
+                    "target": "tts_audition",
+                    "duration_ms": 1200,
+                    "synthesis_ms": 340,
+                    "played": true,
+                    "message": "played"
+                })),
+            ),
+            &mut cx,
+        );
+        assert_eq!(
+            page.probe_result,
+            Some((
+                true,
+                "朗读试听已完成（音频 1200 ms，合成耗时 340 ms）。".into()
+            ))
+        );
+
+        page.on(
+            &Event::Reply(
+                "probe.tts_audition".into(),
+                Ok(json!({
+                    "ok": true,
+                    "target": "tts_audition",
+                    "duration_ms": 850,
+                    "synthesis_ms": 210,
+                    "played": false,
+                    "message": "skipped"
+                })),
+            ),
+            &mut cx,
+        );
+        assert_eq!(
+            page.probe_result,
+            Some((
+                true,
+                "朗读试听已完成，但未实际播放音频（音频 850 ms，合成耗时 210 ms）。".into()
+            ))
+        );
+
+        let mut ui = Ui::default();
+        page.render(&mut ui);
+        assert!(ui.rows.iter().any(|row| matches!(
+            row,
+            Node::Label(Tone::Body, s)
+                if s == "朗读试听已完成，但未实际播放音频（音频 850 ms，合成耗时 210 ms）。"
+        )));
+
+        for (state, expected) in [
+            ("ready", "看屏通道已就绪。"),
+            ("disabled", "看屏功能当前未开启。"),
+            ("blocked", "看屏通道受当前设置限制。"),
+            ("other", "看屏通道检测通过。"),
+        ] {
+            page.on(
+                &Event::Reply(
+                    "probe.vision".into(),
+                    Ok(json!({
+                        "ok": true,
+                        "target": "vision",
+                        "status": {"state": state, "reason": "C:\\secret\\path"},
+                        "message": "raw"
+                    })),
+                ),
+                &mut cx,
+            );
+            assert_eq!(page.probe_result, Some((true, expected.into())));
+        }
+    }
+
+    #[test]
+    fn probe_error_sanitizes_urls_paths_and_json_payloads() {
+        let (mut page, mut cx) = loaded_screen();
+
+        page.on(
+            &Event::Reply("probe.direct".into(), Err("连接超时，请稍后重试。".into())),
+            &mut cx,
+        );
+        assert_eq!(
+            page.probe_result,
+            Some((false, "直连模型检测未通过：连接超时，请稍后重试。".into()))
+        );
+        let mut safe_ui = Ui::default();
+        page.render(&mut safe_ui);
+        assert!(safe_ui.rows.iter().any(|row| matches!(
+            row,
+            Node::Label(Tone::Warning, s) if s == "直连模型检测未通过：连接超时，请稍后重试。"
+        )));
+
+        for (tag, label, raw_err) in [
+            (
+                "probe.direct",
+                "直连模型",
+                "failed calling https://api.secret.internal/v1/chat",
+            ),
+            (
+                "probe.agent",
+                "外部智能体",
+                "connect error http://127.0.0.1:9000/rpc",
+            ),
+            (
+                "probe.tts",
+                "语音合成",
+                "missing file C:\\Users\\alice\\voice\\model.onnx",
+            ),
+            (
+                "probe.tts_audition",
+                "朗读试听",
+                "cannot open /var/lib/meapet/secret.wav",
+            ),
+            (
+                "probe.vision",
+                "看屏通道",
+                "unexpected payload {\"token\":\"secret\"}",
+            ),
+            (
+                "probe.direct",
+                "直连模型",
+                "unauthorized Bearer sk-secret-value",
+            ),
+        ] {
+            page.on(&Event::Reply(tag.into(), Err(raw_err.into())), &mut cx);
+            let expected = format!("{label}检测未通过：请检查对应设置与服务状态。");
+            assert_eq!(page.probe_result, Some((false, expected.clone())));
+
+            let mut ui = Ui::default();
+            page.render(&mut ui);
+            assert!(ui.rows.iter().any(|row| matches!(
+                row,
+                Node::Label(Tone::Warning, s) if s == expected.as_str()
+            )));
+            for row in ui.rows {
+                if let Node::Label(_, s) | Node::Pair(_, s) = row {
+                    for forbidden in [
+                        "http://", "https://", ":\\", "/", "{", "}", "alice", "secret", "sk-",
+                        "Bearer",
+                    ] {
+                        assert!(!s.contains(forbidden));
+                    }
+                }
+            }
+        }
+
+        // Even an Ok payload carrying ok: false must render as a sanitized failure.
+        page.on(
+            &Event::Reply(
+                "probe.direct".into(),
+                Ok(json!({ "ok": false, "message": "api_key=sk-secret" })),
+            ),
+            &mut cx,
+        );
+        assert_eq!(
+            page.probe_result,
+            Some((
+                false,
+                "直连模型检测未通过：请检查对应设置与服务状态。".into()
+            ))
+        );
     }
 }

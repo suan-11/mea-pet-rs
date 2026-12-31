@@ -1667,6 +1667,408 @@ mod tests {
     }
 
     #[test]
+    fn track2_live_controls_watch_picker_and_probes_stay_in_bounds_and_non_overlapping() {
+        use crate::ui::{Ctx, Event, Page, Ui};
+        use serde_json::json;
+        use std::collections::HashSet;
+
+        // 1. Chat screen with watch card open in application-window picker mode.
+        let mut chat = crate::chat::Screen::default();
+        let mut chat_cx = Ctx::default();
+        chat.on(&Event::Open(String::new()), &mut chat_cx);
+        chat.on(
+            &Event::Reply(
+                "chat.cfg".into(),
+                Ok(json!({
+                    "vision": { "enabled": true },
+                    "watcher": { "enabled": true, "idle_only": true },
+                    "voice_input": {
+                        "enabled": true,
+                        "mode": "toggle",
+                        "ptt_hotkey": "Alt+Space",
+                        "wake_word": { "enabled": false }
+                    }
+                })),
+            ),
+            &mut chat_cx,
+        );
+        chat.on(
+            &Event::Reply(
+                "chat.state".into(),
+                Ok(json!({
+                    "state": { "voice_state": "idle", "watcher_enabled": true }
+                })),
+            ),
+            &mut chat_cx,
+        );
+        chat.on(
+            &Event::Push(
+                "voice_state_changed".into(),
+                json!({
+                    "state": "idle",
+                    "detail": "麦克风就绪，可按快捷键或点击底部按钮开始语音听写。"
+                }),
+            ),
+            &mut chat_cx,
+        );
+        chat.on(&Event::Action("chat.watch".into()), &mut chat_cx);
+        chat_cx.set("chat.watch.scope", "application");
+        chat.on(&Event::Action("chat.watch.scope".into()), &mut chat_cx);
+        chat.on(
+            &Event::Reply(
+                "chat.watch.windows".into(),
+                Ok(json!({
+                    "windows": [
+                        {
+                            "title": "Visual Studio Code - d:\\mea-pet-rs\\apps\\meapet-native-panel\\src\\chat.rs（超长中文与ASCII混合窗口标题测试 2026）",
+                            "width": 1920,
+                            "height": 1080
+                        },
+                        {
+                            "title": "Mozilla Firefox — 技术文档与布局回归验证",
+                            "width": 1440,
+                            "height": 900
+                        },
+                        {
+                            "title": "Windows Terminal",
+                            "width": 1200,
+                            "height": 800
+                        }
+                    ]
+                })),
+            ),
+            &mut chat_cx,
+        );
+
+        // 2. Doctor screen loaded with probes idle AND with a probe result summary.
+        let make_doctor = |with_result: bool| {
+            let mut doctor = crate::doctor::Screen::default();
+            let mut cx = Ctx::default();
+            doctor.on(&Event::Open(String::new()), &mut cx);
+            doctor.on(
+                &Event::Reply(
+                    "report_1".into(),
+                    Ok(json!({
+                        "summary": { "chat": "ready", "memory": "ready" },
+                        "tts": {
+                            "enabled": true,
+                            "active_engine": "sherpa_onnx",
+                            "sherpa_onnx": { "state": "ready" }
+                        },
+                        "audio": { "status": { "state": "ready" } },
+                        "voice": {
+                            "enabled": true,
+                            "mode": "toggle",
+                            "input_devices": { "count": 2 },
+                            "asr": { "state": "ready" }
+                        },
+                        "vision": { "state": "ready" },
+                        "watcher": { "enabled": true },
+                        "onebot": { "state": "running" },
+                        "companion_mcp": { "state": "disabled" }
+                    })),
+                ),
+                &mut cx,
+            );
+            doctor.on(&Event::Action("expand".into()), &mut cx);
+            if with_result {
+                doctor.on(&Event::Action("probe.tts_audition".into()), &mut cx);
+                doctor.on(
+                    &Event::Reply(
+                        "probe.tts_audition".into(),
+                        Ok(json!({
+                            "ok": true,
+                            "target": "tts_audition",
+                            "duration_ms": 1250,
+                            "synthesis_ms": 320,
+                            "played": true
+                        })),
+                    ),
+                    &mut cx,
+                );
+            }
+            doctor
+        };
+        let doctor_idle = make_doctor(false);
+        let doctor_done = make_doctor(true);
+
+        // 3. Settings screen on "audio" group with mics, ready/missing voice packs, and TTS audition result.
+        let mut audio_cfg = serde_json::to_value(meapet_config::ConfigV2::default()).unwrap();
+        audio_cfg["tts"]["enabled"] = json!(true);
+        audio_cfg["tts"]["engine"] = json!("sherpa_onnx");
+        audio_cfg["voice_input"]["enabled"] = json!(true);
+        audio_cfg["voice_input"]["input_device_name"] = json!("Saved Legacy USB Mic");
+        let mut settings_audio = crate::settings::Screen::default();
+        let mut audio_cx = Ctx::default();
+        settings_audio.on(&Event::Open("audio".into()), &mut audio_cx);
+        settings_audio.on(&Event::Reply("config".into(), Ok(audio_cfg)), &mut audio_cx);
+        settings_audio.on(
+            &Event::Reply(
+                "audio.mics".into(),
+                Ok(json!({
+                    "devices": [
+                        "USB Condenser Microphone (Realtek High Definition Audio)",
+                        "头戴式蓝牙耳机麦克风 Hands-Free AG Audio"
+                    ]
+                })),
+            ),
+            &mut audio_cx,
+        );
+        settings_audio.on(
+            &Event::Reply(
+                "audio.packs".into(),
+                Ok(json!({
+                    "packs": [
+                        {
+                            "kind": "sherpa_onnx",
+                            "name": "mea-zh-vits",
+                            "ready": true,
+                            "files_found": ["model.onnx", "tokens.txt", "lexicon.txt"],
+                            "missing_files": []
+                        },
+                        {
+                            "kind": "gpt_sovits",
+                            "name": "mea-gsv-custom",
+                            "ready": false,
+                            "files_found": ["ref.wav"],
+                            "missing_files": ["gpt.ckpt", "sovits.pth"]
+                        }
+                    ]
+                })),
+            ),
+            &mut audio_cx,
+        );
+        settings_audio.on(&Event::Action("audio.audition_tts".into()), &mut audio_cx);
+        settings_audio.on(
+            &Event::Reply(
+                "audio.audition_tts".into(),
+                Ok(json!({
+                    "ok": true,
+                    "duration_ms": 980,
+                    "synthesis_ms": 215,
+                    "played": true
+                })),
+            ),
+            &mut audio_cx,
+        );
+
+        // 4. Settings screen on "pet" group with populated live pet controls card.
+        let pet_cfg = serde_json::to_value(meapet_config::ConfigV2::default()).unwrap();
+        let mut settings_pet = crate::settings::Screen::default();
+        let mut pet_cx = Ctx::default();
+        settings_pet.on(&Event::Open("pet".into()), &mut pet_cx);
+        settings_pet.on(&Event::Reply("config".into(), Ok(pet_cfg)), &mut pet_cx);
+        settings_pet.on(
+            &Event::Reply(
+                "pet.state".into(),
+                Ok(json!({
+                    "event": "state_snapshot",
+                    "id": 1,
+                    "state": {
+                        "render_mode": "live2d",
+                        "standby_click_through": true,
+                        "size_factor": 1.2,
+                        "live2d_scale": 1.15,
+                        "live2d_offset": [0.15, -0.10],
+                        "fps": 60,
+                        "last_motion": "TapHead",
+                        "last_expression": "happy"
+                    }
+                })),
+            ),
+            &mut pet_cx,
+        );
+        settings_pet.on(&Event::Action("pet.live.l2d_preview".into()), &mut pet_cx);
+        settings_pet.on(
+            &Event::Reply(
+                "pet.live.preview".into(),
+                Ok(json!({ "width": 512, "height": 640 })),
+            ),
+            &mut pet_cx,
+        );
+
+        let screens: [(&str, &dyn Page, bool, &[&str]); 5] = [
+            (
+                "chat_watch",
+                &chat,
+                true,
+                &[
+                    "chat.watch.close",
+                    "chat.watch.scope",
+                    "chat.watch.window",
+                    "chat.watch.now",
+                    "chat.watch.refresh_windows",
+                    "chat.watcher.toggle",
+                    "chat.watch.settings",
+                ],
+            ),
+            (
+                "doctor_probes_idle",
+                &doctor_idle,
+                false,
+                &[
+                    "probe.direct",
+                    "probe.agent",
+                    "probe.tts",
+                    "probe.tts_audition",
+                    "probe.vision",
+                ],
+            ),
+            (
+                "doctor_probes_result",
+                &doctor_done,
+                false,
+                &[
+                    "probe.direct",
+                    "probe.agent",
+                    "probe.tts",
+                    "probe.tts_audition",
+                    "probe.vision",
+                ],
+            ),
+            (
+                "settings_audio",
+                &settings_audio,
+                false,
+                &[
+                    "audio.test_tts",
+                    "audio.audition_tts",
+                    "audio.mic_pick",
+                    "audio.scan_mics",
+                    "audio.scan_packs",
+                ],
+            ),
+            (
+                "settings_pet",
+                &settings_pet,
+                false,
+                &[
+                    "pet.live.standby",
+                    "pet.live.vol_down",
+                    "pet.live.vol_up",
+                    "pet.live.vol_mute",
+                    "pet.live.size_down",
+                    "pet.live.size_reset",
+                    "pet.live.size_up",
+                    "pet.live.refresh",
+                    "pet.live.l2d_zoom_out",
+                    "pet.live.l2d_zoom_in",
+                    "pet.live.l2d_left",
+                    "pet.live.l2d_right",
+                    "pet.live.l2d_up",
+                    "pet.live.l2d_down",
+                    "pet.live.l2d_reset",
+                    "pet.live.l2d_preview",
+                    "pet.live.expr_pick",
+                    "pet.live.motion_pick",
+                    "pet.live.expr_apply",
+                    "pet.live.motion_apply",
+                ],
+            ),
+        ];
+
+        for dpi in [96, 120, 144, 168, 192] {
+            for dark in [false, true] {
+                let art = Paint::new(dpi, dark);
+                for logical in [344, 360, 394, 480, 640, 720, 1016] {
+                    let width = scale(logical, dpi);
+                    for &(label, page, is_chat, required_keys) in &screens {
+                        let chrome = compute_chrome(width, scale(560, dpi), dpi, is_chat);
+                        let dc = unsafe { CreateCompatibleDC(null_mut()) };
+                        assert!(!dc.is_null());
+                        let mut plan = Plan {
+                            panel: unsafe { zeroed() },
+                            items: vec![],
+                            total: 0,
+                            waiting: false,
+                            left: chrome.left,
+                            top_chrome: chrome.top_chrome,
+                            composer_box: None,
+                            composer_lines: 0,
+                            field_boxes: vec![],
+                            card_boxes: vec![],
+                            dpi,
+                            dc,
+                            fonts: art.fonts,
+                            p: art.p,
+                            content_x: 0,
+                            content_w: chrome.col_w,
+                            scroll: true,
+                            serial: 0,
+                            bg_hex: art.p.surface_hex,
+                        };
+                        let mut ui = Ui::default();
+                        page.render(&mut ui);
+                        let height = plan.flow(ui.rows, &mut HashMap::new(), None);
+                        assert!(
+                            height > 0,
+                            "{label} {logical}@{dpi} dark={dark}: height <= 0"
+                        );
+
+                        let mut seen = HashSet::with_capacity(plan.items.len());
+                        for item in &plan.items {
+                            assert!(
+                                seen.insert(item.name.as_str()),
+                                "duplicate widget name '{}' in {label} {logical}@{dpi} dark={dark}",
+                                item.name
+                            );
+                            assert!(
+                                item.w > 0
+                                    && item.h > 0
+                                    && item.x >= 0
+                                    && item.x + item.w <= chrome.col_w
+                                    && item.y >= 0
+                                    && item.y + item.h <= height,
+                                "out of bounds '{}' ({},{} {}x{}) vs col_w={} h={} in {label} {logical}@{dpi} dark={dark}",
+                                item.name,
+                                item.x,
+                                item.y,
+                                item.w,
+                                item.h,
+                                chrome.col_w,
+                                height
+                            );
+                        }
+                        for key in required_keys {
+                            assert!(
+                                seen.contains(key),
+                                "missing expected control '{key}' in {label} {logical}@{dpi} dark={dark}"
+                            );
+                        }
+                        for i in 0..plan.items.len() {
+                            let a = &plan.items[i];
+                            for b in &plan.items[i + 1..] {
+                                let separated = a.x + a.w <= b.x
+                                    || b.x + b.w <= a.x
+                                    || a.y + a.h <= b.y
+                                    || b.y + b.h <= a.y;
+                                assert!(
+                                    separated,
+                                    "overlap between '{}' ({},{} {}x{}) and '{}' ({},{} {}x{}) in {label} {logical}@{dpi} dark={dark}",
+                                    a.name,
+                                    a.x,
+                                    a.y,
+                                    a.w,
+                                    a.h,
+                                    b.name,
+                                    b.x,
+                                    b.y,
+                                    b.w,
+                                    b.h
+                                );
+                            }
+                        }
+
+                        unsafe {
+                            DeleteDC(dc);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn responsive_chrome_and_single_row_composer_across_all_sizes_and_dpis() {
         let sizes = [
             (1000, 696),

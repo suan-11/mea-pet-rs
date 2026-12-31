@@ -1,10 +1,12 @@
 //! Native settings. Keep a sparse draft across navigation and re-read the
 //! host before save, so editing one group cannot roll back a subpage's work.
 mod fields;
+mod live;
 pub(crate) mod save_error;
 
 use crate::ui::{Ctx, Event, Page, Ui};
 use fields::{text, yes, Field, Kind, GROUPS, VECTOR};
+use live::{LiveState, VOICE_INPUT_DEVICE};
 use meapet_protocol::PanelCommand;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -33,6 +35,7 @@ pub struct Screen {
     generated_onebot_token: String,
     apply_onebot_preset: bool,
     update: Option<&'static str>,
+    live: LiveState,
 }
 
 fn all_fields() -> impl Iterator<Item = Field> {
@@ -125,6 +128,20 @@ fn merge(original: &Value, fresh: &Value, edits: &Edits) -> Result<Value, String
         }
         *slot = v;
     }
+    if let Some(device_name) = edits.get(VOICE_INPUT_DEVICE) {
+        let v = Value::String(device_name.trim().to_owned());
+        let vi = next
+            .get_mut("voice_input")
+            .and_then(Value::as_object_mut)
+            .ok_or("桌宠设置已改变，请重新读取。")?;
+        let current_fresh = vi.get("input_device_name");
+        let orig = original.pointer(VOICE_INPUT_DEVICE);
+        if orig != current_fresh && current_fresh != Some(&v) {
+            return Err("「输入麦克风」已在其他页面更改。请核对后再保存。".into());
+        }
+        vi.insert("input_device_name".into(), v);
+        vi.remove("input_device_index");
+    }
     for &(secret, targets) in SECRETS {
         let target_changed = |a: &Value, b: &Value| {
             targets
@@ -179,6 +196,15 @@ impl Screen {
         self.notice.clear();
         cx.request(tag, PanelCommand::GetConfig);
         cx.redraw();
+    }
+
+    fn sync_active_section(&mut self, cx: &mut Ctx) {
+        if self.pending.is_some() {
+            return;
+        }
+        if let Some(i) = self.section {
+            self.live.enter_section(GROUPS[i].key, cx);
+        }
     }
 
     fn show_fields(&self, ui: &mut Ui, cfg: &Value, list: &[Field]) {
@@ -245,6 +271,7 @@ impl Screen {
             "pet" => {
                 ui.button("appearance", "管理形象插件");
                 ui.muted("右键桌宠 → 形象，可选择本机立绘、Live2D 模型，或恢复插件默认外观。");
+                self.live.pet.render(ui);
             }
             "audio" => {
                 if yes(cfg, "/tts/enabled") && text(cfg, "/tts/engine") == "disabled" {
@@ -258,6 +285,7 @@ impl Screen {
                 {
                     ui.warn("已选择外部听写服务，使用时会发送麦克风音频。");
                 }
+                self.live.audio.render(ui, &self.config, &self.edits);
             }
             "privacy" => {
                 ui.button("memory", "查看和整理记忆");
@@ -401,6 +429,7 @@ impl Screen {
             }
         }
         self.config = data.clone();
+        self.live.sync_from_config(data);
     }
 
     fn handle_config(&mut self, tag: &str, reply: &Result<Value, String>, cx: &mut Ctx) {
@@ -462,6 +491,9 @@ impl Screen {
                 if tag == "config" && std::mem::take(&mut self.apply_onebot_preset) {
                     self.apply_onebot_local_preset(cx);
                     return;
+                }
+                if tag == "config" {
+                    self.sync_active_section(cx);
                 }
             }
             Err(e) if tag == "save" => {
@@ -716,6 +748,17 @@ impl Page for Screen {
                     cx.request("updates", PanelCommand::CheckUpdates);
                     cx.redraw();
                 }
+                "audio.mic_pick" => {
+                    let val = cx.get("audio.mic_pick");
+                    let saved = text(&self.config, VOICE_INPUT_DEVICE);
+                    if val == saved {
+                        self.edits.remove(VOICE_INPUT_DEVICE);
+                    } else {
+                        self.edits.insert(VOICE_INPUT_DEVICE, val);
+                    }
+                    self.notice.clear();
+                    cx.redraw();
+                }
                 name if name.starts_with("group_") => {
                     if let Some(i) = GROUPS.iter().position(|g| g.key == &name[6..]) {
                         self.section = if self.section == Some(i) {
@@ -723,9 +766,11 @@ impl Page for Screen {
                         } else {
                             Some(i)
                         };
+                        self.sync_active_section(cx);
                         cx.redraw();
                     }
                 }
+                _ if self.live.handle_action(key, cx) => {}
                 _ => self.edit(key, cx),
             },
             Event::Edited(key) => self.edit(key, cx),
@@ -771,6 +816,7 @@ impl Page for Screen {
                 );
                 cx.redraw();
             }
+            Event::Reply(tag, outcome) if self.live.handle_reply(tag, outcome, cx) => {}
             Event::Reply(tag, outcome) => self.handle_config(tag, outcome, cx),
             _ => {}
         }
@@ -1273,5 +1319,548 @@ mod tests {
         page.on(&Event::Action("save".into()), &mut cx);
         page.on(&Event::Reply("prepare".into(), Ok(fresh)), &mut cx);
         assert!(page.edits.is_empty());
+    }
+
+    #[test]
+    fn audio_tts_probe_and_audition_guard_busy_and_format_safe_result() {
+        let cfg = serde_json::to_value(meapet_config::ConfigV2::default()).unwrap();
+        let mut page = Screen {
+            section: GROUPS.iter().position(|g| g.key == "audio"),
+            config: cfg,
+            ..Default::default()
+        };
+        page.edits.insert("/tts/gsv_speed", "1.2".into());
+        let mut ui = Ui::default();
+        page.render(&mut ui);
+        assert!(ui.rows.iter().any(|r| matches!(
+            r,
+            Node::Label(crate::ui::Tone::Muted, s) if s.contains("语音设置存在未保存修改")
+        )));
+
+        let mut cx = Ctx::default();
+        page.on(&Event::Action("audio.test_tts".into()), &mut cx);
+        page.on(&Event::Action("audio.test_tts".into()), &mut cx);
+        page.on(&Event::Action("audio.audition_tts".into()), &mut cx);
+        assert_eq!(cx.effects.len(), 1);
+        assert!(matches!(
+            cx.effects.first(),
+            Some(Effect::Request(tag, PanelCommand::TestConnectivity { target }))
+                if tag == "audio.test_tts" && target == "tts"
+        ));
+        let mut busy_ui = Ui::default();
+        page.render(&mut busy_ui);
+        assert!(busy_ui
+            .rows
+            .iter()
+            .any(|r| matches!(r, Node::Label(crate::ui::Tone::Progress, _))));
+
+        page.on(
+            &Event::Reply(
+                "audio.test_tts".into(),
+                Ok(json!({
+                    "ok": true,
+                    "duration_ms": 820,
+                    "synthesis_ms": 145,
+                    "played": false
+                })),
+            ),
+            &mut cx,
+        );
+        assert!(!page.live.audio.tts_busy);
+        assert!(
+            page.live.audio.tts_result.contains("820 ms")
+                && page.live.audio.tts_result.contains("145 ms")
+        );
+
+        page.on(&Event::Action("audio.audition_tts".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(tag, PanelCommand::TestConnectivity { target }))
+                if tag == "audio.audition_tts" && target == "tts_audition"
+        ));
+        page.on(
+            &Event::Reply(
+                "audio.audition_tts".into(),
+                Ok(json!({
+                    "ok": true,
+                    "duration_ms": 910,
+                    "synthesis_ms": 160,
+                    "played": true
+                })),
+            ),
+            &mut cx,
+        );
+        assert!(
+            page.live.audio.tts_result.contains("已试听")
+                && page.live.audio.tts_result.contains("910 ms")
+                && page.live.audio.tts_result.contains("160 ms")
+        );
+
+        page.on(&Event::Action("audio.test_tts".into()), &mut cx);
+        page.on(
+            &Event::Reply(
+                "audio.test_tts".into(),
+                Err(r"C:\secret\api_key=sk-12345".into()),
+            ),
+            &mut cx,
+        );
+        assert!(!page.live.audio.tts_result.contains("sk-12345"));
+        assert!(!page.live.audio.tts_result.contains("secret"));
+    }
+
+    #[test]
+    fn audio_mic_scan_preserves_saved_device_and_merge_clears_legacy_index() {
+        let mut cfg = serde_json::to_value(meapet_config::ConfigV2::default()).unwrap();
+        cfg["voice_input"]["input_device_name"] = json!("SavedMic");
+        cfg["voice_input"]["input_device_index"] = json!(3);
+
+        let mut page = Screen::default();
+        let mut cx = Ctx::default();
+        page.on(&Event::Open("audio".into()), &mut cx);
+        page.on(&Event::Reply("config".into(), Ok(cfg.clone())), &mut cx);
+        assert!(cx.effects.iter().any(|e| matches!(
+            e,
+            Effect::Request(tag, PanelCommand::ListInputDevices) if tag == "audio.mics"
+        )));
+        assert!(cx.effects.iter().any(|e| matches!(
+            e,
+            Effect::Request(tag, PanelCommand::ListVoicePacks) if tag == "audio.packs"
+        )));
+
+        cx.set("audio.mic_pick", "stale");
+        page.on(
+            &Event::Reply(
+                "audio.mics".into(),
+                Ok(json!({ "devices": ["USB Mic", "Headset", "USB Mic"] })),
+            ),
+            &mut cx,
+        );
+        assert!(cx.get("audio.mic_pick").is_empty());
+
+        let mut ui = Ui::default();
+        page.render(&mut ui);
+        let choices = ui
+            .rows
+            .iter()
+            .find_map(|r| match r {
+                Node::Select(k, _, sel, items, _) if k == "audio.mic_pick" => {
+                    assert_eq!(sel, "SavedMic");
+                    Some(items.clone())
+                }
+                _ => None,
+            })
+            .expect("missing mic selector");
+        assert_eq!(choices[0], ("".into(), "系统默认麦克风".into()));
+        assert_eq!(choices[1], ("USB Mic".into(), "USB Mic".into()));
+        assert_eq!(choices[2], ("Headset".into(), "Headset".into()));
+        assert_eq!(
+            choices[3],
+            ("SavedMic".into(), "SavedMic（当前配置）".into())
+        );
+
+        cx.set("audio.mic_pick", "USB Mic");
+        page.on(&Event::Action("audio.mic_pick".into()), &mut cx);
+        assert_eq!(page.edits[VOICE_INPUT_DEVICE], "USB Mic");
+
+        page.on(&Event::Action("save".into()), &mut cx);
+        page.on(&Event::Reply("prepare".into(), Ok(cfg.clone())), &mut cx);
+        let Some(Effect::Request(_, PanelCommand::SaveConfig { config_json })) = cx.effects.last()
+        else {
+            panic!("missing save config");
+        };
+        let saved: Value = serde_json::from_str(config_json).unwrap();
+        assert_eq!(saved["voice_input"]["input_device_name"], "USB Mic");
+        assert!(saved["voice_input"].get("input_device_index").is_none());
+
+        page.pending = None;
+        cx.set("audio.mic_pick", "SavedMic");
+        page.on(&Event::Action("audio.mic_pick".into()), &mut cx);
+        assert!(!page.edits.contains_key(VOICE_INPUT_DEVICE));
+
+        page.on(&Event::Action("audio.scan_mics".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(tag, PanelCommand::ListInputDevices)) if tag == "audio.mics"
+        ));
+    }
+
+    #[test]
+    fn audio_voice_packs_render_loading_empty_ready_and_missing() {
+        let cfg = serde_json::to_value(meapet_config::ConfigV2::default()).unwrap();
+        let mut page = Screen::default();
+        let mut cx = Ctx::default();
+        page.on(&Event::Open("audio".into()), &mut cx);
+        page.on(&Event::Reply("config".into(), Ok(cfg)), &mut cx);
+
+        let mut loading_ui = Ui::default();
+        page.render(&mut loading_ui);
+        assert!(loading_ui.rows.iter().any(|r| matches!(
+            r,
+            Node::Label(crate::ui::Tone::Muted, s) if s.contains("正在扫描本机离线语音包")
+        )));
+
+        page.on(
+            &Event::Reply("audio.packs".into(), Ok(json!({ "packs": [] }))),
+            &mut cx,
+        );
+        let mut empty_ui = Ui::default();
+        page.render(&mut empty_ui);
+        assert!(empty_ui.rows.iter().any(|r| matches!(
+            r,
+            Node::Label(crate::ui::Tone::Muted, s) if s.contains("暂未扫描到本机离线语音包")
+        )));
+
+        page.on(&Event::Action("audio.scan_packs".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(tag, PanelCommand::ListVoicePacks)) if tag == "audio.packs"
+        ));
+        page.on(
+            &Event::Reply(
+                "audio.packs".into(),
+                Ok(json!({
+                    "packs": [
+                        {
+                            "kind": "sherpa_onnx",
+                            "name": "mea-zh",
+                            "path": "C:\\packs\\mea-zh",
+                            "ready": true,
+                            "files_found": ["model.onnx", "tokens.txt", "lexicon.txt"],
+                            "missing_files": []
+                        },
+                        {
+                            "kind": "gpt_sovits",
+                            "name": "mea-gsv",
+                            "path": "C:\\packs\\mea-gsv",
+                            "ready": false,
+                            "files_found": ["ref.wav"],
+                            "missing_files": ["gpt.ckpt", "sovits.pth"]
+                        }
+                    ]
+                })),
+            ),
+            &mut cx,
+        );
+        let mut packs_ui = Ui::default();
+        page.render(&mut packs_ui);
+        assert!(packs_ui.rows.iter().any(|r| matches!(
+            r,
+            Node::Pair(l, v) if l == "Sherpa ONNX · mea-zh" && v == "已就绪（3 项文件）"
+        )));
+        assert!(packs_ui.rows.iter().any(|r| matches!(
+            r,
+            Node::Pair(l, v) if l == "GPT-SoVITS · mea-gsv" && v == "缺少 2 项文件"
+        )));
+    }
+
+    #[test]
+    fn pet_live_controls_sync_state_toggle_standby_and_adjust_volume() {
+        let mut page = Screen {
+            config: profile(),
+            section: GROUPS.iter().position(|g| g.key == "models"),
+            ..Default::default()
+        };
+        page.live.sync_from_config(&page.config);
+        let mut cx = Ctx::default();
+        page.on(&Event::Action("group_pet".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(tag, PanelCommand::GetState)) if tag == "pet.state"
+        ));
+
+        cx.set("pet.live.standby", "false");
+        page.on(
+            &Event::Reply(
+                "pet.state".into(),
+                Ok(json!({
+                    "event": "state_snapshot",
+                    "id": 1,
+                    "state": {
+                        "render_mode": "live2d",
+                        "standby_click_through": true,
+                        "size_factor": 1.2,
+                        "live2d_scale": 1.1,
+                        "live2d_offset": [0.1, -0.05],
+                        "fps": 60,
+                        "last_motion": "TapHead",
+                        "last_expression": "happy"
+                    }
+                })),
+            ),
+            &mut cx,
+        );
+        assert!(page.live.pet.standby);
+        assert!(cx.get("pet.live.standby").is_empty());
+
+        let mut ui = Ui::default();
+        page.render(&mut ui);
+        assert!(ui.rows.iter().any(|r| matches!(
+            r,
+            Node::Pair(l, v) if l == "当前渲染模式" && v == "Live2D · 比例 120% · 60 FPS"
+        )));
+        assert!(ui
+            .rows
+            .iter()
+            .any(|r| matches!(r, Node::Pair(l, v) if l == "实时朗读音量" && v == "50%")));
+        assert!(ui.rows.iter().any(|r| matches!(
+            r,
+            Node::Pair(l, v) if l == "最近动作 / 表情" && v == "TapHead / happy"
+        )));
+        assert!(ui
+            .rows
+            .iter()
+            .any(|r| matches!(r, Node::Check(k, _, true) if k == "pet.live.standby")));
+
+        cx.set("pet.live.standby", "false");
+        page.on(&Event::Action("pet.live.standby".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(tag, PanelCommand::SetStandbyClickThrough { enabled: false }))
+                if tag == "pet.live.standby"
+        ));
+        page.on(
+            &Event::Reply(
+                "pet.live.standby".into(),
+                Ok(json!({
+                    "detail": "standby_click_through=false",
+                    "state": { "standby_click_through": false }
+                })),
+            ),
+            &mut cx,
+        );
+        assert!(!page.live.pet.standby);
+        assert!(cx.get("pet.live.standby").is_empty());
+
+        // Volume step down, mute, unmute, and clamp boundaries.
+        page.on(&Event::Action("pet.live.vol_down".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(tag, PanelCommand::SetVolume { tts_volume_percent: 40 }))
+                if tag == "pet.live.volume"
+        ));
+        page.on(
+            &Event::Reply(
+                "pet.live.volume".into(),
+                Ok(json!({ "detail": "tts_volume_percent=40", "state": {} })),
+            ),
+            &mut cx,
+        );
+        assert_eq!(page.live.pet.volume, 40);
+
+        page.on(&Event::Action("pet.live.vol_mute".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(tag, PanelCommand::SetVolume { tts_volume_percent: 0 }))
+                if tag == "pet.live.volume"
+        ));
+        page.on(
+            &Event::Reply(
+                "pet.live.volume".into(),
+                Ok(json!({ "detail": "tts_volume_percent=0", "state": {} })),
+            ),
+            &mut cx,
+        );
+        assert_eq!(page.live.pet.volume, 0);
+
+        page.on(&Event::Action("pet.live.vol_mute".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(tag, PanelCommand::SetVolume { tts_volume_percent: 40 }))
+                if tag == "pet.live.volume"
+        ));
+        page.on(
+            &Event::Reply(
+                "pet.live.volume".into(),
+                Ok(json!({ "detail": "tts_volume_percent=40", "state": {} })),
+            ),
+            &mut cx,
+        );
+        assert_eq!(page.live.pet.volume, 40);
+
+        page.live.pet.volume = 95;
+        page.on(&Event::Action("pet.live.vol_up".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(
+                _,
+                PanelCommand::SetVolume {
+                    tts_volume_percent: 100
+                }
+            ))
+        ));
+        page.on(
+            &Event::Reply(
+                "pet.live.volume".into(),
+                Ok(json!({ "detail": "tts_volume_percent=100", "state": {} })),
+            ),
+            &mut cx,
+        );
+
+        page.live.pet.volume = 5;
+        page.on(&Event::Action("pet.live.vol_down".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(
+                _,
+                PanelCommand::SetVolume {
+                    tts_volume_percent: 0
+                }
+            ))
+        ));
+        page.on(
+            &Event::Reply(
+                "pet.live.volume".into(),
+                Ok(json!({ "detail": "tts_volume_percent=0", "state": {} })),
+            ),
+            &mut cx,
+        );
+
+        // Standby error reverts checkbox and resets form override.
+        cx.set("pet.live.standby", "true");
+        page.on(&Event::Action("pet.live.standby".into()), &mut cx);
+        page.on(
+            &Event::Reply("pet.live.standby".into(), Err("offline".into())),
+            &mut cx,
+        );
+        assert!(!page.live.pet.standby);
+        assert!(cx.get("pet.live.standby").is_empty());
+    }
+
+    #[test]
+    fn pet_live_display_viewport_preview_expression_and_motion() {
+        let mut page = Screen {
+            config: profile(),
+            section: GROUPS.iter().position(|g| g.key == "pet"),
+            ..Default::default()
+        };
+        let mut cx = Ctx::default();
+
+        page.live.pet.size_factor = 2.95;
+        page.on(&Event::Action("pet.live.size_up".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(tag, PanelCommand::UpdatePetDisplay { size_factor: Some(sf), .. }))
+                if tag == "pet.live.display" && (*sf - 3.0).abs() < 1e-5
+        ));
+        page.live.pet.size_factor = 0.35;
+        page.on(&Event::Action("pet.live.size_down".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(_, PanelCommand::UpdatePetDisplay { size_factor: Some(sf), .. }))
+                if (*sf - 0.3).abs() < 1e-5
+        ));
+        page.on(&Event::Action("pet.live.size_reset".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(_, PanelCommand::UpdatePetDisplay { size_factor: Some(sf), .. }))
+                if (*sf - 1.0).abs() < 1e-5
+        ));
+
+        page.live.pet.live2d_scale = 0.1;
+        page.on(&Event::Action("pet.live.l2d_zoom_out".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(_, PanelCommand::UpdatePetDisplay { live2d_scale: Some(ls), .. }))
+                if (*ls - 0.05).abs() < 1e-5
+        ));
+        page.live.pet.live2d_offset = [0.98, -0.98];
+        page.on(&Event::Action("pet.live.l2d_right".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(_, PanelCommand::UpdatePetDisplay { live2d_offset_x: Some(ox), .. }))
+                if (*ox - 1.0).abs() < 1e-5
+        ));
+        page.on(&Event::Action("pet.live.l2d_down".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(_, PanelCommand::UpdatePetDisplay { live2d_offset_y: Some(oy), .. }))
+                if (*oy + 1.0).abs() < 1e-5
+        ));
+        page.on(&Event::Action("pet.live.l2d_reset".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(_, PanelCommand::UpdatePetDisplay {
+                live2d_scale: Some(ls),
+                live2d_offset_x: Some(ox),
+                live2d_offset_y: Some(oy),
+                ..
+            })) if (*ls - 1.0).abs() < 1e-5 && ox.abs() < 1e-5 && oy.abs() < 1e-5
+        ));
+        // Drain the 7 display requests above with a stale CommandAck snapshot;
+        // committed values must not be rolled back by async host state lag.
+        for _ in 0..7 {
+            page.on(
+                &Event::Reply(
+                    "pet.live.display".into(),
+                    Ok(json!({
+                        "detail": "display updated (size=100% fps=30)",
+                        "state": {
+                            "size_factor": 0.5,
+                            "live2d_scale": 0.5,
+                            "live2d_offset": [0.5, 0.5],
+                            "fps": 60
+                        }
+                    })),
+                ),
+                &mut cx,
+            );
+        }
+        assert!((page.live.pet.size_factor - 1.0).abs() < 1e-5);
+        assert!((page.live.pet.live2d_scale - 1.0).abs() < 1e-5);
+        assert!(page.live.pet.live2d_offset[0].abs() < 1e-5);
+        assert!(page.live.pet.live2d_offset[1].abs() < 1e-5);
+        assert_eq!(page.live.pet.fps, 60);
+
+        // Failed display update reverts to the last committed values.
+        page.on(&Event::Action("pet.live.size_up".into()), &mut cx);
+        assert!((page.live.pet.size_factor - 1.1).abs() < 1e-5);
+        page.on(
+            &Event::Reply("pet.live.display".into(), Err("offline".into())),
+            &mut cx,
+        );
+        assert!((page.live.pet.size_factor - 1.0).abs() < 1e-5);
+
+        page.on(&Event::Action("pet.live.l2d_preview".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(tag, PanelCommand::GetLive2dPreview)) if tag == "pet.live.preview"
+        ));
+        page.on(
+            &Event::Reply(
+                "pet.live.preview".into(),
+                Ok(json!({ "width": 512, "height": 640 })),
+            ),
+            &mut cx,
+        );
+        assert_eq!(page.live.pet.feedback, "Live2D 渲染预览就绪（512×640）。");
+
+        page.on(
+            &Event::Reply(
+                "pet.live.preview".into(),
+                Err("请先启用 Live2D 并保存，再刷新预览。".into()),
+            ),
+            &mut cx,
+        );
+        assert!(page.live.pet.feedback.contains("Live2D"));
+
+        cx.set("pet.live.expr_pick", "curious");
+        page.on(&Event::Action("pet.live.expr_pick".into()), &mut cx);
+        assert!(cx.get("pet.live.expr_pick").is_empty());
+        page.on(&Event::Action("pet.live.expr_apply".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(tag, PanelCommand::SetExpression { name }))
+                if tag == "pet.live.expr" && name == "curious"
+        ));
+
+        cx.set("pet.live.motion_pick", "TapHead");
+        page.on(&Event::Action("pet.live.motion_pick".into()), &mut cx);
+        assert!(cx.get("pet.live.motion_pick").is_empty());
+        page.on(&Event::Action("pet.live.motion_apply".into()), &mut cx);
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(tag, PanelCommand::TriggerMotion { group, index: -1 }))
+                if tag == "pet.live.motion" && group == "TapHead"
+        ));
     }
 }
