@@ -63,7 +63,22 @@ fn show_error_dialog(message: &str) {
 #[cfg(not(target_os = "windows"))]
 fn show_error_dialog(_message: &str) {}
 
+#[cfg(target_os = "windows")]
+fn enable_per_monitor_dpi_v2() {
+    use windows_sys::Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn enable_per_monitor_dpi_v2() {}
+
 fn main() -> ExitCode {
+    enable_per_monitor_dpi_v2();
     let has_console = attach_parent_console_if_needed();
     match parse_cli_args(std::env::args().skip(1)) {
         Ok(None) => {

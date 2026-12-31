@@ -374,7 +374,19 @@ impl Match {
         }
         if let (Some(i), Some(item)) = (self.selected, self.current()) {
             ui.pair("接收方", &label(item));
-            ui.muted(item["url"].as_str().unwrap_or_default());
+            if let Some(url) = item["url"].as_str().filter(|u| !u.is_empty()) {
+                ui.pair("本机端点", &short(url, 96));
+            }
+            if let Some(remote) = item["allow_remote_output"].as_bool() {
+                ui.pair(
+                    "结果范围",
+                    if remote {
+                        "允许云端模型读取"
+                    } else {
+                        "仅限本机读取"
+                    },
+                );
+            }
             ui.text("只发送下列参数。服务可能访问外网、执行操作或产生费用。");
             if let Some(props) = item["schema"]["properties"].as_object() {
                 if props.is_empty() {

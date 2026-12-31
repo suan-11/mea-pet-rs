@@ -1,5 +1,13 @@
 # MeaPet Rust 交接 · 2026-12-31
 
+## 12 月 31 日（晚）· 原生面板语音/看屏入口、HiDPI 气泡、实用技能模板与免依赖测试包
+
+- **原生面板语音/看屏联动与 HiDPI 布局**：`apps/meapet-native-panel/src/chat.rs` 在对话页接入语音收音一键切换、未启用引导卡与 Watcher 自动观察/单次看屏确认；`native/layout.rs`、`native/paint.rs`、`native/transcript.rs` 重排底部输入栏槽位并补齐 96/120/144/192 DPI 无重叠单测，微调胶囊与行内代码描边。
+- **桌宠 Per-Monitor DPI v2 与气泡自适应**：`apps/meapet-desktop/src/main.rs` 启用 `PER_MONITOR_AWARE_V2`；`bubble.rs` / `bubble/style.rs` 按锚点所在显示器实时读取 DPI 缩放字体、内边距与外框并补齐单测。
+- **本机 MCP 展示与 3 个新 Skill v1 模板**：`apps/meapet-native-panel/src/mcp.rs` 与 `chat_match.rs` 展示工具参数 Schema 摘要、本机端点与云端读取范围；`crates/meapet-skills` 新增 `extract-error-lines.json`（日志错误行提取）、`extract-markdown-todos.json`（Markdown 待办提取）、`tally-tags.json`（标签频次统计）及独立验收单测，配套新增 [本机回环 MCP 与技能模板指南](docs/mcp-loopback-guide.zh-CN.md) 并接入 `scripts/stage-examples.ps1`。
+- **免依赖打包与真机清单**：`scripts/package-release-windows.ps1` 新增 `-StaticCrt` 与 PE 导入 DLL 静态检查；新增 [真机与外部链路实测验收清单](docs/real-machine-verification.zh-CN.md)。
+- **验证结果**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`tests/import-legacy.ps1` 全部通过；`meapet-skills/tests/lifecycle.rs`（16/16，含新模板独立验收）及全仓其余单测均通过（注：本机开发环境下 `meapet-skills::isolate` 回环探测受宿主全局环回/代理环境影响未拦截 `127.0.0.1`，私有文件/工作区写入/子进程/环境变量/超时拦截均通过，CI 干净环境已验证通过）。
+
 ## 12 月 31 日 · CI 门禁、Linux 无头核心验证与自动发版流水线
 
 - **工具链与静态门禁清零**：[Cargo.toml](Cargo.toml) 的 `workspace.package.rust-version` 升至 `1.97`，清零全仓 20 个 crate/app 的 `cargo clippy --workspace --all-targets --locked -- -D warnings` 告警与 `cargo fmt --all -- --check` 排版差异。

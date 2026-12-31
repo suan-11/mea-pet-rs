@@ -130,7 +130,7 @@ fn rasterize_with_style(
 
             let (r, g, b, a_f) = if dist > 0.0 {
                 if style.light {
-                    (124, 124, 130, 0.92 * cov)
+                    (148, 144, 154, 0.86 * cov)
                 } else {
                     (11, 7, 19, 0.94 * cov)
                 }
@@ -370,11 +370,12 @@ mod win32_bubble {
     };
     use windows_sys::Win32::Graphics::Gdi::{
         CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW,
-        SelectObject, SetBkMode, SetTextColor, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, DT_LEFT, DT_NOPREFIX,
-        DT_WORDBREAK, FW_NORMAL, TRANSPARENT,
+        MonitorFromPoint, SelectObject, SetBkMode, SetTextColor, AC_SRC_ALPHA, AC_SRC_OVER,
+        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, DT_CALCRECT, DT_LEFT,
+        DT_NOPREFIX, DT_WORDBREAK, FW_NORMAL, MONITOR_DEFAULTTONEAREST, TRANSPARENT,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer,
         PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, ShowWindow, TranslateMessage,
@@ -558,6 +559,23 @@ mod win32_bubble {
         }
     }
 
+    unsafe fn monitor_dpi_for_anchor(anchor: PetAnchor) -> u32 {
+        let pt = POINT {
+            x: anchor.x + (anchor.width / 2) as i32,
+            y: anchor.y,
+        };
+        let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        if mon.is_null() {
+            return 96;
+        }
+        let (mut dx, mut dy) = (96u32, 96u32);
+        if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) == 0 && dx >= 96 {
+            dx.clamp(96, 288)
+        } else {
+            96
+        }
+    }
+
     unsafe fn render_layered_bubble(
         hwnd: HWND,
         text: &str,
@@ -565,14 +583,64 @@ mod win32_bubble {
         anchor: PetAnchor,
         style: BubbleStyle,
     ) {
-        let (w, h) = style.measure(text);
-        let (x, y) = compute_bubble_origin(anchor, w, h);
-        let chrome = rasterize_with_style(w, h, mood, true, style);
-
+        let dpi = monitor_dpi_for_anchor(anchor);
+        let scaled = style.scaled_for_dpi(dpi);
         let mem_dc = CreateCompatibleDC(ptr::null_mut());
         if mem_dc.is_null() {
             return;
         }
+
+        let font_face = to_wide("Microsoft YaHei UI");
+        let hfont = CreateFontW(
+            -(scaled.font_px as i32),
+            0,
+            0,
+            0,
+            FW_NORMAL as i32,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            4,
+            0,
+            font_face.as_ptr(),
+        );
+        let old_font = if !hfont.is_null() {
+            SelectObject(mem_dc, hfont)
+        } else {
+            ptr::null_mut()
+        };
+
+        let wide_text = to_wide(text);
+        let text_len = (wide_text.len().saturating_sub(1)) as i32;
+        let max_inner_w = BubbleStyle::max_text_width(dpi) as i32;
+        let mut calc_rect = RECT {
+            left: 0,
+            top: 0,
+            right: max_inner_w,
+            bottom: 0,
+        };
+        let (w, h) = if text_len > 0 {
+            DrawTextW(
+                mem_dc,
+                wide_text.as_ptr(),
+                text_len,
+                &mut calc_rect,
+                DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT,
+            );
+            let measured_w = (calc_rect.right - calc_rect.left).max(1) as u32;
+            let measured_h = (calc_rect.bottom - calc_rect.top).max(1) as u32;
+            scaled.clamp_box(measured_w, measured_h, dpi)
+        } else {
+            let (base_w, base_h) = style.measure(text);
+            (((base_w * dpi) + 48) / 96, ((base_h * dpi) + 48) / 96)
+        };
+
+        let (x, y) = compute_bubble_origin(anchor, w, h);
+        let chrome = rasterize_with_style(w, h, mood, true, scaled);
+
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -595,6 +663,12 @@ mod win32_bubble {
             if !hbm.is_null() {
                 DeleteObject(hbm);
             }
+            if !old_font.is_null() {
+                SelectObject(mem_dc, old_font);
+            }
+            if !hfont.is_null() {
+                DeleteObject(hfont);
+            }
             DeleteDC(mem_dc);
             return;
         }
@@ -603,44 +677,24 @@ mod win32_bubble {
         dst.copy_from_slice(&chrome);
 
         let old_bm = SelectObject(mem_dc, hbm);
-        let font_face = to_wide("Microsoft YaHei UI");
-        let hfont = CreateFontW(
-            -(style.font_px as i32),
-            0,
-            0,
-            0,
-            FW_NORMAL as i32,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            4,
-            0,
-            font_face.as_ptr(),
-        );
-        let old_font = if !hfont.is_null() {
-            SelectObject(mem_dc, hfont)
-        } else {
-            ptr::null_mut()
-        };
 
         SetBkMode(mem_dc, TRANSPARENT as i32);
-        let [r, g, b] = style.foreground;
+        let [r, g, b] = scaled.foreground;
         SetTextColor(mem_dc, COLORREF::from_le_bytes([r, g, b, 0]));
 
+        let pad_x = ((16 * dpi + 48) / 96) as i32;
+        let pad_top = ((11 * dpi + 48) / 96) as i32;
+        let pad_bottom = ((20 * dpi + 48) / 96) as i32;
         let mut text_rect = RECT {
-            left: 16,
-            top: 12,
-            right: (w as i32) - 16,
-            bottom: (h as i32) - 18,
+            left: pad_x,
+            top: pad_top,
+            right: (w as i32) - pad_x,
+            bottom: (h as i32) - pad_bottom,
         };
-        let wide_text = to_wide(text);
         DrawTextW(
             mem_dc,
             wide_text.as_ptr(),
-            (wide_text.len() - 1) as i32,
+            text_len,
             &mut text_rect,
             DT_LEFT | DT_WORDBREAK | DT_NOPREFIX,
         );

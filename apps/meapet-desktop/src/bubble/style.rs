@@ -83,23 +83,59 @@ impl BubbleStyle {
         (self.font_px * 3).div_ceil(2)
     }
 
+    pub fn scaled_for_dpi(self, dpi: u32) -> Self {
+        let clamped = dpi.clamp(96, 288);
+        Self {
+            font_px: ((self.font_px * clamped) + 48) / 96,
+            ..self
+        }
+    }
+
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn max_text_width(dpi: u32) -> u32 {
+        let clamped = dpi.clamp(96, 288);
+        (368 * clamped + 48) / 96
+    }
+
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn clamp_box(self, text_w: u32, text_h: u32, dpi: u32) -> (u32, u32) {
+        let clamped = dpi.clamp(96, 288);
+        let s = |n: u32| (n * clamped + 48) / 96;
+        let min_w = s(160);
+        let max_w = s(400);
+        let pad_x = s(36);
+        let chrome_h = s(34);
+        let min_h = self.line_height() + chrome_h;
+        let max_h = self.line_height() * 8 + s(44);
+        let w = (text_w.saturating_add(pad_x)).clamp(min_w, max_w);
+        let h = (text_h.saturating_add(chrome_h)).clamp(min_h, max_h);
+        (w, h)
+    }
+
     pub fn measure(self, text: &str) -> (u32, u32) {
+        let col_units = self.columns().max(1) * 100;
         let mut lines = 0usize;
-        let mut longest = 0usize;
+        let mut longest_units = 0usize;
         for line in text.lines() {
-            let len = line.chars().count().max(1);
-            lines += len.div_ceil(self.columns());
-            longest = longest.max(len);
+            let units: usize = line
+                .chars()
+                .map(|c| if c.is_ascii() { 56usize } else { 100usize })
+                .sum::<usize>()
+                .max(100);
+            lines += units.div_ceil(col_units);
+            longest_units = longest_units.max(units);
             if lines >= 8 {
                 break;
             }
         }
+        let lines = lines.clamp(1, 8);
         let width = if lines > 1 {
             380
         } else {
-            ((longest as u32) * self.font_px + 52).clamp(160, 380)
+            let text_px = ((longest_units as u32) * self.font_px).div_ceil(100);
+            (text_px + 52).clamp(160, 380)
         };
-        (width, lines.clamp(1, 8) as u32 * self.line_height() + 44)
+        (width, lines as u32 * self.line_height() + 44)
     }
 }
 
@@ -135,5 +171,23 @@ mod tests {
         let message = "今天把文件保存好了，明天再继续吧。";
         assert!(light.measure(message).1 > BubbleStyle::default().measure(message).1);
         assert_eq!(light.measure(&"你".repeat(500)), (380, 332));
+    }
+
+    #[test]
+    fn ascii_and_dpi_scaling_measure_proportionally_and_clamp_safely() {
+        let base = BubbleStyle::default();
+        let (ascii_w, ascii_h) = base.measure("Build passed (0 errors)");
+        let (cjk_w, _) = base.measure("构建已全部通过没有任何报错提示信息");
+        assert!(
+            ascii_w < cjk_w,
+            "ASCII width {ascii_w} should be narrower than CJK {cjk_w}"
+        );
+        assert_eq!(ascii_h, base.line_height() + 44);
+
+        let hidpi = base.scaled_for_dpi(144);
+        assert_eq!(hidpi.font_px, 24);
+        let (bw, bh) = hidpi.clamp_box(180, 48, 144);
+        assert!((240..=600).contains(&bw));
+        assert!(bh >= hidpi.line_height() + 51);
     }
 }

@@ -176,6 +176,21 @@ pub struct Screen {
     saving: bool,
     failed: bool,
     cancel_queued: bool,
+    voice_state: String,
+    voice_detail: String,
+    voice_enabled: bool,
+    voice_mode: String,
+    ptt_hotkey: String,
+    kws_enabled: bool,
+    vision_enabled: bool,
+    watcher_enabled: bool,
+    watcher_idle_only: bool,
+    voice_pending: bool,
+    voice_guide: bool,
+    watch_open: bool,
+    watch_busy: bool,
+    watcher_saving: bool,
+    config_cache: Option<Value>,
 }
 
 impl Screen {
@@ -245,6 +260,61 @@ impl Screen {
         r.ended = true;
         cx.redraw();
         cx.follow();
+    }
+    fn voice_active(&self) -> bool {
+        matches!(self.voice_state.as_str(), "listening" | "processing")
+    }
+    fn refresh_controls(&mut self, cx: &mut Ctx) {
+        cx.request("chat.state", PanelCommand::GetState);
+        cx.request("chat.cfg", PanelCommand::GetConfig);
+    }
+    fn apply_state(&mut self, v: &Value) {
+        let st = if v["state"].is_object() {
+            &v["state"]
+        } else {
+            v
+        };
+        if let Some(vs) = st["voice_state"].as_str().filter(|t| !t.is_empty()) {
+            self.voice_state = vs.to_owned();
+        }
+        if let Some(we) = st["watcher_enabled"].as_bool() {
+            self.watcher_enabled = we;
+        }
+    }
+    fn apply_config(&mut self, v: &Value) {
+        if !v.is_object() {
+            return;
+        }
+        self.config_cache = Some(v.clone());
+        self.voice_enabled = v["voice_input"]["enabled"] == true;
+        self.voice_mode = s(&v["voice_input"], "mode").to_owned();
+        self.ptt_hotkey = s(&v["voice_input"], "ptt_hotkey").to_owned();
+        self.kws_enabled = v["voice_input"]["wake_word"]["enabled"] == true;
+        self.vision_enabled = v["vision"]["enabled"] == true;
+        self.watcher_enabled = v["watcher"]["enabled"] == true;
+        self.watcher_idle_only = v["watcher"]["idle_only"].as_bool().unwrap_or(true);
+        if self.voice_enabled {
+            self.voice_guide = false;
+        }
+    }
+    fn voice_summary(&self) -> String {
+        if !self.voice_enabled {
+            return "未启用".into();
+        }
+        let base = match self.voice_state.as_str() {
+            "listening" => "正在收音",
+            "processing" => "正在转写",
+            "error" => "异常（请检查设备或模型）",
+            _ if self.kws_enabled => "待机 · 唤醒词监听中",
+            _ => "待机（已启用）",
+        };
+        let mut out = base.to_owned();
+        if !self.ptt_hotkey.trim().is_empty() {
+            out.push_str(&format!(" · 快捷键 {}", self.ptt_hotkey.trim()));
+        } else if !self.voice_mode.trim().is_empty() && self.voice_state == "idle" {
+            out.push_str(&format!(" · {}", self.voice_mode.trim()));
+        }
+        out
     }
     fn history(&mut self, cx: &mut Ctx) {
         self.timeline += 1;
@@ -574,6 +644,16 @@ impl Screen {
                 cx.redraw();
                 return;
             }
+            "status_update" if s(v, "state") == "watching" => {
+                self.watch_busy = true;
+                cx.redraw();
+                return;
+            }
+            "status_update" if s(v, "state") == "idle" && self.watch_busy => {
+                self.watch_busy = false;
+                cx.redraw();
+                return;
+            }
             "private_answer" => {
                 if !s(v, "id").is_empty() {
                     self.answer(
@@ -588,9 +668,26 @@ impl Screen {
             }
             "config_reloaded" => {
                 cx.route("routes", json!({"action":"status"}));
+                self.refresh_controls(cx);
                 return;
             }
-            "voice_state_changed" => return self.prefill(s(v, "transcript"), cx),
+            "voice_state_changed" => {
+                let st = s(v, "state");
+                if !st.is_empty() {
+                    self.voice_state = st.to_owned();
+                    self.voice_pending = false;
+                }
+                let detail = s(v, "detail");
+                if !detail.is_empty() {
+                    self.voice_detail = detail.to_owned();
+                }
+                let transcript = s(v, "transcript");
+                if !transcript.is_empty() {
+                    self.prefill(transcript, cx);
+                }
+                cx.redraw();
+                return;
+            }
             _ if id.is_empty() => return,
             "turn_started" => {
                 if self.rows.iter().any(|row| row.id == id && row.ended) {
@@ -732,6 +829,78 @@ impl Screen {
                 self.matches.qq_watch = false;
                 cx.status("暂时无法读取 QQ 通知进度。回到聊天页可重查，未重复提交。");
             }
+            return;
+        }
+        if tag == "chat.state" {
+            if let Ok(v) = result {
+                self.apply_state(v);
+                cx.redraw();
+            }
+            return;
+        }
+        if tag == "chat.cfg" {
+            if let Ok(v) = result {
+                self.apply_config(v);
+                cx.redraw();
+            }
+            return;
+        }
+        if tag == "chat.voice" {
+            self.voice_pending = false;
+            match result {
+                Ok(v) => {
+                    let st = s(v, "state");
+                    if !st.is_empty() {
+                        self.voice_state = st.to_owned();
+                    }
+                    cx.status(if self.voice_state == "listening" {
+                        "正在收音，说完可自动转写或再点停止。"
+                    } else {
+                        "已停止语音收音。"
+                    });
+                }
+                Err(message) => {
+                    if !self.voice_enabled {
+                        self.voice_guide = true;
+                        self.watch_open = false;
+                    }
+                    cx.status(message);
+                }
+            }
+            cx.redraw();
+            return;
+        }
+        if tag == "chat.watch.now" {
+            self.watch_busy = false;
+            match result {
+                Ok(_) => cx.status("已发起单次屏幕观察，结果将显示在对话中。"),
+                Err(message) => cx.status(message),
+            }
+            cx.redraw();
+            return;
+        }
+        if tag == "chat.watcher.toggle" {
+            self.watcher_saving = false;
+            match result {
+                Ok(v) => {
+                    if v.get("watcher").is_some() {
+                        self.apply_config(v);
+                    } else {
+                        self.watcher_enabled = !self.watcher_enabled;
+                        self.refresh_controls(cx);
+                    }
+                    cx.status(if self.watcher_enabled {
+                        "已开启空闲自动看屏观察。"
+                    } else {
+                        "已暂停空闲自动看屏观察。"
+                    });
+                }
+                Err(message) => {
+                    cx.status(message);
+                    self.refresh_controls(cx);
+                }
+            }
+            cx.redraw();
             return;
         }
         if tag.starts_with("history.") && tag != format!("history.{}", self.timeline) {
@@ -935,6 +1104,107 @@ impl Screen {
                 }
             }
             "chat.tasks" => cx.go("tasks", ""),
+            "chat.voice" => {
+                if self.voice_pending {
+                    return;
+                }
+                if self.voice_active() {
+                    self.voice_pending = true;
+                    cx.request(
+                        "chat.voice",
+                        PanelCommand::VoiceToggle {
+                            action: "stop".into(),
+                        },
+                    );
+                    cx.redraw();
+                } else if self.voice_enabled {
+                    self.voice_pending = true;
+                    self.voice_guide = false;
+                    cx.request(
+                        "chat.voice",
+                        PanelCommand::VoiceToggle {
+                            action: "start".into(),
+                        },
+                    );
+                    cx.redraw();
+                } else {
+                    self.voice_guide = !self.voice_guide;
+                    if self.voice_guide {
+                        self.watch_open = false;
+                        self.choosing = false;
+                        cx.status("语音输入尚未启用，可前往「设置 → 语音与听写」开启。");
+                        cx.redraw();
+                        cx.bottom();
+                    } else {
+                        cx.redraw();
+                    }
+                }
+            }
+            "chat.voice.close" => {
+                self.voice_guide = false;
+                cx.redraw();
+            }
+            "chat.voice.settings" => {
+                self.voice_guide = false;
+                cx.go("settings", "audio");
+            }
+            "chat.watch" => {
+                self.watch_open = !self.watch_open;
+                if self.watch_open {
+                    self.voice_guide = false;
+                    self.choosing = false;
+                    self.refresh_controls(cx);
+                    cx.redraw();
+                    cx.bottom();
+                } else {
+                    cx.redraw();
+                }
+            }
+            "chat.watch.close" => {
+                self.watch_open = false;
+                cx.redraw();
+            }
+            "chat.watch.now" => {
+                if self.watch_busy {
+                    return;
+                }
+                self.watch_busy = true;
+                self.watch_open = false;
+                cx.request(
+                    "chat.watch.now",
+                    PanelCommand::TriggerWatchNow {
+                        scope: None,
+                        application: None,
+                    },
+                );
+                cx.status("正在请求单次屏幕观察确认…");
+                cx.redraw();
+            }
+            "chat.watcher.toggle" => {
+                if self.watcher_saving {
+                    return;
+                }
+                if !self.vision_enabled && !self.watcher_enabled {
+                    cx.status("请先在「设置 → 隐私与屏幕」启用视觉能力，再开启空闲自动观察。");
+                    return;
+                }
+                let Some(mut cfg) = self.config_cache.clone() else {
+                    self.refresh_controls(cx);
+                    cx.status("正在读取当前配置，请稍后再试。");
+                    return;
+                };
+                if !cfg["watcher"].is_object() {
+                    cfg["watcher"] = json!({});
+                }
+                cfg["watcher"]["enabled"] = json!(!self.watcher_enabled);
+                self.watcher_saving = true;
+                cx.save_config("chat.watcher.toggle", cfg);
+                cx.redraw();
+            }
+            "chat.watch.settings" => {
+                self.watch_open = false;
+                cx.go("settings", "privacy");
+            }
             // The card close control and the footer toggle coexist in R6,
             // so they must not share a widget ID or toggle on stale clicks.
             "chat.models.close" => {
@@ -944,6 +1214,8 @@ impl Screen {
             "chat.models" => {
                 self.choosing = !self.choosing;
                 if self.choosing {
+                    self.watch_open = false;
+                    self.voice_guide = false;
                     self.route_draft = None;
                     self.route_tree = Default::default();
                     for key in ["route.model", "route.scope", "route.strategy", "route.free"] {
@@ -1052,6 +1324,8 @@ impl Page for Screen {
         if self.rows.is_empty()
             && self.active.is_empty()
             && !self.choosing
+            && !self.watch_open
+            && !self.voice_guide
             && self.recovery.is_empty()
             && (!self.matches.busy() || self.matches.matching())
             && self.compact.is_none()
@@ -1095,10 +1369,72 @@ impl Page for Screen {
             }
         } else if self.pending.is_some() || !self.active.is_empty() {
             ui.chat_progress = Some("正在回复…");
+        } else if self.voice_state == "listening" {
+            ui.chat_progress = Some("正在收音…");
+        } else if self.voice_state == "processing" {
+            ui.chat_progress = Some("正在转写…");
+        } else if self.watch_busy {
+            ui.chat_progress = Some("正在看屏…");
         }
         if self.choosing {
             ui.card_begin("对话模型与策略", Some("chat.models.close"));
             self.routes(ui);
+            ui.card_end();
+        }
+        if self.voice_guide {
+            ui.card_begin("本地语音输入", Some("chat.voice.close"));
+            ui.muted("本地麦克风听写（PTT / 唤醒词）当前未启用。开启后可在此一键开始或停止收音。");
+            ui.actions(&[("chat.voice.settings", "前往语音设置")]);
+            ui.card_end();
+        }
+        if self.watch_open {
+            ui.card_begin("屏幕观察与语音状态", Some("chat.watch.close"));
+            ui.pair(
+                "视觉能力",
+                if self.vision_enabled {
+                    "已开启（单次授权）"
+                } else {
+                    "未开启"
+                },
+            );
+            ui.pair(
+                "空闲自动观察",
+                if self.watcher_enabled {
+                    if self.watcher_idle_only {
+                        "已开启（仅空闲时）"
+                    } else {
+                        "已开启"
+                    }
+                } else {
+                    "已暂停"
+                },
+            );
+            let voice_summary = self.voice_summary();
+            ui.pair("语音与唤醒", &voice_summary);
+            if !self.voice_detail.is_empty() {
+                ui.muted(&self.voice_detail);
+            }
+            ui.actions(&[
+                (
+                    "chat.watch.now",
+                    if self.watch_busy {
+                        "正在看屏…"
+                    } else {
+                        "立即看屏（单次确认）"
+                    },
+                ),
+                (
+                    "chat.watcher.toggle",
+                    if self.watcher_saving {
+                        "保存中…"
+                    } else if self.watcher_enabled {
+                        "暂停自动观察"
+                    } else {
+                        "开启自动观察"
+                    },
+                ),
+                ("chat.watch.settings", "隐私与看屏设置"),
+            ]);
             ui.card_end();
         }
         if !self.recovery.is_empty() {
@@ -1173,8 +1509,22 @@ impl Page for Screen {
         } else {
             model
         };
+        let voice_label = match self.voice_state.as_str() {
+            "listening" => "停麦",
+            "processing" => "转写中",
+            _ => "语音",
+        };
+        let watch_label = if self.watch_busy {
+            "看屏中"
+        } else if self.watcher_enabled {
+            "看屏·开"
+        } else {
+            "看屏"
+        };
         let mut controls = vec![
             ("attach", "附件"),
+            ("chat.voice", voice_label),
+            ("chat.watch", watch_label),
             ("chat.models", model),
             ("chat.tasks", "任务"),
         ];
@@ -1249,6 +1599,7 @@ impl Page for Screen {
                 self.focus = arg.strip_prefix("reply:").unwrap_or_default().into();
                 self.history(cx);
                 cx.route("routes", json!({"action":"status"}));
+                self.refresh_controls(cx);
                 if matches!(arg.as_str(), "open_timeline" | "open_owner_submit") {
                     cx.skill(
                         if arg == "open_owner_submit" {
@@ -2083,5 +2434,126 @@ mod tests {
         assert_eq!(commands, ["compact", "cancel_compact"]);
         assert_eq!(cx.get("composer"), "新内容");
         assert!(!chat.busy());
+    }
+
+    #[test]
+    fn voice_and_watcher_controls_sync_state_and_dispatch_safe_commands() {
+        let (mut chat, mut cx) = (Screen::default(), Ctx::default());
+        chat.on(&Event::Open(String::new()), &mut cx);
+        assert!(cx.effects.iter().any(
+            |e| matches!(e, Effect::Request(tag, PanelCommand::GetState) if tag == "chat.state")
+        ));
+        assert!(cx.effects.iter().any(
+            |e| matches!(e, Effect::Request(tag, PanelCommand::GetConfig) if tag == "chat.cfg")
+        ));
+        cx.effects.clear();
+
+        // Voice disabled -> opens guidance card without toggling mic.
+        action(&mut chat, &mut cx, "chat.voice");
+        assert!(!cx
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Request(_, PanelCommand::VoiceToggle { .. }))));
+        let ui = render(&chat);
+        assert!(ui
+            .rows
+            .iter()
+            .any(|n| matches!(n, Node::CardBegin { title, .. } if title == "本地语音输入")));
+
+        // Receive config with voice + vision enabled, watcher off.
+        let cfg = json!({
+            "voice_input": {
+                "enabled": true,
+                "mode": "ptt",
+                "ptt_hotkey": "Ctrl+Shift+Space",
+                "wake_word": { "enabled": true }
+            },
+            "vision": { "enabled": true },
+            "watcher": { "enabled": false, "idle_only": true }
+        });
+        chat.on(&Event::Reply("chat.cfg".into(), Ok(cfg)), &mut cx);
+        chat.on(
+            &Event::Reply(
+                "chat.state".into(),
+                Ok(json!({ "state": { "voice_state": "idle", "watcher_enabled": false } })),
+            ),
+            &mut cx,
+        );
+
+        // Enabled voice toggles mic start -> listening -> stop.
+        cx.effects.clear();
+        action(&mut chat, &mut cx, "chat.voice");
+        assert!(cx.effects.iter().any(|e| matches!(
+            e,
+            Effect::Request(tag, PanelCommand::VoiceToggle { action })
+                if tag == "chat.voice" && action == "start"
+        )));
+        push(
+            &mut chat,
+            &mut cx,
+            "voice_state_changed",
+            json!({ "state": "listening", "detail": "正在监听麦克风" }),
+        );
+        let ui = render(&chat);
+        assert_eq!(ui.chat_progress, Some("正在收音…"));
+        assert!(ui.rows.iter().any(|n| matches!(
+            n,
+            Node::Actions(keys, _) if keys.iter().any(|(k, l)| k == "chat.voice" && l == "停麦")
+        )));
+
+        // Transcript push prefills composer while updating state.
+        push(
+            &mut chat,
+            &mut cx,
+            "voice_state_changed",
+            json!({ "state": "idle", "detail": "识别完成", "transcript": "今天天气怎么样" }),
+        );
+        assert_eq!(cx.get("composer"), "今天天气怎么样");
+
+        // Clicking watch opens inline card (never fires capture immediately).
+        cx.effects.clear();
+        action(&mut chat, &mut cx, "chat.watch");
+        assert!(!cx
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Request(_, PanelCommand::TriggerWatchNow { .. }))));
+        let ui = render(&chat);
+        assert!(ui
+            .rows
+            .iter()
+            .any(|n| matches!(n, Node::CardBegin { title, .. } if title == "屏幕观察与语音状态")));
+
+        // Toggle Watcher ON saves updated config without touching unrelated keys.
+        cx.effects.clear();
+        action(&mut chat, &mut cx, "chat.watcher.toggle");
+        let saved = cx.effects.iter().find_map(|e| match e {
+            Effect::Request(tag, PanelCommand::SaveConfig { config_json })
+                if tag == "chat.watcher.toggle" =>
+            {
+                serde_json::from_str::<Value>(config_json).ok()
+            }
+            _ => None,
+        });
+        let saved = saved.expect("watcher toggle should save config");
+        assert_eq!(saved["watcher"]["enabled"], true);
+        assert_eq!(saved["vision"]["enabled"], true);
+        chat.on(
+            &Event::Reply("chat.watcher.toggle".into(), Ok(saved)),
+            &mut cx,
+        );
+        let ui = render(&chat);
+        assert!(ui.rows.iter().any(|n| matches!(
+            n,
+            Node::Actions(keys, _) if keys.iter().any(|(k, l)| k == "chat.watch" && l == "看屏·开")
+        )));
+
+        // Explicit one-shot watch triggers host consent command.
+        cx.effects.clear();
+        action(&mut chat, &mut cx, "chat.watch.now");
+        assert!(cx.effects.iter().any(|e| matches!(
+            e,
+            Effect::Request(tag, PanelCommand::TriggerWatchNow { scope: None, application: None })
+                if tag == "chat.watch.now"
+        )));
     }
 }

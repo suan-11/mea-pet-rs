@@ -11,6 +11,10 @@ $files = [ordered]@{
     'examples\skills\sorted-unique.json'  = 'examples\skills\sorted-unique.json'
     'examples\skills\double-rhai.json'    = 'examples\skills\double-rhai.json'
     'examples\skills\git-module-checklist.json' = 'examples\skills\git-module-checklist.json'
+    'examples\skills\extract-error-lines.json'  = 'examples\skills\extract-error-lines.json'
+    'examples\skills\extract-markdown-todos.json' = 'examples\skills\extract-markdown-todos.json'
+    'examples\skills\tally-tags.json'     = 'examples\skills\tally-tags.json'
+    'docs\mcp-loopback-guide.zh-CN.md'    = 'mcp-loopback-guide.zh-CN.md'
 }
 foreach ($source in $files.Keys) {
     $original = Join-Path $repo $source

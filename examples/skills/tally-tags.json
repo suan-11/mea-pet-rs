@@ -1,0 +1,66 @@
+{
+  "aliases": [
+    "频次统计",
+    "标签统计",
+    "统计频次"
+  ],
+  "description": "清理多行标签或分类项的首尾空白并忽略空行，按 Unicode 升序统计每项出现次数，输出格式为“项: 次数”。",
+  "id": "tally-tags",
+  "name": "标签频次统计",
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "skill": 1,
+  "tests": [
+    {
+      "expect": "backend: 2\nui: 3",
+      "input": "  ui \nbackend\nui\n\nbackend\nui"
+    }
+  ],
+  "version": "1.0.0",
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "rhai": null,
+    "steps": [
+      {
+        "from": [
+          "input"
+        ],
+        "id": "s1",
+        "op": "lines.split.v1"
+      },
+      {
+        "from": [
+          "s1"
+        ],
+        "id": "s2",
+        "op": "lines.capture.v1",
+        "pattern": "^[ \\t]*([^ \\t].*?)[ \\t]*$"
+      },
+      {
+        "from": [
+          "s2"
+        ],
+        "id": "s3",
+        "op": "lines.sort.v1"
+      },
+      {
+        "from": [
+          "s3"
+        ],
+        "id": "s4",
+        "op": "lines.tally.v1",
+        "template": "{key}: {count}"
+      },
+      {
+        "from": [
+          "s4"
+        ],
+        "id": "s5",
+        "op": "lines.join.v1"
+      }
+    ]
+  }
+}

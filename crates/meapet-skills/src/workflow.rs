@@ -70,6 +70,8 @@ pub(crate) enum Op {
     Unique,
     #[serde(rename = "lines.relative.v1")]
     Relative,
+    #[serde(rename = "lines.filter.v1")]
+    Filter,
     #[serde(rename = "lines.capture.v1")]
     Capture,
     #[serde(rename = "lines.tally.v1")]
@@ -98,9 +100,12 @@ impl Op {
         match self {
             Self::Trim | Self::Upper => (Text, Text),
             Self::Split => (Text, Lines),
-            Self::Unique | Self::Sort | Self::Relative | Self::Capture | Self::Tally => {
-                (Lines, Lines)
-            }
+            Self::Unique
+            | Self::Sort
+            | Self::Relative
+            | Self::Filter
+            | Self::Capture
+            | Self::Tally => (Lines, Lines),
             Self::Join => (Lines, Text),
             Self::Sum => (Integers, Integer),
             Self::Balance => (Ledger, Integer),
@@ -217,7 +222,7 @@ impl Plan {
             if !id_ok(&step.id)
                 || types.contains_key(step.id.as_str())
                 || step.from.len() != if step.op == Op::Merge { 2 } else { 1 }
-                || step.pattern.is_some() != (step.op == Op::Capture)
+                || step.pattern.is_some() != matches!(step.op, Op::Capture | Op::Filter)
                 || step.template.is_some() != (step.op == Op::Tally)
                 || step.value.is_some() != matches!(step.op, Op::Scale | Op::Add)
                 || step.value.is_some_and(|v| v.unsigned_abs() > 1_000_000)
@@ -225,7 +230,15 @@ impl Plan {
                 return Err("步骤编号、参数或输入个数无效".into());
             }
             if let Some(pattern) = &step.pattern {
-                crate::rows::capture_pattern(pattern)?;
+                match step.op {
+                    Op::Capture => {
+                        crate::rows::capture_pattern(pattern)?;
+                    }
+                    Op::Filter => {
+                        crate::rows::filter_pattern(pattern)?;
+                    }
+                    _ => unreachable!(),
+                }
             }
             if let Some(template) = &step.template {
                 crate::rows::validate_template(template)?;
@@ -280,6 +293,9 @@ impl Plan {
                 Op::Upper => json!(string()?.to_uppercase()),
                 Op::Split => json!(string()?.lines().collect::<Vec<_>>()),
                 Op::Relative => crate::rows::relative(items()?),
+                Op::Filter => {
+                    crate::rows::filter(items()?, step.pattern.as_deref().ok_or("missing")?)?
+                }
                 Op::Capture => {
                     crate::rows::capture(items()?, step.pattern.as_deref().ok_or("missing")?)?
                 }

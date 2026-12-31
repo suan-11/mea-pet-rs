@@ -4,6 +4,26 @@ use regex::{Regex, RegexBuilder};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+pub(crate) fn filter_pattern(pattern: &str) -> Result<Regex> {
+    if pattern.len() > 240
+        || !pattern.starts_with('^')
+        || !pattern.ends_with('$')
+        || pattern.contains("(?i")
+        || pattern.chars().any(char::is_control)
+    {
+        return Err("筛选规则需要首尾锚点且不包含捕获组".into());
+    }
+    let re = RegexBuilder::new(pattern)
+        .size_limit(128 * 1024)
+        .dfa_size_limit(256 * 1024)
+        .nest_limit(12)
+        .build()
+        .map_err(|_| "筛选规则格式或复杂度超限")?;
+    if re.captures_len() != 1 {
+        return Err("筛选规则需要首尾锚点且不包含捕获组".into());
+    }
+    Ok(re)
+}
 pub(crate) fn capture_pattern(pattern: &str) -> Result<Regex> {
     if pattern.len() > 240
         || !pattern.starts_with('^')
@@ -59,6 +79,17 @@ pub(crate) fn relative(rows: &[Value]) -> Value {
         .collect::<Vec<_>>();
     json!(normalized)
 }
+pub(crate) fn filter(rows: &[Value], pattern: &str) -> Result<Value> {
+    let re = filter_pattern(pattern)?;
+    Ok(json!(rows
+        .iter()
+        .filter_map(|item| {
+            let s = item.as_str()?;
+            let m = re.find(s)?;
+            (m.as_str() == s).then_some(s)
+        })
+        .collect::<Vec<_>>()))
+}
 pub(crate) fn capture(rows: &[Value], pattern: &str) -> Result<Value> {
     let re = capture_pattern(pattern)?;
     Ok(json!(rows
@@ -113,6 +144,21 @@ mod tests {
         assert_eq!(
             capture(&[json!("a/x"), json!("b")], "^([a-z]+)/x$").unwrap(),
             json!(["a"])
+        );
+        for bad in ["ERROR", "^(ERROR)$", "^(?i)ERROR$", "^(a{9999999})$"] {
+            assert!(filter_pattern(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            filter(
+                &[
+                    json!("INFO ok"),
+                    json!("2026 ERROR boom"),
+                    json!("WARN low")
+                ],
+                "^.*(?:ERROR|WARN).*$"
+            )
+            .unwrap(),
+            json!(["2026 ERROR boom", "WARN low"])
         );
         assert_eq!(
             relative(&[

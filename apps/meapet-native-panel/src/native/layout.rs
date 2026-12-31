@@ -99,8 +99,138 @@ pub(super) fn compute_chrome(w: i32, _h: i32, dpi: i32, is_chat: bool) -> Chrome
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ComposerSlots {
+    pub attach: RECT,
+    pub voice: Option<RECT>,
+    pub watch: Option<RECT>,
+    pub model: RECT,
+    pub task: Option<RECT>,
+    pub jump: RECT,
+    pub send: Option<RECT>,
+}
+
+/// Pure single-row composer toolbar layout inside `[box_left..box_left+box_w]`.
+/// Adapts between icon+label on wide cards and compact 32px icon buttons on
+/// narrow windows so every action and Send/Stop stay aligned without overlap.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn composer_slots(
+    box_left: i32,
+    box_w: i32,
+    bar_y: i32,
+    dpi: i32,
+    narrow: bool,
+    has_send: bool,
+    has_voice: bool,
+    has_watch: bool,
+    has_task: bool,
+    long_model: bool,
+) -> ComposerSlots {
+    let d = |n| scale(n, dpi);
+    let h = d(32);
+    let inner_l = box_left + d(10);
+    let inner_r = box_left + box_w - d(10);
+    let gap = d(4);
+    let send_gap = d(6);
+    let wide_bar = box_w >= d(580);
+    let send_w = if has_send {
+        if narrow {
+            d(68)
+        } else {
+            d(80)
+        }
+    } else {
+        0
+    };
+    let send = has_send.then_some(RECT {
+        left: inner_r - send_w,
+        right: inner_r,
+        top: bar_y,
+        bottom: bar_y + h,
+    });
+    let limit = if has_send {
+        inner_r - send_w - send_gap
+    } else {
+        inner_r
+    };
+    let jump_w = if box_w >= d(560) { d(96) } else { d(32) };
+    let jump = RECT {
+        left: (limit - jump_w - gap).max(inner_l),
+        right: (limit - gap).max(inner_l),
+        top: bar_y,
+        bottom: bar_y + h,
+    };
+    let attach_w = if wide_bar { d(64) } else { d(32) };
+    let attach = RECT {
+        left: inner_l,
+        right: inner_l + attach_w,
+        top: bar_y,
+        bottom: bar_y + h,
+    };
+    let mut cur = attach.right;
+    let voice = has_voice.then(|| {
+        let w = if wide_bar { d(64) } else { d(32) };
+        let r = RECT {
+            left: cur + gap,
+            right: cur + gap + w,
+            top: bar_y,
+            bottom: bar_y + h,
+        };
+        cur = r.right;
+        r
+    });
+    let watch = has_watch.then(|| {
+        let w = if wide_bar { d(72) } else { d(32) };
+        let r = RECT {
+            left: cur + gap,
+            right: cur + gap + w,
+            top: bar_y,
+            bottom: bar_y + h,
+        };
+        cur = r.right;
+        r
+    });
+    let model_l = cur + gap;
+    let task_w = if has_task {
+        if wide_bar {
+            d(64)
+        } else {
+            d(32)
+        }
+    } else {
+        0
+    };
+    let model_max_r = jump.left - if has_task { task_w + gap * 2 } else { gap };
+    let desired_model_w = if long_model { d(280) } else { d(114) };
+    let model_r = (model_l + desired_model_w)
+        .min(model_max_r)
+        .max(model_l + d(28));
+    let model = RECT {
+        left: model_l,
+        right: model_r,
+        top: bar_y,
+        bottom: bar_y + h,
+    };
+    let task = has_task.then_some(RECT {
+        left: model.right + gap,
+        right: model.right + gap + task_w,
+        top: bar_y,
+        bottom: bar_y + h,
+    });
+    ComposerSlots {
+        attach,
+        voice,
+        watch,
+        model,
+        task,
+        jump,
+        send,
+    }
+}
+
 /// Pure composer toolbar button rects inside [box_left..box_left+box_w].
 /// Guarantees send/stop is ALWAYS on the exact same row and NEVER wraps/clips.
+#[cfg(test)]
 pub(super) fn composer_toolbar_rects(
     box_left: i32,
     box_w: i32,
@@ -109,51 +239,10 @@ pub(super) fn composer_toolbar_rects(
     narrow: bool,
     has_send: bool,
 ) -> (RECT, RECT, Option<RECT>) {
-    let d = |n| scale(n, dpi);
-    let h = d(32);
-    let inner_l = box_left + d(10);
-    let inner_r = box_left + box_w - d(10);
-    let gap = d(6);
-    let send_w = if has_send {
-        if narrow {
-            d(70)
-        } else {
-            d(80)
-        }
-    } else {
-        0
-    };
-    let send_rect = if has_send {
-        Some(RECT {
-            left: inner_r - send_w,
-            right: inner_r,
-            top: bar_y,
-            bottom: bar_y + h,
-        })
-    } else {
-        None
-    };
-    let right_limit = if has_send {
-        inner_r - send_w - gap
-    } else {
-        inner_r
-    };
-    let attach_w = if narrow { d(62) } else { d(68) }.min((right_limit - inner_l).max(d(44)));
-    let attach_rect = RECT {
-        left: inner_l,
-        right: inner_l + attach_w,
-        top: bar_y,
-        bottom: bar_y + h,
-    };
-    let model_l = attach_rect.right + d(4);
-    let model_w = (right_limit - model_l).clamp(d(48), d(114));
-    let model_rect = RECT {
-        left: model_l,
-        right: (model_l + model_w).min(right_limit.max(model_l + d(20))),
-        top: bar_y,
-        bottom: bar_y + h,
-    };
-    (attach_rect, model_rect, send_rect)
+    let slots = composer_slots(
+        box_left, box_w, bar_y, dpi, narrow, has_send, false, false, false, false,
+    );
+    (slots.attach, slots.model, slots.send)
 }
 
 impl Plan {
@@ -1155,45 +1244,73 @@ impl Plan {
                 p.input_hex,
             );
 
-            // Single bottom toolbar row: Attach + Model (left), Send/Stop (right)
+            // Single bottom toolbar row: Attach + Voice + Watch + Model + Tasks (left), Jump/Progress + Send/Stop (right)
             let bar_y = edit_r.bottom + d(4);
             let send_entry = buttons.iter().find(|(k, _)| k == "send" || k == "cancel");
-            let (attach_r, mut model_r, send_r) = composer_toolbar_rects(
+            let voice = buttons.iter().find(|(k, _)| k == "chat.voice");
+            let watch = buttons.iter().find(|(k, _)| k == "chat.watch");
+            let task = buttons.iter().find(|(k, _)| k == "chat.tasks");
+            let long_model = buttons
+                .iter()
+                .any(|(k, label)| k == "chat.models" && label.chars().count() > 7);
+            let slots = composer_slots(
                 box_l,
                 box_w,
                 bar_y,
                 dpi,
                 chrome.narrow,
                 send_entry.is_some(),
+                voice.is_some(),
+                watch.is_some(),
+                task.is_some(),
+                long_model,
             );
-            let task = buttons.iter().find(|(k, _)| k == "chat.tasks");
-            if buttons
-                .iter()
-                .any(|(k, label)| k == "chat.models" && label.chars().count() > 7)
-            {
-                model_r.right = (model_r.left + d(320))
-                    .min(send_r.map_or(box_l + box_w - d(10), |r| r.left - d(4)));
-            }
-            let compact = box_w < d(400);
-            let task_w = if compact { d(34) } else { d(66) };
-            let limit = send_r.map_or(box_l + box_w - d(10), |r| r.left - d(4));
-            // A fixed slot keeps the input and all actions in place when
-            // progress or a return-to-latest control appears.
-            let jump_w = if box_w >= d(506) { d(112) } else { d(34) };
-            if task.is_some() {
-                model_r.right = model_r.right.min(limit - task_w - jump_w - d(12));
-            }
 
             if let Some((k, label)) = buttons.iter().find(|(k, _)| k == "attach") {
                 plan.add_bg(
                     k,
                     Kind::Button,
-                    Skin::ComposerAction { icon: 0xE723 },
+                    Skin::ComposerAction {
+                        icon: 0xE723,
+                        active: false,
+                    },
                     label,
-                    attach_r.left,
-                    attach_r.top,
-                    attach_r.right - attach_r.left,
-                    attach_r.bottom - attach_r.top,
+                    slots.attach.left,
+                    slots.attach.top,
+                    slots.attach.right - slots.attach.left,
+                    slots.attach.bottom - slots.attach.top,
+                    p.input_hex,
+                );
+            }
+            if let (Some((k, label)), Some(vr)) = (voice, slots.voice) {
+                let active = matches!(label.as_str(), "停麦" | "转写中");
+                let icon = if label == "停麦" { 0xE71A } else { 0xE720 };
+                plan.add_bg(
+                    k,
+                    Kind::Button,
+                    Skin::ComposerAction { icon, active },
+                    label,
+                    vr.left,
+                    vr.top,
+                    vr.right - vr.left,
+                    vr.bottom - vr.top,
+                    p.input_hex,
+                );
+            }
+            if let (Some((k, label)), Some(wr)) = (watch, slots.watch) {
+                let active = matches!(label.as_str(), "看屏·开" | "看屏中");
+                plan.add_bg(
+                    k,
+                    Kind::Button,
+                    Skin::ComposerAction {
+                        icon: 0xE7F4,
+                        active,
+                    },
+                    label,
+                    wr.left,
+                    wr.top,
+                    wr.right - wr.left,
+                    wr.bottom - wr.top,
                     p.input_hex,
                 );
             }
@@ -1201,29 +1318,35 @@ impl Plan {
                 plan.add_bg(
                     k,
                     Kind::Button,
-                    Skin::ComposerAction { icon: 0xE9E9 },
+                    Skin::ComposerAction {
+                        icon: 0xE9E9,
+                        active: label == "收起模型",
+                    },
                     label,
-                    model_r.left,
-                    model_r.top,
-                    model_r.right - model_r.left,
-                    model_r.bottom - model_r.top,
+                    slots.model.left,
+                    slots.model.top,
+                    slots.model.right - slots.model.left,
+                    slots.model.bottom - slots.model.top,
                     p.input_hex,
                 );
             }
-            if let Some((k, label)) = task {
+            if let (Some((k, label)), Some(tr)) = (task, slots.task) {
                 plan.add_bg(
                     k,
                     Kind::Button,
-                    Skin::ComposerAction { icon: 0xE9D5 },
+                    Skin::ComposerAction {
+                        icon: 0xE9D5,
+                        active: false,
+                    },
                     label,
-                    model_r.right + d(4),
-                    bar_y,
-                    task_w,
-                    bar_h,
+                    tr.left,
+                    tr.top,
+                    tr.right - tr.left,
+                    tr.bottom - tr.top,
                     p.input_hex,
                 );
             }
-            if let (Some((k, label)), Some(sr)) = (send_entry, send_r) {
+            if let (Some((k, label)), Some(sr)) = (send_entry, slots.send) {
                 plan.add_bg(
                     k,
                     Kind::Button,
@@ -1249,10 +1372,10 @@ impl Plan {
                     } else {
                         "回到最新"
                     },
-                    limit - jump_w - d(4),
-                    bar_y,
-                    jump_w,
-                    bar_h,
+                    slots.jump.left,
+                    slots.jump.top,
+                    slots.jump.right - slots.jump.left,
+                    slots.jump.bottom - slots.jump.top,
                     p.input_hex,
                 );
             } else if let Some(text) = ui.chat_progress {
@@ -1261,10 +1384,10 @@ impl Plan {
                     Kind::Label,
                     Skin::ChatProgress,
                     text,
-                    limit - jump_w - d(4),
-                    bar_y,
-                    jump_w,
-                    bar_h,
+                    slots.jump.left,
+                    slots.jump.top,
+                    slots.jump.right - slots.jump.left,
+                    slots.jump.bottom - slots.jump.top,
                     p.input_hex,
                 );
             }
@@ -1553,7 +1676,7 @@ mod tests {
             (360, 490),
             (1000, 520),
         ];
-        for dpi in [96, 120, 144] {
+        for dpi in [96, 120, 144, 192] {
             let d = |n: i32| scale(n, dpi);
             for (lw, lh) in sizes {
                 let w = d(lw);
@@ -1582,6 +1705,60 @@ mod tests {
                     snd.right <= ch.col_x + ch.col_w,
                     "send clipped at {lw}x{lh}@{dpi}"
                 );
+
+                // Full toolbar with Voice + Watch + Model + Tasks + Jump + Send
+                for long_model in [false, true] {
+                    let s = composer_slots(
+                        ch.col_x,
+                        ch.col_w,
+                        d(400),
+                        dpi,
+                        ch.narrow,
+                        true,
+                        true,
+                        true,
+                        true,
+                        long_model,
+                    );
+                    let vr = s.voice.expect("voice rect");
+                    let wr = s.watch.expect("watch rect");
+                    let tr = s.task.expect("task rect");
+                    let sr = s.send.expect("send rect");
+                    assert_eq!(s.attach.top, sr.top);
+                    assert_eq!(vr.top, sr.top);
+                    assert_eq!(wr.top, sr.top);
+                    assert_eq!(s.model.top, sr.top);
+                    assert_eq!(tr.top, sr.top);
+                    assert_eq!(s.jump.top, sr.top);
+                    assert!(
+                        s.attach.right <= vr.left,
+                        "attach overlaps voice at {lw}x{lh}@{dpi}"
+                    );
+                    assert!(
+                        vr.right <= wr.left,
+                        "voice overlaps watch at {lw}x{lh}@{dpi}"
+                    );
+                    assert!(
+                        wr.right <= s.model.left,
+                        "watch overlaps model at {lw}x{lh}@{dpi}"
+                    );
+                    assert!(
+                        s.model.right <= tr.left,
+                        "model overlaps task at {lw}x{lh}@{dpi}"
+                    );
+                    assert!(
+                        tr.right <= s.jump.left,
+                        "task overlaps jump at {lw}x{lh}@{dpi}"
+                    );
+                    assert!(
+                        s.jump.right <= sr.left,
+                        "jump overlaps send at {lw}x{lh}@{dpi}"
+                    );
+                    assert!(
+                        sr.right <= ch.col_x + ch.col_w,
+                        "send clipped at {lw}x{lh}@{dpi}"
+                    );
+                }
 
                 // Compatibility contract for test-native-panel.mjs:
                 if lw <= 394 {

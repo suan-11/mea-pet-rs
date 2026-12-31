@@ -1,0 +1,58 @@
+{
+  "aliases": [
+    "日志错误行",
+    "提取错误日志",
+    "告警行提取"
+  ],
+  "description": "从多行日志中筛选包含 ERROR、WARN、FATAL 或 PANIC 的行并去重，按首次出现顺序以换行连接。仅处理已粘贴文本，不读取磁盘文件。",
+  "id": "extract-error-lines",
+  "name": "日志错误行提取",
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "skill": 1,
+  "tests": [
+    {
+      "expect": "2026-12-31 ERROR db timeout\n2026-12-31 WARN retry #1",
+      "input": "2026-12-31 INFO server ready\n2026-12-31 ERROR db timeout\n2026-12-31 WARN retry #1\n2026-12-31 ERROR db timeout"
+    }
+  ],
+  "version": "1.0.0",
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "rhai": null,
+    "steps": [
+      {
+        "from": [
+          "input"
+        ],
+        "id": "s1",
+        "op": "lines.split.v1"
+      },
+      {
+        "from": [
+          "s1"
+        ],
+        "id": "s2",
+        "op": "lines.filter.v1",
+        "pattern": "^.*(?:ERROR|WARN|FATAL|PANIC).*$"
+      },
+      {
+        "from": [
+          "s2"
+        ],
+        "id": "s3",
+        "op": "lines.unique.v1"
+      },
+      {
+        "from": [
+          "s3"
+        ],
+        "id": "s4",
+        "op": "lines.join.v1"
+      }
+    ]
+  }
+}

@@ -631,3 +631,45 @@ fn consult_uses_the_host_slot_and_discards_late_completion() {
     assert_eq!(result["state"], "cancelled");
     assert!(!result.to_string().contains("LATE_PRIVATE"));
 }
+
+#[test]
+fn practical_skill_templates_pass_independent_oracles_in_isolated_worker() {
+    let tmp = Temp::new("practical_templates");
+    let host = tmp.host();
+    let cases = [
+        (
+            "extract-error-lines",
+            "log_errors",
+            include_str!("../../../examples/skills/extract-error-lines.json"),
+            "INFO ok\nERROR failed\nWARN retry\nERROR failed",
+            "ERROR failed\nWARN retry",
+        ),
+        (
+            "extract-markdown-todos",
+            "markdown_todos",
+            include_str!("../../../examples/skills/extract-markdown-todos.json"),
+            "- [x] done\n- [ ] write docs\n  * [ ] verify dpi \n- [ ] write docs",
+            "write docs\nverify dpi",
+        ),
+        (
+            "tally-tags",
+            "frequency_tally",
+            include_str!("../../../examples/skills/tally-tags.json"),
+            "  core \nui\ncore\n\nui\ncore",
+            "core: 3\nui: 2",
+        ),
+    ];
+    for (id, contract, raw, sample_in, expected_out) in cases {
+        assert!(Skill::parse(raw).is_ok(), "template {id} must parse");
+        let card = run(&host, material(raw, contract), json!(sample_in));
+        assert_eq!(card["state"], "review", "{id}: {card}");
+        assert_eq!(card["output"], expected_out, "{id}");
+        assert_eq!(card["verified"], true, "{id}: {card}");
+        assert_eq!(card["installable"], true, "{id}: {card}");
+        decide(&host, &card, "install").unwrap();
+        let reused = run(&host, json!({"kind":"installed","id":id}), json!(sample_in));
+        assert_eq!(reused["output"], expected_out, "{id} reuse: {reused}");
+        assert_eq!(reused["verified"], true, "{id} reuse: {reused}");
+        decide(&host, &reused, "once").unwrap();
+    }
+}

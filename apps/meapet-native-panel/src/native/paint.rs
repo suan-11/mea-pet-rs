@@ -178,6 +178,7 @@ pub(super) enum Skin {
     },
     ComposerAction {
         icon: u16,
+        active: bool,
     },
     SendBtn {
         stop: bool,
@@ -1027,16 +1028,19 @@ pub(super) unsafe fn draw(info: &DRAWITEMSTRUCT) -> isize {
                 let (fill, line) = if layout.user {
                     (p.tint_hex, p.tint_border_hex)
                 } else {
-                    (p.card_hex, p.line_soft_hex)
+                    (p.card_hex, p.line_hex)
                 };
-                round_rect_card(
-                    dc,
-                    offset(layout.body()),
-                    d(15),
-                    argb(255, fill),
-                    Some(argb(255, line)),
-                    1.0,
-                );
+                let body = offset(layout.body());
+                round_rect_card(dc, body, d(15), argb(255, fill), Some(argb(255, line)), 1.0);
+                if !layout.user && body.bottom - body.top >= d(34) {
+                    let accent = RECT {
+                        left: body.left + d(2),
+                        right: body.left + d(5),
+                        top: body.top + d(12),
+                        bottom: body.bottom - d(12),
+                    };
+                    fill_round_rect(dc, accent, d(2), argb(190, p.rose_hex));
+                }
                 layout.draw_text(dc, &g, offset(layout.content()), text, None);
                 let (hot, pressed, done) = bubble::copy_state(info.hwndItem);
                 if hover || hot || pressed || done.is_some() {
@@ -1147,23 +1151,76 @@ pub(super) unsafe fn draw(info: &DRAWITEMSTRUCT) -> isize {
                 }
             }
             Skin::ChatProgress => {
-                print(
+                let pill = inset(r, 0, d(3));
+                round_rect_card(
                     dc,
-                    f[1],
-                    p.second,
-                    r,
-                    if w < d(70) { "···" } else { text },
-                    ONE | DT_CENTER,
+                    pill,
+                    d(9),
+                    argb(255, p.tint_hex),
+                    Some(argb(220, p.tint_border_hex)),
+                    1.0,
                 );
+                if w < d(70) {
+                    print(dc, f[1], rgb(p.rose_hex), pill, "···", ONE | DT_CENTER);
+                } else {
+                    let dot = d(6);
+                    let dy = (pill.top + pill.bottom - dot) / 2;
+                    let dot_r = RECT {
+                        left: pill.left + d(9),
+                        right: pill.left + d(9) + dot,
+                        top: dy,
+                        bottom: dy + dot,
+                    };
+                    fill_round_rect(dc, dot_r, dot / 2, argb(255, p.rose_hex));
+                    let label_r = RECT {
+                        left: dot_r.right + d(5),
+                        right: pill.right - d(6),
+                        ..pill
+                    };
+                    print(dc, f[1], rgb(p.rose_hex), label_r, text, ONE);
+                }
             }
-            Skin::ComposerAction { icon } => {
+            Skin::ComposerAction { icon, active } => {
                 if down {
                     fill_round_rect(dc, r, d(8), argb(255, p.button_down_hex));
                 } else if hover {
-                    fill_round_rect(dc, r, d(8), argb(255, p.button_hex));
+                    fill_round_rect(
+                        dc,
+                        r,
+                        d(8),
+                        argb(
+                            255,
+                            if *active {
+                                p.tint_border_hex
+                            } else {
+                                p.button_hex
+                            },
+                        ),
+                    );
+                } else if *active {
+                    round_rect_card(
+                        dc,
+                        inset(r, 0, d(1)),
+                        d(8),
+                        argb(255, p.tint_hex),
+                        Some(argb(220, p.tint_border_hex)),
+                        1.0,
+                    );
                 }
-                let ic_col = if disabled { rgb(p.muted_hex) } else { p.second };
-                let fg_col = if disabled { rgb(p.muted_hex) } else { p.ink };
+                let ic_col = if disabled {
+                    rgb(p.muted_hex)
+                } else if *active {
+                    rgb(p.rose_hex)
+                } else {
+                    p.second
+                };
+                let fg_col = if disabled {
+                    rgb(p.muted_hex)
+                } else if *active {
+                    rgb(p.rose_hex)
+                } else {
+                    p.ink
+                };
                 print(
                     dc,
                     f[4],
@@ -1184,6 +1241,7 @@ pub(super) unsafe fn draw(info: &DRAWITEMSTRUCT) -> isize {
                             "收起模型" => "收起",
                             "本次模型" => "本次",
                             "会话模型" => "会话",
+                            "看屏·开" if w < d(70) => "看屏",
                             _ => text,
                         }
                     } else {

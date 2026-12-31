@@ -63,6 +63,8 @@ cargo build --release --locked -p meapet-desktop -p meapet-native-panel -p meape
 
 # Assemble a clean public Windows x64 core zip + SHA256SUMS.txt (zero models / WebView / user data)
 ./scripts/package-release-windows.ps1 -Profile release
+# Add -StaticCrt for zero VC++ Redistributable dependency on clean Windows machines
+./scripts/package-release-windows.ps1 -Profile release -StaticCrt
 
 # Optional Live2D developer build (requires a separately provided Cubism Native SDK)
 cargo build --release --locked -p meapet-desktop --features live2d
@@ -83,6 +85,8 @@ To cut a public Windows release, bump `[workspace.package].version` in [`Cargo.t
 - [`docs/onebot-owner-chat.zh-CN.md`](docs/onebot-owner-chat.zh-CN.md) — Owner QQ messaging & task completion notifications via OneBot
 - [`docs/optional-settings-review.zh-CN.md`](docs/optional-settings-review.zh-CN.md) — Optional feature behavior & `reload_config` fix record
 - [`docs/harness-install.zh-CN.md`](docs/harness-install.zh-CN.md) & [`docs/harness-connectors.zh-CN.md`](docs/harness-connectors.zh-CN.md) — Skill task workflow & CLI connector boundaries
+- [`docs/mcp-loopback-guide.zh-CN.md`](docs/mcp-loopback-guide.zh-CN.md) — Loopback MCP client security boundaries & built-in Skill v1 templates
+- [`docs/real-machine-verification.zh-CN.md`](docs/real-machine-verification.zh-CN.md) — Real-machine & external channel acceptance checklist
 - [`docs/development.zh-CN.md`](docs/development.zh-CN.md) & [`docs/native-verification.zh-CN.md`](docs/native-verification.zh-CN.md) — Standalone Windows build, native speech setup, and verification logs
 - [`docs/adr/README.md`](docs/adr/README.md) — Architecture Decision Records (Phase 0–3 & Memory v2)
 - [`docs/agent-link-v1.md`](docs/agent-link-v1.md) — Agent Link v1 WebSocket protocol specification

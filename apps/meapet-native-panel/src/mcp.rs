@@ -60,6 +60,46 @@ pub(crate) fn failure(raw: &str, fallback: &str) -> String {
         .into()
 }
 
+fn schema_type_label(spec: &Value) -> &'static str {
+    if spec["enum"].is_array() {
+        return "选项";
+    }
+    match spec["type"].as_str().unwrap_or("") {
+        "string" => "文字",
+        "integer" => "整数",
+        "number" => "数字",
+        "boolean" => "开关",
+        _ => "值",
+    }
+}
+
+fn tool_params_summary(tool: &Value) -> Option<String> {
+    let schema = tool.get("input_schema").or_else(|| tool.get("schema"))?;
+    let props = schema["properties"].as_object()?;
+    if props.is_empty() {
+        return Some("参数：无需参数".into());
+    }
+    let required: Vec<&str> = schema["required"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let mut parts = Vec::with_capacity(props.len());
+    for (name, spec) in props {
+        let req = if required.contains(&name.as_str()) {
+            "必填"
+        } else {
+            "可选"
+        };
+        parts.push(format!(
+            "{}（{}，{}）",
+            short(name, 32),
+            req,
+            schema_type_label(spec)
+        ));
+    }
+    Some(short(&format!("参数：{}", parts.join("、")), 200))
+}
+
 pub(crate) fn short(s: &str, n: usize) -> String {
     let mut chars = s.chars().filter(|c| {
         !c.is_control() && !matches!(*c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
@@ -283,6 +323,9 @@ impl Page for Screen {
                     {
                         ui.muted(&short(desc, 180));
                     }
+                    if let Some(params) = tool_params_summary(tool) {
+                        ui.muted(&params);
+                    }
                 }
             }
         }
@@ -406,5 +449,49 @@ mod tests {
         );
         assert_eq!(cx.get("mcp:url"), local);
         assert!(shows(&page, "未能更新") && !shows(&page, "sensitive"));
+    }
+
+    #[test]
+    fn expanded_tool_list_summarizes_schema_parameters() {
+        let mut page = Screen::default();
+        let mut cx = Ctx::default();
+        page.on(&Event::Open(String::new()), &mut cx);
+        let (tag, _) = take(&mut cx, "mcp_list");
+        let payload = json!({
+            "services": [{
+                "id": "svc1",
+                "name": "本机笔记",
+                "url": "http://127.0.0.1:8765/mcp",
+                "enabled": true,
+                "tools": [
+                    {
+                        "name": "search_notes",
+                        "description": "检索本机笔记",
+                        "input_schema": {
+                            "type": "object",
+                            "properties": {
+                                "query": { "type": "string" },
+                                "limit": { "type": "integer" }
+                            },
+                            "required": ["query"]
+                        }
+                    },
+                    {
+                        "name": "ping",
+                        "description": "状态探针",
+                        "input_schema": {
+                            "type": "object",
+                            "properties": {},
+                            "required": []
+                        }
+                    }
+                ]
+            }]
+        });
+        page.on(&Event::Reply(tag, Ok(payload)), &mut cx);
+        page.on(&Event::Action("mcp:tools:svc1".into()), &mut cx);
+        assert!(shows(&page, "query（必填，文字）"));
+        assert!(shows(&page, "limit（可选，整数）"));
+        assert!(shows(&page, "参数：无需参数"));
     }
 }

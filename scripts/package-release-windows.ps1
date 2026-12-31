@@ -8,7 +8,8 @@ param(
     [ValidateSet('debug', 'release')][string]$Profile = 'release',
     [string]$OutputDir,
     [switch]$SkipBuild,
-    [switch]$SkipSmoke
+    [switch]$SkipSmoke,
+    [switch]$StaticCrt
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +28,101 @@ function Get-WorkspaceVersion([string]$CargoTomlPath) {
         }
     }
     throw "Could not read [workspace.package].version from $CargoTomlPath"
+}
+
+function Get-PeImportedDlls([string]$ExePath) {
+    $bytes = [IO.File]::ReadAllBytes($ExePath)
+    if ($bytes.Length -lt 0x40 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+        throw "Not a valid PE binary: $ExePath"
+    }
+    $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+    if ($pe -lt 0 -or ($pe + 24) -gt $bytes.Length) {
+        throw "Invalid PE header offset in $ExePath"
+    }
+    $nSec = [BitConverter]::ToUInt16($bytes, $pe + 6)
+    $optSize = [BitConverter]::ToUInt16($bytes, $pe + 20)
+    $magic = [BitConverter]::ToUInt16($bytes, $pe + 24)
+    $ddOff = if ($magic -eq 0x20B) { $pe + 24 + 112 } else { $pe + 24 + 96 }
+    $impRva = [BitConverter]::ToUInt32($bytes, $ddOff + 8)
+    if ($impRva -eq 0) {
+        return @()
+    }
+    $secOff = $pe + 24 + $optSize
+    $secs = @()
+    for ($i = 0; $i -lt $nSec; $i++) {
+        $o = $secOff + $i * 40
+        $secs += [pscustomobject]@{
+            VA      = [BitConverter]::ToUInt32($bytes, $o + 12)
+            VS      = [BitConverter]::ToUInt32($bytes, $o + 8)
+            Raw     = [BitConverter]::ToUInt32($bytes, $o + 20)
+            RawSize = [BitConverter]::ToUInt32($bytes, $o + 16)
+        }
+    }
+    $rvaToOff = {
+        param([uint32]$rva)
+        foreach ($s in $secs) {
+            $sz = [Math]::Max($s.VS, $s.RawSize)
+            if ($rva -ge $s.VA -and $rva -lt ($s.VA + $sz)) {
+                return [int]($s.Raw + ($rva - $s.VA))
+            }
+        }
+        return -1
+    }
+    $off = & $rvaToOff $impRva
+    $dlls = @()
+    while ($off -ge 0 -and ($off + 20) -le $bytes.Length) {
+        $nameRva = [BitConverter]::ToUInt32($bytes, $off + 12)
+        if ($nameRva -eq 0) {
+            break
+        }
+        $no = & $rvaToOff $nameRva
+        if ($no -lt 0 -or $no -ge $bytes.Length) {
+            break
+        }
+        $end = $no
+        while ($end -lt $bytes.Length -and $bytes[$end] -ne 0) {
+            $end++
+        }
+        $dlls += [Text.Encoding]::ASCII.GetString($bytes, $no, $end - $no)
+        $off += 20
+    }
+    return @($dlls | Sort-Object -Unique)
+}
+
+function Assert-CleanPeImports([string]$StageDir, [string[]]$BinaryNames, [bool]$RequireStaticCrt) {
+    $allowedSystemDlls = @(
+        'advapi32.dll', 'bcrypt.dll', 'bcryptprimitives.dll', 'comctl32.dll', 'comdlg32.dll',
+        'crypt32.dll', 'dwmapi.dll', 'gdi32.dll', 'gdiplus.dll', 'imm32.dll', 'iphlpapi.dll',
+        'kernel32.dll', 'ntdll.dll', 'ole32.dll', 'oleaut32.dll', 'opengl32.dll', 'powrprof.dll',
+        'propsys.dll', 'psapi.dll', 'rpcrt4.dll', 'secur32.dll', 'shcore.dll', 'shell32.dll',
+        'shlwapi.dll', 'ucrtbase.dll', 'user32.dll', 'userenv.dll', 'uxtheme.dll', 'version.dll',
+        'winmm.dll', 'ws2_32.dll'
+    )
+    $vcRuntimeSeen = @()
+    foreach ($exe in $BinaryNames) {
+        $exePath = Join-Path $StageDir $exe
+        $imports = Get-PeImportedDlls $exePath
+        foreach ($dll in $imports) {
+            $lower = $dll.ToLowerInvariant()
+            if ($lower.StartsWith('api-ms-win-') -or $lower.StartsWith('ext-ms-win-')) {
+                continue
+            }
+            if ($allowedSystemDlls -contains $lower) {
+                continue
+            }
+            if ($lower -match '^vcruntime140(_\d+)?\.dll$') {
+                if ($RequireStaticCrt) {
+                    throw "Static CRT violation: '$exe' dynamically imports '$dll'"
+                }
+                $vcRuntimeSeen += "$exe -> $dll"
+                continue
+            }
+            throw "Disallowed non-system DLL import in '$exe': '$dll'"
+        }
+    }
+    if ($vcRuntimeSeen.Count -gt 0) {
+        Write-Warning ("Dynamic VC++ runtime detected ({0}). Clean Windows machines without VC++ Redistributable require -StaticCrt or VC++ 2015-2022 Redistributable." -f ($vcRuntimeSeen -join '; '))
+    }
 }
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
@@ -72,9 +168,21 @@ try {
         }
         $buildArgs += $pkgArgs
         $buildArgs += '--bins'
-        & cargo @buildArgs
-        if ($LASTEXITCODE -ne 0) {
-            throw "cargo build ($Profile) failed with exit code $LASTEXITCODE"
+        $prevRustFlags = $env:RUSTFLAGS
+        try {
+            if ($StaticCrt) {
+                $env:RUSTFLAGS = if ([string]::IsNullOrWhiteSpace($prevRustFlags)) {
+                    '-C target-feature=+crt-static'
+                } else {
+                    "$prevRustFlags -C target-feature=+crt-static"
+                }
+            }
+            & cargo @buildArgs
+            if ($LASTEXITCODE -ne 0) {
+                throw "cargo build ($Profile) failed with exit code $LASTEXITCODE"
+            }
+        } finally {
+            $env:RUSTFLAGS = $prevRustFlags
         }
     }
 
@@ -161,6 +269,8 @@ try {
             }
         }
     }
+
+    Assert-CleanPeImports -StageDir $stageDir -BinaryNames $binaries -RequireStaticCrt ([bool]$StaticCrt)
 
     if (!$SkipSmoke) {
         & (Join-Path $PSScriptRoot 'stage-cli.ps1') -OutputDir $stageDir -VerifyOnly | Out-Null

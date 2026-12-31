@@ -1,0 +1,58 @@
+{
+  "aliases": [
+    "未完成待办",
+    "提取待办",
+    "会议待办提取"
+  ],
+  "description": "从 Markdown 笔记或会议纪要中提取未完成的 - [ ] 或 * [ ] 待办正文，去除首尾空格与重复项，以换行连接。",
+  "id": "extract-markdown-todos",
+  "name": "Markdown 待办提取",
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "skill": 1,
+  "tests": [
+    {
+      "expect": "补齐混合 DPI 验收\n确认发版说明",
+      "input": "# 本周计划\n- [x] 修复 CI\n- [ ] 补齐混合 DPI 验收\n  * [ ] 确认发版说明  \n- [ ] 补齐混合 DPI 验收"
+    }
+  ],
+  "version": "1.0.0",
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "rhai": null,
+    "steps": [
+      {
+        "from": [
+          "input"
+        ],
+        "id": "s1",
+        "op": "lines.split.v1"
+      },
+      {
+        "from": [
+          "s1"
+        ],
+        "id": "s2",
+        "op": "lines.capture.v1",
+        "pattern": "^[ \\t]*(?:[-*])[ \\t]+\\[ \\][ \\t]+(.+?)[ \\t]*$"
+      },
+      {
+        "from": [
+          "s2"
+        ],
+        "id": "s3",
+        "op": "lines.unique.v1"
+      },
+      {
+        "from": [
+          "s3"
+        ],
+        "id": "s4",
+        "op": "lines.join.v1"
+      }
+    ]
+  }
+}

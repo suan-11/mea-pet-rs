@@ -37,6 +37,9 @@ impl Contract {
             Self::ModuleChecklist => Ok(("git-module-checklist",
                 "从 Git 变更路径生成 Markdown 模块回归清单。输入每行一个相对文件路径，统一斜杠、清理路径，忽略无效和构建产物。只统计 apps、crates 或 tools 根目录下名称满足 meapet-[a-z0-9-]+ 的第二层模块，后面必须还有文件路径。同一完整路径只算一次。每个模块按名称升序列一行，格式严格为 - [ ] 模块名 · N 个文件。无标题、引号或行尾空格，无末尾换行。没有匹配时返回空字符串。".into())),
             Self::SortedUnique=>Ok(("sorted-unique","将输入文本拆分为行，删除重复行，按 Unicode 升序排序，重新用换行连接，不加末尾换行。".into())),
+            Self::LogErrors=>Ok(("extract-error-lines","从多行日志中筛选包含 ERROR、WARN、FATAL 或 PANIC 的行并去重，按首次出现顺序以换行连接。".into())),
+            Self::MarkdownTodos=>Ok(("extract-markdown-todos","从 Markdown 文本中提取未完成的 - [ ] 或 * [ ] 待办正文，去除首尾空格与重复项，以换行连接。".into())),
+            Self::FrequencyTally=>Ok(("tally-tags","清理多行标签或分类项的首尾空白并忽略空行，按 Unicode 升序统计每项频次，输出为“项: 次数”。".into())),
             Self::Double=>Ok(("double","将输入整数乘以 2，输出整数。".into())),
             Self::Scale{factor} if factor.unsigned_abs()<=1_000_000=>Ok(("scale",format!("将输入整数乘以 {factor}，输出整数。"))),
             _=>Err("已有内置能力，或缺少可独立验证的目标。请先检索或确认需求。".into()),
@@ -102,6 +105,9 @@ pub(crate) fn assemble(raw: &str, contract: Contract, allow_rhai: bool) -> Resul
     let name = match contract {
         Contract::SortedUnique => "去重后排序",
         Contract::ModuleChecklist => "Git 模块回归清单",
+        Contract::LogErrors => "日志错误行提取",
+        Contract::MarkdownTodos => "Markdown 待办提取",
+        Contract::FrequencyTally => "标签频次统计",
         Contract::Double => "整数翻倍",
         _ => "整数倍率计算",
     };

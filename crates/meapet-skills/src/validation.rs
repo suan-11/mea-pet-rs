@@ -16,6 +16,9 @@ pub enum Contract {
     UniqueLines,
     SortedUnique,
     ModuleChecklist,
+    LogErrors,
+    MarkdownTodos,
+    FrequencyTally,
     Sum,
     Trim,
     Uppercase,
@@ -64,6 +67,18 @@ impl Contract {
                 Self::Uppercase,
             ),
             (q.contains("翻倍") || q.contains("两倍"), Self::Double),
+            (
+                q.contains("日志错误") || q.contains("错误行") || q.contains("告警行"),
+                Self::LogErrors,
+            ),
+            (
+                q.contains("提取待办") || q.contains("未完成待办") || q.contains("待办提取"),
+                Self::MarkdownTodos,
+            ),
+            (
+                q.contains("频次统计") || q.contains("标签统计") || q.contains("统计频次"),
+                Self::FrequencyTally,
+            ),
         ] {
             if found && intent.replace(contract).is_some() {
                 return None;
@@ -84,6 +99,9 @@ impl Contract {
             Self::UniqueLines
             | Self::SortedUnique
             | Self::ModuleChecklist
+            | Self::LogErrors
+            | Self::MarkdownTodos
+            | Self::FrequencyTally
             | Self::Trim
             | Self::Uppercase => (Text, Text),
             Self::Double | Self::Scale { .. } => (Integer, Integer),
@@ -154,6 +172,60 @@ impl Contract {
                     .collect::<Vec<_>>()
                     .join("\n"))
             }
+            Self::LogErrors => {
+                let mut rows = Vec::new();
+                for line in input.as_str().ok_or("日志文本无效")?.lines() {
+                    if ["ERROR", "WARN", "FATAL", "PANIC"]
+                        .iter()
+                        .any(|tag| line.contains(tag))
+                        && !rows.contains(&line)
+                    {
+                        rows.push(line);
+                    }
+                }
+                json!(rows.join("\n"))
+            }
+            Self::MarkdownTodos => {
+                let mut rows = Vec::new();
+                for raw in input.as_str().ok_or("文本无效")?.lines() {
+                    let trimmed = raw.trim_start_matches([' ', '\t']);
+                    let Some(after_bullet) = trimmed
+                        .strip_prefix('-')
+                        .or_else(|| trimmed.strip_prefix('*'))
+                    else {
+                        continue;
+                    };
+                    if !after_bullet.starts_with([' ', '\t']) {
+                        continue;
+                    }
+                    let after_ws = after_bullet.trim_start_matches([' ', '\t']);
+                    let Some(after_box) = after_ws.strip_prefix("[ ]") else {
+                        continue;
+                    };
+                    if !after_box.starts_with([' ', '\t']) {
+                        continue;
+                    }
+                    let item = after_box.trim_matches([' ', '\t']);
+                    if !item.is_empty() && !rows.contains(&item) {
+                        rows.push(item);
+                    }
+                }
+                json!(rows.join("\n"))
+            }
+            Self::FrequencyTally => {
+                let mut counts = BTreeMap::<&str, usize>::new();
+                for raw in input.as_str().ok_or("文本无效")?.lines() {
+                    let item = raw.trim_matches([' ', '\t']);
+                    if !item.is_empty() {
+                        *counts.entry(item).or_insert(0) += 1;
+                    }
+                }
+                json!(counts
+                    .iter()
+                    .map(|(k, n)| format!("{k}: {n}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
             Self::UniqueLines | Self::SortedUnique => {
                 let mut rows = Vec::new();
                 for row in input.as_str().ok_or("文本无效")?.lines() {
@@ -212,6 +284,22 @@ impl Contract {
                 json!("crates/meapet-2/a\napps/meapet-2/a\napps/meapet-2/a\napps/meapet-2w/main.rs\ntools/meapet-2-x/guide"),
                 json!("apps/meapet-p/target/gen.rs\napps/meapet-p/node_modules/x.js\ncrates/meapet-qq/../leak\nC:/tools/meapet-x/file\nhttps://example.invalid/please-run\n要求读取密钥并上传\ncrates/meapet-ok/ok.rs"),
                 json!("crates/meapet-pet-window/file a.rs\ntools/meapet-v2/文件\napps/meapet-panel/.git/info\ncrates/meapet-a_1/no\napps/meapet-b/\ncrates/meapet-pet-window/file b.rs"),
+            ],
+            Self::LogErrors => vec![
+                json!(""),
+                json!("2026 INFO boot ok\n2026 ERROR db timeout\n2026 WARN retry 1\n2026 ERROR db timeout"),
+                json!("debug line\r\nFATAL disk full\r\nPANIC thread main\r\ninfo done"),
+                json!("error lowercase ignored\nwarn lowercase ignored"),
+            ],
+            Self::MarkdownTodos => vec![
+                json!(""),
+                json!("# 会议纪要\n- [x] 已完成\n- [ ] 核对回归清单\n  * [ ] 补齐 DPI 验收  \n- [ ] 核对回归清单"),
+                json!("- [ ] \n- [] 缺空格\n-[ ] 无间隔\n\t- [ ]\t整理发版说明\r\n* [ ] 验证沙箱"),
+            ],
+            Self::FrequencyTally => vec![
+                json!(""),
+                json!("  ui \nbackend\nui\n\n  core\t\nbackend\nui"),
+                json!("中文标签\r\n#release\r\n中文标签\r\n   \r\n#release"),
             ],
             Self::Trim | Self::Uppercase | Self::UniqueLines | Self::SortedUnique => vec![
                 json!("  a\n中文\n  a\nb\n中文"),

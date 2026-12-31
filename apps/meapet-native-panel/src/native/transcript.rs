@@ -706,9 +706,18 @@ impl Message {
                 region,
                 d(8),
                 argb(255, p.code_bg_hex),
-                Some(argb(255, p.line_soft_hex)),
+                Some(argb(255, p.line_hex)),
                 1.0,
             );
+            if region.bottom - region.top >= d(18) {
+                let strip = RECT {
+                    left: region.left + d(1),
+                    right: region.left + d(4),
+                    top: region.top + d(6),
+                    bottom: region.bottom - d(6),
+                };
+                paint::fill_round_rect(dc, strip, d(2), argb(210, p.tint_border_hex));
+            }
         }
         SetBkMode(dc, TRANSPARENT as i32);
         for run in &self.runs {
@@ -728,7 +737,14 @@ impl Message {
                     top: y - d(2),
                     bottom: y + run.height + d(2),
                 };
-                paint::fill_round_rect(dc, rect, d(4), argb(255, p.button_hex));
+                paint::round_rect_card(
+                    dc,
+                    rect,
+                    d(4),
+                    argb(255, p.button_hex),
+                    Some(argb(180, p.line_hex)),
+                    1.0,
+                );
             }
             SetTextColor(dc, p.ink);
             TextOutW(dc, x, y, slice.as_ptr(), slice.len() as i32);
