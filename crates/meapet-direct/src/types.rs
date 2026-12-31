@@ -117,15 +117,37 @@ impl DirectClientConfig {
         })
     }
 
-    /// Appends `path` to `base_url` without duplicating `/v1`.
+    /// Accept a base, a versioned gateway, or a full endpoint copied from the provider.
     pub fn endpoint(&self, path: &str) -> String {
-        let mut target = format!("/{}", path.trim_start_matches('/'));
-        if self.base_url.to_ascii_lowercase().ends_with("/v1")
-            && target.to_ascii_lowercase().starts_with("/v1/")
-        {
-            target = target[3..].to_string();
+        let base = self.base_url.trim_end_matches('/');
+        let path = path.trim_start_matches('/');
+        // Only strip path segments, never a hostname such as http://models.
+        if base.split_once("://").is_some_and(|(_, s)| s.contains('/')) {
+            let (prefix, endpoint, catalog) = match self.protocol {
+                DirectProtocol::OpenaiChat => ("v1/", "/chat/completions", "/models"),
+                DirectProtocol::OpenaiResponses => ("v1/", "/responses", "/models"),
+                DirectProtocol::AnthropicMessages => ("v1/", "/messages", "/models"),
+                DirectProtocol::OllamaChat => ("api/", "/api/chat", "/api/tags"),
+            };
+            if let Some(root) = base
+                .strip_suffix(endpoint)
+                .or_else(|| base.strip_suffix(catalog))
+                .filter(|root| root.contains("://"))
+            {
+                if self.protocol == DirectProtocol::OllamaChat {
+                    return format!("{root}/{path}");
+                }
+                return format!("{root}/{}", path.strip_prefix(prefix).unwrap_or(path));
+            }
+            let last = base.rsplit('/').next().unwrap_or_default();
+            let versioned = last
+                .strip_prefix(['v', 'V'])
+                .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
+            if (prefix == "v1/" && versioned) || (prefix == "api/" && last == "api") {
+                return format!("{base}/{}", path.strip_prefix(prefix).unwrap_or(path));
+            }
         }
-        format!("{}{}", self.base_url, target)
+        format!("{base}/{path}")
     }
 }
 

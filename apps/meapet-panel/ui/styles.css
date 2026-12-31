@@ -903,6 +903,47 @@ button:disabled {
   grid-column: 1 / -1;
 }
 
+.model-row, .model-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.model-picker {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+#cfg-direct-model { padding-right: 44px; }
+#toggle-models { position: absolute; right: 0; width: 44px; font-size: 18px; }
+#model-feedback:empty { display: none; }
+
+#model-options {
+  position: absolute;
+  z-index: 2;
+  inset: 100% 0 auto;
+  max-height: min(240px, 35vh);
+  overflow-y: auto;
+  margin: 2px 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+#model-options li {
+  padding: 9px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+#model-options li:hover, #model-options li[aria-selected="true"] {
+  background: var(--surface-input);
+  color: var(--primary);
+}
+
 .checkbox-row {
   display: flex;
   align-items: center;

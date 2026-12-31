@@ -27,12 +27,17 @@ impl Drop for AtomicFlagGuard<'_> {
     }
 }
 
+fn uses_override(cfg: &ConfigV2) -> bool {
+    let ov = &cfg.memory.sleep_consolidation.model_override;
+    ov.enabled && !ov.api_base.trim().is_empty() && !ov.model.trim().is_empty()
+}
+
 /// Builds the Direct LLM client used for background Sleep-time Consolidation.
 /// Uses `cfg.memory.sleep_consolidation.model_override` when enabled and configured,
 /// otherwise cleanly reuses `cfg.llm.direct`.
 pub fn build_consolidation_client(cfg: &ConfigV2) -> Result<(DirectClient, String), String> {
     let ov = &cfg.memory.sleep_consolidation.model_override;
-    if ov.enabled && !ov.api_base.trim().is_empty() && !ov.model.trim().is_empty() {
+    if uses_override(cfg) {
         let protocol =
             DirectProtocol::parse(&ov.protocol).map_err(|e| e.safe_message)?;
         let mut c = DirectClientConfig::new(protocol, &ov.api_base, ov.resolved_api_key())
@@ -44,6 +49,9 @@ pub fn build_consolidation_client(cfg: &ConfigV2) -> Result<(DirectClient, Strin
         Ok((client, ov.model.trim().to_string()))
     } else {
         let d = &cfg.llm.direct;
+        if d.model.trim().is_empty() {
+            return Err("请先选择或填写模型名。".into());
+        }
         let protocol =
             DirectProtocol::parse(&d.protocol).map_err(|e| e.safe_message)?;
         let mut c = DirectClientConfig::new(protocol, &d.api_base, d.resolved_api_key())
@@ -196,6 +204,9 @@ pub async fn run_consolidation_for_scope(
     req.stream = false;
     req.temperature = 0.2;
     req.max_tokens = 2048;
+    if !uses_override(cfg) {
+        crate::provider::apply_model_limits(&cfg.llm.direct, &mut req);
+    }
 
     let raw_text = match client.complete_text(&req, cancel.clone()).await {
         Ok(text) => text,

@@ -6,6 +6,7 @@
 //!
 //! Strictly UI-free: zero window, graphics, or WebView dependencies.
 
+mod catalog;
 pub mod embedding;
 pub mod types;
 
@@ -19,6 +20,7 @@ use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+pub use catalog::{ModelCatalog, ReportedLimits};
 pub use embedding::{EmbeddingClient, EmbeddingClientConfig, EmbeddingProtocol};
 pub use types::{
     validate_base_url, CanonicalChatRequest, CanonicalMessage, ContentPart, DirectClientConfig,
@@ -44,7 +46,22 @@ pub struct DirectClient {
 
 impl DirectClient {
     pub fn new(config: DirectClientConfig) -> Result<Self, DirectError> {
+        let redirects = if config.api_key.is_empty() && config.extra_headers.is_empty() {
+            reqwest::redirect::Policy::default()
+        } else {
+            // Redirects can forward provider-specific headers such as x-api-key.
+            reqwest::redirect::Policy::none()
+        };
+        let http = Self::http_client(&config, redirects)?;
+        Ok(Self { config, http })
+    }
+
+    fn http_client(
+        config: &DirectClientConfig,
+        redirects: reqwest::redirect::Policy,
+    ) -> Result<reqwest::Client, DirectError> {
         let mut builder = reqwest::Client::builder()
+            .redirect(redirects)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(config.timeout_seconds.max(5)))
             .user_agent("MeaPet-Rust/0.1");
@@ -70,15 +87,13 @@ impl DirectClient {
             builder = builder.add_root_certificate(cert);
         }
 
-        let http = builder.build().map_err(|_| {
+        builder.build().map_err(|_| {
             DirectError::new(
                 ErrorCategory::InternalError,
                 "初始化直连 HTTP 客户端失败。",
                 false,
             )
-        })?;
-
-        Ok(Self { config, http })
+        })
     }
 
     pub fn config(&self) -> &DirectClientConfig {
@@ -420,21 +435,73 @@ fn map_reqwest_error(err: reqwest::Error) -> DirectError {
     }
 }
 
+fn provider_headers(cfg: &DirectClientConfig) -> Result<HeaderMap, DirectError> {
+    let mut headers = HeaderMap::new();
+    let anthropic = cfg.protocol == DirectProtocol::AnthropicMessages;
+    if anthropic {
+        headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
+    }
+    if !cfg.api_key.is_empty() {
+        // Normalize pasted credentials only on the wire, for both discovery and chat.
+        let edge = |c: char| c.is_whitespace() || matches!(c, '\u{feff}' | '\u{200b}' | '\u{2060}');
+        let mut token = cfg.api_key.trim_matches(edge);
+        if !anthropic
+            && token
+                .get(..7)
+                .is_some_and(|s| s.eq_ignore_ascii_case("Bearer "))
+        {
+            token = token[7..].trim_matches(edge);
+        }
+        let invalid = || {
+            DirectError::new(
+                ErrorCategory::Authentication,
+                "请检查 API 密钥中是否有换行或无效字符。",
+                false,
+            )
+        };
+        if token.is_empty() || !token.is_ascii() || token.chars().any(char::is_control) {
+            return Err(invalid());
+        }
+        let (name, value) = if anthropic {
+            (
+                HeaderName::from_static("x-api-key"),
+                HeaderValue::from_str(token),
+            )
+        } else {
+            (
+                AUTHORIZATION,
+                HeaderValue::from_str(&format!("Bearer {token}")),
+            )
+        };
+        let mut value = value.map_err(|_| invalid())?;
+        value.set_sensitive(true);
+        headers.insert(name, value);
+    }
+    for (k, v) in &cfg.extra_headers {
+        let trimmed = k.trim();
+        if trimmed.is_empty() || PROTECTED_HEADERS.contains(&trimmed.to_ascii_lowercase().as_str()) {
+            continue;
+        }
+        if let (Ok(name), Ok(val)) = (
+            HeaderName::from_bytes(trimmed.as_bytes()),
+            HeaderValue::from_str(v),
+        ) {
+            headers.insert(name, val);
+        }
+    }
+    Ok(headers)
+}
+
 fn build_request_spec(
     cfg: &DirectClientConfig,
     req: &CanonicalChatRequest,
 ) -> Result<(String, HeaderMap, Value), DirectError> {
-    let mut headers = HeaderMap::new();
+    let mut headers = provider_headers(cfg)?;
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
 
     let (url, mut body) = match cfg.protocol {
         DirectProtocol::OpenaiChat => {
             headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
-            if !cfg.api_key.is_empty() {
-                if let Ok(val) = HeaderValue::from_str(&format!("Bearer {}", cfg.api_key)) {
-                    headers.insert(AUTHORIZATION, val);
-                }
-            }
             let mut b = json!({
                 "model": req.model,
                 "messages": render_openai_messages(&req.messages),
@@ -450,11 +517,6 @@ fn build_request_spec(
         }
         DirectProtocol::OpenaiResponses => {
             headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
-            if !cfg.api_key.is_empty() {
-                if let Ok(val) = HeaderValue::from_str(&format!("Bearer {}", cfg.api_key)) {
-                    headers.insert(AUTHORIZATION, val);
-                }
-            }
             let mut b = json!({
                 "model": req.model,
                 "input": render_responses_input(&req.messages),
@@ -469,15 +531,6 @@ fn build_request_spec(
         }
         DirectProtocol::AnthropicMessages => {
             headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
-            headers.insert(
-                HeaderName::from_static("anthropic-version"),
-                HeaderValue::from_static("2023-06-01"),
-            );
-            if !cfg.api_key.is_empty() {
-                if let Ok(val) = HeaderValue::from_str(&cfg.api_key) {
-                    headers.insert(HeaderName::from_static("x-api-key"), val);
-                }
-            }
             let (system_text, messages) = render_anthropic_messages(&req.messages);
             let b = json!({
                 "model": req.model,
@@ -491,11 +544,6 @@ fn build_request_spec(
         }
         DirectProtocol::OllamaChat => {
             headers.insert(ACCEPT, HeaderValue::from_static("application/x-ndjson"));
-            if !cfg.api_key.is_empty() {
-                if let Ok(val) = HeaderValue::from_str(&format!("Bearer {}", cfg.api_key)) {
-                    headers.insert(AUTHORIZATION, val);
-                }
-            }
             let mut b = json!({
                 "model": req.model,
                 "messages": render_ollama_messages(&req.messages),
@@ -505,7 +553,6 @@ fn build_request_spec(
                 "options": {
                     "temperature": req.temperature,
                     "num_predict": req.max_tokens,
-                    "num_ctx": 8192,
                 }
             });
             if let Some(ref fmt) = req.response_format {
@@ -518,19 +565,6 @@ fn build_request_spec(
     if let Value::Object(ref mut map) = body {
         for (k, v) in &req.extra {
             map.insert(k.clone(), v.clone());
-        }
-    }
-
-    for (k, v) in &cfg.extra_headers {
-        let trimmed = k.trim();
-        if trimmed.is_empty() || PROTECTED_HEADERS.contains(&trimmed.to_ascii_lowercase().as_str()) {
-            continue;
-        }
-        if let (Ok(name), Ok(val)) = (
-            HeaderName::from_bytes(trimmed.as_bytes()),
-            HeaderValue::from_str(v),
-        ) {
-            headers.insert(name, val);
         }
     }
 
@@ -1003,7 +1037,7 @@ mod tests {
 
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::IntoResponse;
-    use axum::routing::post;
+    use axum::routing::{get, post};
     use axum::Router;
     use tokio::net::TcpListener;
 
@@ -1016,6 +1050,97 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
         format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn catalog_and_chat_use_the_same_gateway_and_credential() {
+        let app = Router::new()
+            .route(
+                "/proxy/v2/models",
+                get(|headers: HeaderMap| async move {
+                    assert!(headers[AUTHORIZATION] == "Bearer fixture");
+                    axum::Json(json!({"data": [{"id":"a"}, {"id":"b"}, {"id":"a"}]}))
+                }),
+            )
+            .route(
+                "/proxy/v2/chat/completions",
+                post(|headers: HeaderMap| async move {
+                    assert!(headers[AUTHORIZATION] == "Bearer fixture");
+                    axum::Json(json!({"choices":[{"message":{"content":"reply"}}]}))
+                }),
+            )
+            .route(
+                "/api/tags",
+                get(|| async {
+                    axum::Json(json!({"models":[{"model":"local"}, {"name":"other"}]}))
+                }),
+            );
+        let base = spawn_mock_server(app).await;
+        let cfg = DirectClientConfig::new(
+            DirectProtocol::OpenaiChat,
+            &format!("{base}/proxy/v2/chat/completions/"),
+            " \u{feff}bEaReR  fixture\u{200b} ",
+        )
+        .unwrap();
+        assert_eq!(cfg.provider_catalog().await.unwrap(), ["a", "b"]);
+        let client = DirectClient::new(cfg).unwrap();
+        let req = CanonicalChatRequest::new("a", vec![]);
+        assert_eq!(
+            client
+                .complete_text(&req, CancellationToken::new())
+                .await
+                .unwrap(),
+            "reply"
+        );
+        let ollama =
+            DirectClientConfig::new(DirectProtocol::OllamaChat, &format!("{base}/api/chat"), "")
+                .unwrap();
+        assert_eq!(ollama.provider_catalog().await.unwrap(), ["local", "other"]);
+    }
+
+    #[tokio::test]
+    async fn catalog_errors_never_echo_redirects_secrets_or_response_bodies() {
+        let app = Router::new()
+            .route(
+                "/v1/models",
+                get(|| async { (StatusCode::UNAUTHORIZED, "private body") }),
+            )
+            .route(
+                "/go/v1/models",
+                get(|| async { axum::response::Redirect::temporary("/v1/models") }),
+            )
+            .route("/empty/v1/models", get(|| async { "[]" }))
+            .route("/bad/v1/models", get(|| async { "private body" }));
+        let base = spawn_mock_server(app).await;
+        for (prefix, expected) in [
+            ("", "401"),
+            ("/go", "307"),
+            ("/bad", "无法识别"),
+            ("/absent", "404"),
+        ] {
+            let cfg = DirectClientConfig::new(
+                DirectProtocol::OpenaiChat,
+                &format!("{base}{prefix}"),
+                "fixture",
+            )
+            .unwrap();
+            let reason = cfg.provider_catalog().await.unwrap_err().safe_message;
+            assert!(reason.contains(expected), "{reason}");
+            assert!(
+                !reason.contains("private")
+                    && !reason.contains("fixture")
+                    && !reason.contains(&base)
+            );
+        }
+        let mut cfg =
+            DirectClientConfig::new(DirectProtocol::OpenaiChat, &format!("{base}/empty"), "")
+                .unwrap();
+        assert!(cfg.provider_catalog().await.unwrap().is_empty());
+        cfg.api_key = "invalid\nheader".into();
+        assert_eq!(
+            cfg.provider_catalog().await.unwrap_err().category,
+            ErrorCategory::Authentication
+        );
     }
 
     #[tokio::test]

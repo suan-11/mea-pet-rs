@@ -680,6 +680,20 @@ fn check_updates(
 }
 
 #[tauri::command]
+async fn list_provider_models(
+    app: AppHandle,
+    state: State<'_, PanelIpcState>,
+    draft: meapet_protocol::messages::ProviderDraft,
+) -> Result<serde_json::Value, String> {
+    let client = state.connect_or_get(&app, None)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        execute_json_command(&client, PanelCommand::ListProviderModels { draft })
+    })
+    .await
+    .map_err(|_| "读取模型列表失败，请重试。".to_string())?
+}
+
+#[tauri::command]
 fn list_provider_presets(
     app: AppHandle,
     state: State<'_, PanelIpcState>,
@@ -763,8 +777,14 @@ fn execute_json_command(
     client: &IpcClient,
     cmd: PanelCommand,
 ) -> Result<serde_json::Value, String> {
+    // Allow the provider's 12s deadline to return its actual error over IPC.
+    let timeout = match &cmd {
+        PanelCommand::ListProviderModels { .. } => 15,
+        PanelCommand::TestConnectivity { target } if target == "direct" => 15,
+        _ => 6,
+    };
     match client
-        .send_command_and_wait_reply(cmd, Duration::from_secs(6))
+        .send_command_and_wait_reply(cmd, Duration::from_secs(timeout))
         .map_err(format_ipc_error)?
     {
         PetToPanel::JsonResponse {
@@ -1251,6 +1271,7 @@ pub fn run_gui(cfg: PanelCliConfig) -> Result<(), String> {
             test_connectivity,
             check_updates,
             list_provider_presets,
+            list_provider_models,
             list_voice_packs,
             list_windows,
             get_config,

@@ -1,6 +1,8 @@
 // MeaPet Phase 3 Panel frontend (vanilla ESM, zero bundler / zero node_modules).
 // Strictly zero innerHTML/eval XSS sinks: builds DOM via createElement + textContent.
 
+import { createProviderPicker } from "./provider-picker.js";
+
 const tauriGlobal = window.__TAURI__ ?? null;
 const invoke = tauriGlobal?.core?.invoke ?? null;
 const listen = tauriGlobal?.event?.listen ?? null;
@@ -83,12 +85,7 @@ const elCfgMemEmbKey = document.getElementById("cfg-mem-emb-key");
 const elCfgForm = document.getElementById("config-wizard-form");
 const elWizardProbe = document.getElementById("wizard-probe-result");
 const elCfgMode = document.getElementById("cfg-mode");
-const elCfgProviderPreset = document.getElementById("cfg-provider-preset");
-const elCfgPresetNote = document.getElementById("cfg-preset-note");
-const elCfgDirectProto = document.getElementById("cfg-direct-protocol");
-const elCfgDirectBase = document.getElementById("cfg-direct-base");
-const elCfgDirectModel = document.getElementById("cfg-direct-model");
-const elCfgDirectKey = document.getElementById("cfg-direct-key");
+const providerPicker = createProviderPicker(callBackend);
 const elCfgDirectMaxTokens = document.getElementById("cfg-direct-max-tokens");
 const elCfgAgentKind = document.getElementById("cfg-agent-kind");
 const elCfgAgentUrl = document.getElementById("cfg-agent-url");
@@ -184,7 +181,6 @@ let standbyEnabled = false;
 let voiceState = "idle";
 let isSending = false;
 let loadedConfig = null;
-let providerPresets = [];
 let pendingAttachments = []; // [{ file_name, media_type, base64_data, size }]
 let imeComposing = false;
 let lastCompositionEndAt = 0;
@@ -991,22 +987,11 @@ function syncOneBotDisclosures() {
 }
 
 async function loadProviderPresets() {
-  if (providerPresets.length > 0) return;
+  if (providerPicker.hasPresets()) return;
   try {
     const res = await callBackend("list_provider_presets");
     const p = res.payload || {};
-    providerPresets = p.presets || [];
-    elCfgProviderPreset.replaceChildren();
-    const defOpt = document.createElement("option");
-    defOpt.value = "";
-    defOpt.textContent = "自定义 / 保持当前地址";
-    elCfgProviderPreset.appendChild(defOpt);
-    for (const preset of providerPresets) {
-      const opt = document.createElement("option");
-      opt.value = preset.id;
-      opt.textContent = preset.name;
-      elCfgProviderPreset.appendChild(opt);
-    }
+    providerPicker.setPresets(p.presets || []);
     if (p.paid_channel_notice) {
       elPaidNotice.textContent = p.paid_channel_notice;
     }
@@ -1018,22 +1003,6 @@ async function loadProviderPresets() {
   } catch (_) {}
 }
 
-elCfgProviderPreset.addEventListener("change", () => {
-  const chosen = providerPresets.find((p) => p.id === elCfgProviderPreset.value);
-  if (!chosen) {
-    elCfgPresetNote.textContent = "";
-    return;
-  }
-  elCfgMode.value = "direct";
-  elCfgDirectProto.value = chosen.protocol || "openai_chat";
-  if (chosen.api_base) elCfgDirectBase.value = chosen.api_base;
-  if (chosen.default_model) elCfgDirectModel.value = chosen.default_model;
-  if (chosen.env_key && (!elCfgDirectKey.value || elCfgDirectKey.value.startsWith("$"))) {
-    elCfgDirectKey.value = chosen.env_key;
-  }
-  elCfgPresetNote.textContent = chosen.note || `已填充 ${chosen.name} 预设参数`;
-});
-
 async function loadConfigIntoWizard() {
   elCfgFeedback.textContent = "正在读取 ConfigV2…";
   try {
@@ -1043,10 +1012,7 @@ async function loadConfigIntoWizard() {
 
     // 1. Backend
     elCfgMode.value = cfg.llm?.mode || "direct";
-    elCfgDirectProto.value = cfg.llm?.direct?.protocol || "openai_chat";
-    elCfgDirectBase.value = cfg.llm?.direct?.api_base || "";
-    elCfgDirectModel.value = cfg.llm?.direct?.model || "";
-    elCfgDirectKey.value = cfg.llm?.direct?.api_key || "";
+    providerPicker.load(cfg.llm?.direct || {});
     elCfgDirectMaxTokens.value = String(cfg.llm?.direct?.max_tokens ?? 2048);
     elCfgAgentKind.value = cfg.llm?.agent?.kind || "agent_link";
     elCfgAgentUrl.value = cfg.llm?.agent?.base_url || "";
@@ -1163,11 +1129,7 @@ async function saveConfigFromWizard(event) {
 
   next.llm = next.llm || {};
   next.llm.mode = elCfgMode.value;
-  next.llm.direct = next.llm.direct || {};
-  next.llm.direct.protocol = elCfgDirectProto.value;
-  next.llm.direct.api_base = elCfgDirectBase.value.trim();
-  next.llm.direct.model = elCfgDirectModel.value.trim();
-  next.llm.direct.api_key = elCfgDirectKey.value.trim();
+  next.llm.direct = { ...next.llm.direct, ...providerPicker.read() };
   next.llm.direct.max_tokens = Math.max(64, Number(elCfgDirectMaxTokens.value) || 2048);
   next.llm.agent = next.llm.agent || {};
   next.llm.agent.kind = elCfgAgentKind.value || "agent_link";
@@ -1285,6 +1247,7 @@ async function saveConfigFromWizard(event) {
   try {
     const res = await callBackend("save_config", { configJson: JSON.stringify(next) });
     loadedConfig = res.payload || next;
+    providerPicker.saved(next.llm.direct, loadedConfig.llm.direct);
     elCfgFeedback.textContent = res.detail || "配置已保存并热重载。";
   } catch (err) {
     elCfgFeedback.textContent = `保存失败：${err}`;

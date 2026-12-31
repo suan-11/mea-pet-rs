@@ -86,6 +86,21 @@ impl Default for PetSnapshot {
     }
 }
 
+/// Unsaved connection fields for explicit model discovery. No model or chat is needed.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderDraft {
+    pub protocol: String,
+    pub api_base: String,
+    #[serde(default)]
+    pub api_key: String,
+}
+
+impl fmt::Debug for ProviderDraft {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProviderDraft").finish_non_exhaustive()
+    }
+}
+
 /// Command payload sent from `meapet-panel` to `meapet-pet-window` / `meapet-desktop`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -146,6 +161,9 @@ pub enum PanelCommand {
     },
     CheckUpdates,
     ListProviderPresets,
+    ListProviderModels {
+        draft: ProviderDraft,
+    },
     ListVoicePacks,
     ListWindows,
     GetConfig,
@@ -525,6 +543,16 @@ mod tests {
             ),
             PanelToPet::new(6, PanelCommand::SetStandbyClickThrough { enabled: true }),
             PanelToPet::new(7, PanelCommand::Shutdown),
+            PanelToPet::new(
+                8,
+                PanelCommand::ListProviderModels {
+                    draft: ProviderDraft {
+                        protocol: "openai_chat".into(),
+                        api_base: "https://example.invalid/v1".into(),
+                        api_key: "***".into(),
+                    },
+                },
+            ),
         ];
 
         for msg in samples {

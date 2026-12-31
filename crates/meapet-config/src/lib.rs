@@ -137,6 +137,20 @@ impl Default for LlmConfig {
     }
 }
 
+/// Context preferences belong to an exact model on one provider, not its display name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectModelLimits {
+    pub protocol: String,
+    pub api_base: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_context: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_context: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DirectLlmConfig {
     /// `openai_chat` | `openai_responses` | `anthropic_messages` | `ollama_chat`
@@ -144,8 +158,10 @@ pub struct DirectLlmConfig {
     pub protocol: String,
     #[serde(default = "default_direct_api_base")]
     pub api_base: String,
-    #[serde(default = "default_direct_model")]
+    #[serde(default)]
     pub model: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_limits: Vec<DirectModelLimits>,
     /// May hold `$ENV_VAR` or `${ENV_VAR}` placeholder (never expanded when saved).
     #[serde(default)]
     pub api_key: String,
@@ -169,9 +185,6 @@ fn default_direct_protocol() -> String {
 fn default_direct_api_base() -> String {
     "https://api.openai.com/v1".to_string()
 }
-fn default_direct_model() -> String {
-    "gpt-4o-mini".to_string()
-}
 fn default_temperature() -> f64 {
     0.7
 }
@@ -190,7 +203,8 @@ impl Default for DirectLlmConfig {
         Self {
             protocol: default_direct_protocol(),
             api_base: default_direct_api_base(),
-            model: default_direct_model(),
+            model: String::new(),
+            model_limits: Vec::new(),
             api_key: "$MEAPET_API_KEY".to_string(),
             temperature: default_temperature(),
             max_tokens: default_max_tokens(),
@@ -988,6 +1002,29 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("meapet_cfg_test_{name}_{ts}"));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn direct_model_limits_survive_a_settings_reload_without_seeding_provider_models() {
+        let dir = temp_dir("model_limits");
+        let path = dir.join("config.json");
+        let (mut cfg, _, _) = ConfigV2::load_or_migrate(&path).unwrap();
+        let direct = &mut cfg.llm.direct;
+        assert!(direct.model.is_empty() && direct.model_limits.is_empty());
+        direct.model = "chosen".into();
+        direct.model_limits.push(DirectModelLimits {
+            protocol: direct.protocol.clone(),
+            api_base: direct.api_base.clone(),
+            model: direct.model.clone(),
+            manual_context: Some(1_000_000),
+            reported_context: Some(32_768),
+            max_output_tokens: Some(384),
+        });
+        cfg.save(&path).unwrap();
+        let (saved, _, _) = ConfigV2::load_or_migrate(&path).unwrap();
+        assert_eq!(saved.llm.direct, cfg.llm.direct);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]

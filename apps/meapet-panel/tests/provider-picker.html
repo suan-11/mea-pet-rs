@@ -1,0 +1,114 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Provider picker regression</title>
+<output>Running…</output>
+<script type="module">
+  // Serve apps/meapet-panel on loopback. Use the real fieldset with a stub IPC boundary.
+  import { createProviderPicker } from "../ui/provider-picker.js";
+
+  const output = document.querySelector("output");
+  function check(condition, name) {
+    if (!condition) {
+      output.textContent = "FAIL " + name;
+      throw new Error(name);
+    }
+  }
+
+  const html = await (await fetch("../ui/index.html")).text();
+  const ui = new DOMParser().parseFromString(html, "text/html");
+  document.body.append(ui.querySelector("#cfg-direct-model").closest("fieldset"));
+  const el = (id) => document.getElementById(id);
+  const model = el("cfg-direct-model");
+  const key = el("cfg-direct-key");
+  const preset = el("cfg-provider-preset");
+  const fetchButton = el("fetch-models");
+  const options = el("model-options");
+  const requests = [];
+  const picker = createProviderPicker((cmd, { draft }) => {
+    check(cmd === "list_provider_models", "no implicit save");
+    return new Promise((resolve, reject) => requests.push({ draft, resolve, reject }));
+  });
+  const base = el("cfg-direct-base");
+  const protocol = el("cfg-direct-protocol");
+  const context = el("cfg-direct-context");
+  const input = (field, value) => {
+    field.value = value;
+    field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input"));
+  };
+  const finish = async (models, limits = {}) => {
+    requests.at(-1).resolve({ payload: { models, limits } });
+    await Promise.resolve();
+  };
+  const saved = { protocol: "openai_chat", api_base: "https://a.invalid", api_key: "***" };
+  picker.load(saved);
+  picker.setPresets([
+    { ...saved, id: "a", name: "A", default_model: "demo", models: ["demo"] },
+    { id: "b", name: "B", api_base: "https://b.invalid/v1", protocol: saved.protocol },
+  ]);
+  el("toggle-models").click();
+  check(!requests.length && !model.value && !options.children.length, "no preset guesses");
+  check(context.value === "1048576", "fallback");
+  input(key, "fixture");
+  fetchButton.click();
+  check(requests[0].draft.api_key === "fixture", "use draft");
+  await finish(["first", "second"], { second: { context_window: 32768, max_output_tokens: 1024 } });
+  options.children[1].click();
+  check(model.value === "second" && context.value === "32768", "selected model metadata");
+  input(context, "1000000");
+  fetchButton.click();
+  await finish(["second"], { second: { context_window: 65536, max_output_tokens: 768 } });
+  const config = JSON.parse(JSON.stringify(picker.read()));
+  check(config.model_limits[0].max_output_tokens === 768, "output cap independent");
+  picker.load({ ...config, api_key: "***" });
+  check(context.value === "1000000" && !options.children.length, "manual survives refresh + reopen");
+  input(context, "");
+  context.dispatchEvent(new Event("blur"));
+  check(context.value === "65536" && !picker.read().model_limits[0].manual_context, "clear override");
+  fetchButton.click();
+  check(requests.at(-1).draft.api_key === "***", "reuse saved key");
+  await finish(["second"], { second: { max_output_tokens: 128 } });
+  check(context.value === "1048576", "output is not context");
+  input(key, "changed");
+  check(!options.children.length, "key change clears candidates");
+  fetchButton.click();
+  input(key, "replacement");
+  await finish(["stale"]);
+  check(!options.children.length, "late answer for old credential");
+  fetchButton.click();
+  input(model, "custom");
+  await finish(["available"]);
+  check(model.value === "custom", "preserve edits");
+  el("toggle-models").click();
+  check(options.textContent === "available", "current service only");
+  fetchButton.click();
+  requests.at(-1).reject("HTTP 401");
+  await Promise.resolve();
+  check(!options.children.length && key.value === "replacement" && model.value === "custom"
+    && !fetchButton.disabled, "failure retains input only");
+  input(context, "8192");
+  fetchButton.click();
+  input(preset, "b");
+  await finish(["stale"]);
+  check(!key.value && !model.value && !options.children.length && base.value === "https://b.invalid/v1",
+    "isolate credentials and late results");
+  input(model, "custom");
+  check(context.value === "1048576", "same name, different provider");
+  input(key, "other");
+  input(preset, "a");
+  check(key.value === "replacement" && model.value === "custom" && context.value === "8192",
+    "return to same draft");
+  input(protocol, "openai_responses");
+  check(!key.value && !model.value && !preset.value, "protocol change");
+  input(preset, "");
+  input(key, "manual");
+  input(base, "https://c.invalid");
+  base.dispatchEvent(new Event("change"));
+  check(key.value === "manual", "key before address");
+  input(base, "https://d.invalid");
+  check(!key.value, "never send typed key to another address");
+  input(base, "https://c.invalid");
+  check(key.value === "manual", "restore custom draft");
+  input(preset, "b");
+  check(key.value === "other", "restore second draft");
+  output.textContent = "PASS";
+</script>

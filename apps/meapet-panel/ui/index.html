@@ -294,9 +294,6 @@
           <div class="section-head">
             <div>
               <h2 class="section-title">完整配置向导 (ConfigV2)</h2>
-              <p class="helper-text">
-                推荐使用 <code>$MEAPET_API_KEY</code> / <code>$AGENT_LINK_TOKEN</code> 占位符；保存后绝不将明文密钥展开写盘。
-              </p>
             </div>
             <div class="inline-actions">
               <button id="btn-cfg-reload" type="button" class="btn-secondary btn-compact">重新读取</button>
@@ -328,9 +325,9 @@
               </div>
 
               <div class="field-group">
-                <label for="cfg-provider-preset" class="field-label">直连服务商一键预设（22 家）</label>
+                <label for="cfg-provider-preset" class="field-label">服务商</label>
                 <select id="cfg-provider-preset" class="select-input">
-                  <option value="">自定义 / 保持当前地址</option>
+                  <option value="">自定义</option>
                 </select>
               </div>
 
@@ -345,23 +342,38 @@
               </div>
 
               <div class="field-group">
-                <label for="cfg-direct-model" class="field-label">直连模型名称</label>
-                <input id="cfg-direct-model" type="text" class="text-input mono" placeholder="gpt-4o-mini" />
+                <label for="cfg-direct-base" class="field-label">服务地址</label>
+                <input id="cfg-direct-base" type="text" class="text-input mono" placeholder="https://api.openai.com/v1" />
+              </div>
+
+              <div class="field-group">
+                <label for="cfg-direct-key" class="field-label">API 密钥</label>
+                <input id="cfg-direct-key" type="password" class="text-input mono" autocomplete="off" />
               </div>
 
               <div class="field-group field-group--wide">
-                <label for="cfg-direct-base" class="field-label">直连 API Base URL</label>
-                <input id="cfg-direct-base" type="text" class="text-input mono" placeholder="https://api.openai.com/v1" />
-                <span id="cfg-preset-note" class="helper-text"></span>
+                <label for="cfg-direct-model" class="field-label">模型</label>
+                <div class="model-row">
+                  <div class="model-picker">
+                    <input id="cfg-direct-model" class="text-input mono" type="text" role="combobox"
+                      aria-controls="model-options" aria-expanded="false" aria-autocomplete="list"
+                      autocomplete="off" spellcheck="false" />
+                    <button id="toggle-models" type="button" class="btn-ghost" aria-label="展开模型列表"
+                      aria-controls="model-options" tabindex="-1">▾</button>
+                    <ul id="model-options" role="listbox" aria-label="模型" hidden></ul>
+                  </div>
+                  <button id="fetch-models" type="button" class="btn-secondary">获取模型</button>
+                </div>
+                <span id="model-feedback" class="helper-text" role="status"></span>
               </div>
 
               <div class="field-group">
-                <label for="cfg-direct-key" class="field-label">API Key / $ENV 占位符</label>
-                <input id="cfg-direct-key" type="text" class="text-input mono" placeholder="$MEAPET_API_KEY" />
+                <label for="cfg-direct-context" class="field-label">上下文（tokens）</label>
+                <input id="cfg-direct-context" type="number" min="1" max="4294967295" step="1" class="text-input mono" value="1048576" />
               </div>
 
               <div class="field-group">
-                <label for="cfg-direct-max-tokens" class="field-label">最大回复长度 (max_tokens)</label>
+                <label for="cfg-direct-max-tokens" class="field-label">单次回复上限（tokens）</label>
                 <input id="cfg-direct-max-tokens" type="number" min="64" max="131072" step="64" class="text-input mono" value="2048" />
               </div>
 
