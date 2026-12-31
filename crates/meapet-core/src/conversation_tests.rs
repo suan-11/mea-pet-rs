@@ -287,7 +287,7 @@ async fn ordinary_text_is_first_and_identical_from_either_editor() {
         let (id, call) = lab.start_turn(text, i % 2 == 0).await;
         assert!(
             call.has("tools_status")
-                && call.has("connector_request")
+                && call.has("connector_request") == cfg!(windows)
                 && !call.has("onebot_private")
         );
         assert!(call.request["tools"].to_string().contains("DeepSeek"));
@@ -333,7 +333,7 @@ async fn model_choice_only_and_stream_before_completion() {
     call.choose("tools_status", json!({}));
     let call = lab.request().await;
     let state = call.result();
-    assert!(call.has("connector_request") && !call.has("tools_status"));
+    assert!(call.has("connector_request") == cfg!(windows) && !call.has("tools_status"));
     assert_eq!(state["connectors"][0]["running"], "unknown");
     assert_eq!(state["onebot"]["enabled"], false);
     let tail = call.stream("这个连接器配置过了，");
@@ -360,6 +360,7 @@ async fn model_choice_only_and_stream_before_completion() {
     assert!(lab.rt.tasks.get().is_none());
     lab.finish().await;
 }
+#[cfg(windows)]
 #[tokio::test]
 async fn status_then_disabled_harness_returns_actual_state_without_review() {
     for (floating, purpose, text) in [
@@ -594,7 +595,7 @@ async fn tool_guidance_discourages_parroting_raw_status_tokens_without_changing_
         .start_turn("给 DeepSeek Harness 和 QQ 看一下状态", false)
         .await;
     let system = call.request["messages"][0]["content"].as_str().unwrap();
-    assert!(system.contains("DeepSeek Harness"));
+    assert_eq!(system.contains("DeepSeek Harness"), cfg!(windows));
     assert!(
         system.contains("自然语言")
             && system.contains("completed")
@@ -611,12 +612,14 @@ async fn tool_guidance_discourages_parroting_raw_status_tokens_without_changing_
             .unwrap()
             .to_owned()
     };
-    let connector_desc = desc("connector_request");
-    assert!(
-        connector_desc.contains("completed")
-            && connector_desc.contains("submitted")
-            && connector_desc.contains("不要念出")
-    );
+    if cfg!(windows) {
+        let connector_desc = desc("connector_request");
+        assert!(
+            connector_desc.contains("completed")
+                && connector_desc.contains("submitted")
+                && connector_desc.contains("不要念出")
+        );
+    }
     let status_desc = desc("tools_status");
     assert!(status_desc.contains("自然语言"));
     let onebot_status_desc = desc("onebot_status");
