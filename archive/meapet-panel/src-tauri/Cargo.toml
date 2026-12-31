@@ -1,10 +1,10 @@
 [package]
 name = "meapet-panel"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-rust-version.workspace = true
-description = "MeaPet Tauri v2 interactive panel (Ink-Sakura Night UI, Chinese IME, local IPC dual-shell client)"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.85"
+description = "Archived MeaPet Tauri v2 interactive panel (superseded by apps/meapet-native-panel)"
 
 [lib]
 name = "meapet_panel_lib"

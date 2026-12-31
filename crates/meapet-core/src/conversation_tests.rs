@@ -55,6 +55,9 @@ impl Lab {
     async fn start(tools:bool,connector:bool)->Self{
         let dir=std::env::temp_dir().join(format!("mea-conversation-{}",generate_hex_id(12)));
         std::fs::create_dir(&dir).unwrap();
+        Self::start_in(dir,tools,connector,true,None).await
+    }
+    async fn start_in(dir:PathBuf,tools:bool,connector:bool,memory_enabled:bool,db:Option<PathBuf>)->Self{
         let (tx,requests)=mpsc::unbounded_channel();
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr=listener.local_addr().unwrap();
@@ -69,23 +72,29 @@ impl Lab {
                 }
             }));
         let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
-        let mut cfg=ConfigV2::default();
-        cfg.llm.mode="direct".into();
-        cfg.tts.enabled=false;
-        cfg.memory.enabled=true;
-        cfg.llm.direct.api_key.clear();
-        cfg.model_router.local_only=false;
-        cfg.model_router.free_mode=false;
-        cfg.model_router.models=vec![serde_json::from_value(json!({
-            "id":"sole_cloud","model":"fixture-remote","api_base":format!("http://{addr}/v1"),"protocol":"openai_chat",
-            "billing":"pay_as_you_go","authorized":true,"local_inference":false,
-            "uses":if tools{vec!["chat","vision","tool_routing"]}else{vec!["chat","vision"]}
-        })).unwrap()];
-        cfg.model_router.default_choice=Choice{model:"sole_cloud".into(),..Default::default()};
-        assert!(!cfg.model_router.models[0].is_local());
-        cfg.model_router.validate().unwrap();
         let config_path=dir.join("config.json");
-        cfg.save(&config_path).unwrap();
+        if !config_path.exists() {
+            let mut cfg=ConfigV2::default();
+            cfg.llm.mode="direct".into();
+            cfg.tts.enabled=false;
+            cfg.memory.enabled=memory_enabled;
+            cfg.llm.direct.api_key.clear();
+            cfg.model_router.local_only=false;
+            cfg.model_router.free_mode=false;
+            cfg.model_router.models=vec![serde_json::from_value(json!({
+                "id":"sole_cloud","model":"fixture-remote","api_base":format!("http://{addr}/v1"),"protocol":"openai_chat",
+                "billing":"pay_as_you_go","authorized":true,"local_inference":false,
+                "uses":if tools{vec!["chat","vision","tool_routing"]}else{vec!["chat","vision"]}
+            })).unwrap()];
+            cfg.model_router.default_choice=Choice{model:"sole_cloud".into(),..Default::default()};
+            assert!(!cfg.model_router.models[0].is_local());
+            cfg.model_router.validate().unwrap();
+            cfg.save(&config_path).unwrap();
+        } else {
+            let mut cfg: ConfigV2 = serde_json::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+            cfg.model_router.models[0].api_base=format!("http://{addr}/v1");
+            cfg.save(&config_path).unwrap();
+        }
         if connector{
             use sha2::{Sha256,Digest};
             let id="deepseek";
@@ -94,7 +103,7 @@ impl Lab {
             reg.install_cli_template(id,&sha).unwrap();
             reg.approve_cli(id,&sha).unwrap();
         }
-        let rt=AppRuntime::start(RuntimeOptions{config_path:Some(config_path),..RuntimeOptions::headless_in_memory()}).await.unwrap();
+        let rt=AppRuntime::start(RuntimeOptions{config_path:Some(config_path),memory_db_path:db,..RuntimeOptions::headless_in_memory()}).await.unwrap();
         let events=rt.subscribe();
         Self{rt,requests,events,dir,server,n:0}
     }
@@ -525,4 +534,235 @@ async fn mcp_allow_remote_output_controls_remote_model_visibility() {
 
     mcp_server.abort();
     lab.finish().await;
+}
+
+#[tokio::test]
+async fn todo_edit_persists_once_dedupes_archives_and_rejects_missing_or_timer() {
+    let dir=std::env::temp_dir().join(format!("mea-conversation-todo-{}",generate_hex_id(12)));
+    std::fs::create_dir(&dir).unwrap();
+    let db_path=dir.join("memory.db");
+    let mut lab=Lab::start_in(dir.clone(),true,false,true,Some(db_path.clone())).await;
+
+    // 1) Add todo
+    let (id,call)=lab.start_turn("帮我添加一条待办：取书",false).await;
+    assert!(call.has("todo_edit"));
+    call.choose("todo_edit",json!({"action":"add","item":"取书"}));
+    let feedback=lab.request().await;
+    let res=feedback.result();
+    assert_eq!(res["recorded"],true);
+    assert_eq!(res["timer"],false);
+    assert_eq!(res["persistent"],true);
+    feedback.answer("把取书记进待办了。");
+    assert_eq!(lab.visible(&id).await,"把取书记进待办了。");
+
+    // 2) Duplicate add reuses existing active note (count remains 1)
+    let (id,call)=lab.start_turn("把取书加入待办清单",true).await;
+    call.choose("todo_edit",json!({"action":"add","item":"取书"}));
+    let feedback=lab.request().await;
+    assert_eq!(feedback.result()["recorded"],true);
+    feedback.answer("这条已经在待办里了。");
+    assert_eq!(lab.visible(&id).await,"这条已经在待办里了。");
+    let notes=lab.rt.memory().list_foresights(&MemoryScope::Owner,false).unwrap();
+    assert_eq!(notes.len(),1);
+    assert_eq!(notes[0].content,"取书");
+    assert!(notes[0].due_at.is_none());
+
+    // 3) Timer or quoted command is rejected by host evidence checks
+    let (id,call)=lab.start_turn("明天早上八点提醒我拿书",false).await;
+    call.choose("todo_edit",json!({"action":"add","item":"拿书"}));
+    let feedback=lab.request().await;
+    assert_eq!(feedback.result()["changed"],false);
+    assert_eq!(feedback.result()["status"],"no_matching_owner_evidence");
+    feedback.answer("没有定时提醒功能。");
+    assert_eq!(lab.visible(&id).await,"没有定时提醒功能。");
+    assert_eq!(lab.rt.memory().list_foresights(&MemoryScope::Owner,false).unwrap().len(),1);
+
+    // 4) Restart and archive existing + reject missing item
+    lab.server.abort();
+    lab.rt.shutdown().await;
+    drop(lab.rt);
+
+    let mut lab2=Lab::start_in(dir,true,false,true,Some(db_path)).await;
+    assert_eq!(lab2.rt.memory().list_foresights(&MemoryScope::Owner,false).unwrap().len(),1);
+    let (id,call)=lab2.start_turn("取消待办：取书",false).await;
+    call.choose("todo_edit",json!({"action":"remove","item":"取书"}));
+    let feedback=lab2.request().await;
+    assert_eq!(feedback.result()["removed"],true);
+    feedback.answer("取书这条已归档。");
+    assert_eq!(lab2.visible(&id).await,"取书这条已归档。");
+    assert!(lab2.rt.memory().list_foresights(&MemoryScope::Owner,false).unwrap().is_empty());
+
+    let (id,call)=lab2.start_turn("取消待办：没有这条",false).await;
+    call.choose("todo_edit",json!({"action":"remove","item":"没有这条"}));
+    let feedback=lab2.request().await;
+    assert_eq!(feedback.result()["changed"],false);
+    assert_eq!(feedback.result()["status"],"no_unique_item");
+    feedback.answer("待办里没有这条。");
+    assert_eq!(lab2.visible(&id).await,"待办里没有这条。");
+    lab2.finish().await;
+}
+
+#[tokio::test]
+async fn memory_profile_remembers_corrects_forgets_and_respects_locked_or_disabled() {
+    let dir=std::env::temp_dir().join(format!("mea-conversation-prof-{}",generate_hex_id(12)));
+    std::fs::create_dir(&dir).unwrap();
+    let db_path=dir.join("memory.db");
+    let mut lab=Lab::start_in(dir.clone(),true,false,true,Some(db_path.clone())).await;
+
+    // 1) Remember & update nickname
+    let (id,call)=lab.start_turn("请记住我的昵称是小禾。",true).await;
+    assert!(call.has("memory_profile"));
+    call.choose("memory_profile",json!({"action":"remember"}));
+    let feedback=lab.request().await;
+    assert_eq!(feedback.result()["changed"],true);
+    assert_eq!(feedback.result()["remembered"],true);
+    feedback.answer("记下啦，以后叫你小禾。");
+    assert_eq!(lab.visible(&id).await,"记下啦，以后叫你小禾。");
+
+    let (id,call)=lab.start_turn("更正一下，我的昵称是小雨。",false).await;
+    call.choose("memory_profile",json!({"action":"remember"}));
+    let feedback=lab.request().await;
+    assert_eq!(feedback.result()["changed"],true);
+    feedback.answer("改好了，以后叫你小雨。");
+    assert_eq!(lab.visible(&id).await,"改好了，以后叫你小雨。");
+    assert_eq!(lab.rt.memory().list_core_profile_slots(&MemoryScope::Owner).unwrap()[0].content,"小雨");
+
+    // 2) Forget nickname
+    let (id,call)=lab.start_turn("请忘记我的昵称。",false).await;
+    call.choose("memory_profile",json!({"action":"forget"}));
+    let feedback=lab.request().await;
+    assert_eq!(feedback.result()["changed"],true);
+    assert_eq!(feedback.result()["removed"],true);
+    feedback.answer("已经删掉了。");
+    assert_eq!(lab.visible(&id).await,"已经删掉了。");
+    assert!(lab.rt.memory().list_core_profile_slots(&MemoryScope::Owner).unwrap().is_empty());
+
+    // 3) Locked slot cannot be overwritten by chat tool
+    lab.rt.memory().upsert_core_profile_slot(&MemoryScope::Owner,"称呼","旧称",true).unwrap();
+    let (id,call)=lab.start_turn("以后叫我青溪",true).await;
+    call.choose("memory_profile",json!({"action":"remember"}));
+    let feedback=lab.request().await;
+    assert_eq!(feedback.result()["changed"],false);
+    assert_eq!(feedback.result()["status"],"locked");
+    feedback.answer("档案里的称呼锁住了。");
+    assert_eq!(lab.visible(&id).await,"档案里的称呼锁住了。");
+    assert_eq!(lab.rt.memory().list_core_profile_slots(&MemoryScope::Owner).unwrap()[0].content,"旧称");
+
+    // 4) Unverified (quiet IPC) caller gets no memory tools and writes nothing
+    let id=lab.panel("添加待办：买牛奶",false).await.unwrap();
+    let call=lab.request().await;
+    assert!(call.request.get("tools").is_none());
+    call.answer("没有写进待办。");
+    assert_eq!(lab.visible(&id).await,"没有写进待办。");
+    assert!(lab.rt.memory().list_foresights(&MemoryScope::Owner,true).unwrap().is_empty());
+    lab.finish().await;
+
+    // 5) Disabled memory never offers memory_profile or todo_edit
+    let dir2=std::env::temp_dir().join(format!("mea-conversation-nomem-{}",generate_hex_id(12)));
+    std::fs::create_dir(&dir2).unwrap();
+    let mut off=Lab::start_in(dir2,true,false,false,None).await;
+    let (id,call)=off.start_turn("请记住我的昵称是青禾",false).await;
+    assert!(!call.has("memory_profile") && !call.has("todo_edit"));
+    call.answer("记忆功能现在关着。");
+    assert_eq!(off.visible(&id).await,"记忆功能现在关着。");
+    off.finish().await;
+}
+
+#[tokio::test]
+async fn passive_onebot_bridge_and_declined_or_unknown_receipts() {
+    let mut lab=Lab::start(true,false).await;
+    let mut cfg=lab.rt.config_snapshot();
+    cfg.tts.enabled=false;
+    cfg.onebot.enabled=true;
+    cfg.onebot.reverse_ws.enabled=true;
+    cfg.onebot.reverse_ws.port=0;
+    cfg.onebot.reverse_ws.path="/ws".into();
+    cfg.onebot.reverse_ws.access_token=generate_hex_id(24);
+    cfg.onebot.allow.private=false;
+    cfg.onebot.allow.groups=false;
+    cfg.onebot.reply_mode="hub".into();
+    lab.rt.reload_config(cfg).await.unwrap();
+    let peer=mock::attach(&lab.rt).await;
+
+    // Passive connected bridge: onebot_status reports passive and never sends
+    let (id,call)=lab.start_turn("现在能给 QQ 发消息吗？",false).await;
+    assert!(call.has("onebot_status"));
+    assert!(!call.has("onebot_private"));
+    call.choose("onebot_status",json!({"mode":"status"}));
+    let feedback=lab.request().await;
+    let res=feedback.result();
+    assert_eq!(res["sent"],false);
+    assert_eq!(res["status"],"passive","{res}");
+    assert_eq!(res["fact"],"passive","{res}");
+    feedback.answer("现在只连着被动通道，私聊和群聊发送都关着。");
+    assert_eq!(lab.visible(&id).await,"现在只连着被动通道，私聊和群聊发送都关着。");
+    drop(peer);
+
+    // Enable private allowlist and test declined & incomplete receipts
+    let mut socket=mock::synthetic_with(&lab.rt,lab.rt.config_snapshot()).await;
+    for (text,payload,expected) in [
+        ("甲",json!({"status":"failed","retcode":100,"wording":"do-not-echo"}),"rejected"),
+        ("乙",json!({"status":"ok","retcode":0,"data":{}}),"unknown"),
+    ] {
+        let (id,call)=lab.start_turn(&format!("给 QQ 12345678 发消息说{text}"),false).await;
+        call.choose("onebot_private",json!({"mode":"literal","start":text,"recipient":"12345678"}));
+        let received=timeout(LIMIT,socket.next()).await.unwrap().unwrap().unwrap();
+        let message:Value=serde_json::from_str(received.to_text().unwrap()).unwrap();
+        assert_eq!(message["params"]["message"][0]["data"]["text"],text);
+        mock::ack(&mut socket,&message,payload).await;
+        let feedback=lab.request().await;
+        let res=feedback.result();
+        assert_eq!(res["status"],expected,"{res}");
+        assert!(!res.to_string().contains("do-not-echo"));
+        feedback.answer("这次没有确认送达。");
+        assert_eq!(lab.visible(&id).await,"这次没有确认送达。");
+        assert!(timeout(Duration::from_millis(100),socket.next()).await.is_err());
+    }
+    drop(socket);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn bridge_plugin_toggle_persists_across_restart_and_gates_onebot_tools() {
+    let dir=std::env::temp_dir().join(format!("mea-conversation-bridge-{}",generate_hex_id(12)));
+    std::fs::create_dir(&dir).unwrap();
+    let lab=Lab::start_in(dir.clone(),true,false,true,None).await;
+    let socket=mock::synthetic_with(&lab.rt,lab.rt.config_snapshot()).await;
+
+    let toggle=|enabled:bool| PanelCommand::ManagePlugin {
+        action:if enabled {"bridge_enable"} else {"bridge_disable"}.into(),
+        plugin_id:"builtin.onebot".into(),
+        package:String::new(),
+    };
+    // Unverified caller cannot toggle bridge plugin
+    assert!(!mock::invoke(&lab.rt,false,toggle(false)).await.0);
+
+    // Disable bridge via verified ManagePlugin
+    let (ok,_,off)=mock::invoke(&lab.rt,true,toggle(false)).await;
+    assert!(ok && off["onebot_chat"]["enabled"]==false);
+    drop(socket);
+
+    // Restart from same config dir -> bridge stays disabled and onebot_* tools stay absent
+    lab.server.abort();
+    lab.rt.shutdown().await;
+    drop(lab.rt);
+
+    let mut lab2=Lab::start_in(dir,true,false,true,None).await;
+    assert!(!lab2.rt.config_snapshot().onebot.enabled);
+    assert!(lab2.rt.onebot_service().is_none());
+    let (id,call)=lab2.start_turn("给 QQ 12345678 发消息说晚安",false).await;
+    assert!(!call.has("onebot_private") && !call.has("onebot_status"));
+    call.answer("QQ 通道关着呢。");
+    assert_eq!(lab2.visible(&id).await,"QQ 通道关着呢。");
+
+    // Re-enable bridge -> onebot tools appear again
+    let (ok,_,on)=mock::invoke(&lab2.rt,true,toggle(true)).await;
+    assert!(ok && on["onebot_chat"]["enabled"]==true);
+    let socket2=mock::attach(&lab2.rt).await;
+    let (id,call)=lab2.start_turn("检查 QQ 状态",false).await;
+    assert!(call.has("onebot_status") && call.has("onebot_private"));
+    call.answer("通道开了。");
+    assert_eq!(lab2.visible(&id).await,"通道开了。");
+    drop(socket2);
+    lab2.finish().await;
 }

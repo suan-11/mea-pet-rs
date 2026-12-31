@@ -761,89 +761,61 @@ impl AppRuntime {
     /// Companion MCP server, and OneBot v11 channel + Hub.
     async fn rebuild_backends(self: &Arc<Self>) {
         self.rebuild_onebot(&self.config_snapshot()).await;
-        self.rebuild_other_backends().await;
+        self.rebuild_other_backends(None).await;
     }
 
-    async fn rebuild_other_backends(self:&Arc<Self>) {
-        // Shut down existing Agent, MCP server, and OneBot service first
-        if let Some(old_agent) = self
-            .agent_backend
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
-            old_agent.shutdown();
-        }
-        *self
-            .agent_last_error
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
-
-        let old_mcp = self.mcp_server.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(old_mcp) = old_mcp {
-            old_mcp.stop().await;
-        }
-        *self
-            .mcp_last_error
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
-
-        if let Some(old_watch) = self
-            .watcher_cancel
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
-            old_watch.cancel();
-        }
-        if let Some(old_cons) = self
-            .consolidation_cancel
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
-            old_cons.cancel();
-        }
-        // Always unregister previous global PTT hotkey & KWS listener before applying updated config.
-        let _ = self
-            .ptt_hotkey
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        *self
-            .ptt_last_error
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
-        self.ptt_active_session.store(false, Ordering::Release);
-        if let Some(mut old_kws) = self
-            .kws_listener
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
-            old_kws.stop();
-        }
-        *self
-            .kws_last_error
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
+    async fn rebuild_other_backends(self: &Arc<Self>, prev: Option<&ConfigV2>) {
         let mut cfg = self.config_snapshot();
+        let rebuild_tts = prev.is_none_or(|p| p.tts != cfg.tts);
+        let rebuild_agent = prev.is_none_or(|p| {
+            p.llm.mode != cfg.llm.mode
+                || p.llm.agent != cfg.llm.agent
+                || model_router::agent_permitted(p) != model_router::agent_permitted(&cfg)
+        });
+        let running_mcp_port = self
+            .mcp_server
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|s| s.local_addr().port());
+        let rebuild_mcp = prev.is_none_or(|p| {
+            if p.control_listener_enabled() != cfg.control_listener_enabled() {
+                return true;
+            }
+            let mut prev_control = p.agent_control.clone();
+            if prev_control.port == 0 {
+                if let Some(port) = running_mcp_port {
+                    prev_control.port = port;
+                }
+            }
+            prev_control != cfg.agent_control
+        });
+        let rebuild_watcher = prev.is_none_or(|p| p.watcher != cfg.watcher || p.vision != cfg.vision);
+        let rebuild_consolidation =
+            prev.is_none_or(|p| p.llm.mode != cfg.llm.mode || p.memory != cfg.memory);
+        let rebuild_voice = prev.is_none_or(|p| {
+            p.voice_input != cfg.voice_input
+                || p.tts.sherpa_library_path != cfg.tts.sherpa_library_path
+        });
+
         if !cfg.watcher.enabled || !cfg.vision.enabled {
             self.vision.clear_watcher_consent();
         }
-        let new_tts = Arc::new(build_tts_router(
-            &cfg,
-            self.config_path.as_deref().and_then(Path::parent),
-        ));
-        {
-            let mut tts_guard = self.tts.write().unwrap_or_else(|e| e.into_inner());
-            tts_guard.stop_workers();
-            *tts_guard = Arc::clone(&new_tts);
-        }
-        {
-            let mut caps = self.capabilities.write().unwrap_or_else(|e| e.into_inner());
-            caps.tts_enabled = new_tts.is_enabled();
-            caps.tts_languages = new_tts.supported_languages();
+        if rebuild_tts {
+            let new_tts = Arc::new(build_tts_router(
+                &cfg,
+                self.config_path.as_deref().and_then(Path::parent),
+            ));
+            {
+                let mut tts_guard = self.tts.write().unwrap_or_else(|e| e.into_inner());
+                tts_guard.stop_workers();
+                *tts_guard = Arc::clone(&new_tts);
+            }
+            {
+                let mut caps = self.capabilities.write().unwrap_or_else(|e| e.into_inner());
+                caps.tts_enabled = new_tts.is_enabled();
+                caps.tts_languages = new_tts.supported_languages();
+            }
         }
         let hangover_ms = cfg
             .voice_input
@@ -856,340 +828,418 @@ impl AppRuntime {
         }
 
         // Start active Agent backend when mode == "agent" (`agent_link` | `hermes` | `openclaw`)
-        if cfg.llm.mode == "agent" && !model_router::agent_permitted(&cfg) {
-            *self.agent_last_error.lock().unwrap() = Some("当前费用或隐私策略未授权此 Agent，会话未连接。".into());
-        } else if cfg.llm.mode == "agent" {
-            let kind_lower = cfg.llm.agent.kind.trim().to_ascii_lowercase();
-            let started: Result<AgentBackend, String> = match kind_lower.as_str() {
-                "agent_link" => AgentLinkClient::start(
-                    AgentLinkConfig {
+        if rebuild_agent {
+            if let Some(old_agent) = self
+                .agent_backend
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                old_agent.shutdown();
+            }
+            *self
+                .agent_last_error
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+
+            if cfg.llm.mode == "agent" && !model_router::agent_permitted(&cfg) {
+                *self.agent_last_error.lock().unwrap() =
+                    Some("当前费用或隐私策略未授权此 Agent，会话未连接。".into());
+            } else if cfg.llm.mode == "agent" {
+                let kind_lower = cfg.llm.agent.kind.trim().to_ascii_lowercase();
+                let started: Result<AgentBackend, String> = match kind_lower.as_str() {
+                    "agent_link" => AgentLinkClient::start(
+                        AgentLinkConfig {
+                            base_url: cfg.llm.agent.base_url.clone(),
+                            auth_token: cfg.llm.agent.resolved_auth_token(),
+                            device_id: cfg.llm.agent.device_id.clone(),
+                            session_id: cfg.llm.agent.session_id.clone(),
+                            client_version: env!("CARGO_PKG_VERSION").to_string(),
+                            allow_insecure_ws: cfg.llm.agent.allow_insecure_ws,
+                            verify_tls: cfg.llm.agent.tls.verify,
+                            ca_file: cfg.llm.agent.tls.ca_file.clone(),
+                            timeout_seconds: cfg.llm.agent.timeout_seconds,
+                            extensions: cfg.llm.agent.extensions.clone(),
+                        },
+                        Arc::clone(&self.registry),
+                    )
+                    .map(|c| AgentBackend::AgentLink(Arc::new(c))),
+                    "hermes" => HermesClient::start(HermesConfig {
                         base_url: cfg.llm.agent.base_url.clone(),
                         auth_token: cfg.llm.agent.resolved_auth_token(),
-                        device_id: cfg.llm.agent.device_id.clone(),
+                        model: cfg.llm.agent.model.clone(),
                         session_id: cfg.llm.agent.session_id.clone(),
-                        client_version: env!("CARGO_PKG_VERSION").to_string(),
-                        allow_insecure_ws: cfg.llm.agent.allow_insecure_ws,
-                        verify_tls: cfg.llm.agent.tls.verify,
-                        ca_file: cfg.llm.agent.tls.ca_file.clone(),
-                        timeout_seconds: cfg.llm.agent.timeout_seconds,
-                        extensions: cfg.llm.agent.extensions.clone(),
-                    },
-                    Arc::clone(&self.registry),
-                )
-                .map(|c| AgentBackend::AgentLink(Arc::new(c))),
-                "hermes" => HermesClient::start(HermesConfig {
-                    base_url: cfg.llm.agent.base_url.clone(),
-                    auth_token: cfg.llm.agent.resolved_auth_token(),
-                    model: cfg.llm.agent.model.clone(),
-                    session_id: cfg.llm.agent.session_id.clone(),
-                    remote_session_id: cfg.llm.agent.remote_session_id.clone(),
-                    history_turns: cfg.llm.agent.history_turns,
-                    timeout_seconds: cfg.llm.agent.timeout_seconds,
-                    allow_insecure_ws: cfg.llm.agent.allow_insecure_ws,
-                    verify_tls: cfg.llm.agent.tls.verify,
-                    ca_file: cfg.llm.agent.tls.ca_file.clone(),
-                })
-                .map(|c| AgentBackend::Hermes(Arc::new(c))),
-                "openclaw" => {
-                    let resolved_identity_path = if !cfg.llm.agent.identity_path.trim().is_empty() {
-                        cfg.llm.agent.identity_path.clone()
-                    } else if let Some(ref cfg_path) = self.config_path {
-                        cfg_path
-                            .parent()
-                            .unwrap_or_else(|| Path::new("."))
-                            .join("openclaw_device_identity.json")
-                            .to_string_lossy()
-                            .into_owned()
-                    } else {
-                        String::new()
-                    };
-                    OpenClawClient::start(OpenClawConfig {
-                        base_url: cfg.llm.agent.base_url.clone(),
-                        auth_token: cfg.llm.agent.resolved_auth_token(),
-                        session_key: cfg.llm.agent.session_key.clone(),
-                        session_id: cfg.llm.agent.session_id.clone(),
-                        identity_path: resolved_identity_path,
-                        client_version: env!("CARGO_PKG_VERSION").to_string(),
+                        remote_session_id: cfg.llm.agent.remote_session_id.clone(),
+                        history_turns: cfg.llm.agent.history_turns,
                         timeout_seconds: cfg.llm.agent.timeout_seconds,
                         allow_insecure_ws: cfg.llm.agent.allow_insecure_ws,
                         verify_tls: cfg.llm.agent.tls.verify,
                         ca_file: cfg.llm.agent.tls.ca_file.clone(),
                     })
-                    .map(|c| AgentBackend::OpenClaw(Arc::new(c)))
-                }
-                "harness" => Err("外部 CLI 已移至独立任务面板，请选择聊天后端。".into()),
-                other => Err(format!("不支持的 Agent 类型: {other}")),
-            };
-            match started {
-                Ok(backend) => {
-                    *self
-                        .agent_backend
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner()) = Some(backend);
-                }
-                Err(err) => {
-                    *self
-                        .agent_last_error
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner()) = Some(err);
+                    .map(|c| AgentBackend::Hermes(Arc::new(c))),
+                    "openclaw" => {
+                        let resolved_identity_path =
+                            if !cfg.llm.agent.identity_path.trim().is_empty() {
+                                cfg.llm.agent.identity_path.clone()
+                            } else if let Some(ref cfg_path) = self.config_path {
+                                cfg_path
+                                    .parent()
+                                    .unwrap_or_else(|| Path::new("."))
+                                    .join("openclaw_device_identity.json")
+                                    .to_string_lossy()
+                                    .into_owned()
+                            } else {
+                                String::new()
+                            };
+                        OpenClawClient::start(OpenClawConfig {
+                            base_url: cfg.llm.agent.base_url.clone(),
+                            auth_token: cfg.llm.agent.resolved_auth_token(),
+                            session_key: cfg.llm.agent.session_key.clone(),
+                            session_id: cfg.llm.agent.session_id.clone(),
+                            identity_path: resolved_identity_path,
+                            client_version: env!("CARGO_PKG_VERSION").to_string(),
+                            timeout_seconds: cfg.llm.agent.timeout_seconds,
+                            allow_insecure_ws: cfg.llm.agent.allow_insecure_ws,
+                            verify_tls: cfg.llm.agent.tls.verify,
+                            ca_file: cfg.llm.agent.tls.ca_file.clone(),
+                        })
+                        .map(|c| AgentBackend::OpenClaw(Arc::new(c)))
+                    }
+                    "harness" => Err("外部 CLI 已移至独立任务面板，请选择聊天后端。".into()),
+                    other => Err(format!("不支持的 Agent 类型: {other}")),
+                };
+                match started {
+                    Ok(backend) => {
+                        *self
+                            .agent_backend
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = Some(backend);
+                    }
+                    Err(err) => {
+                        *self
+                            .agent_last_error
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = Some(err);
+                    }
                 }
             }
         }
 
         // Start Companion MCP ONLY when enabled AND not using Agent Link (`docs/backend-and-control.md` §3.4)
-        if cfg.control_listener_enabled() {
-            let raw_token = cfg.agent_control.auth_token.trim();
-            if raw_token.is_empty() && !cfg.agent_control.token_from_environment() {
-                cfg.agent_control.auth_token = generate_hex_id(24);
-                match self.config_path.as_ref().map(|p| cfg.save(p)).transpose() {
-                    Ok(_) => *self.config.write().unwrap_or_else(|e| e.into_inner()) = cfg.clone(),
-                    Err(_) => {
-                        *self.mcp_last_error.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some("无法保存新令牌，未启动 Companion MCP。".to_owned());
-                        cfg.agent_control.auth_token.clear();
-                    }
-                }
-            } else if is_env_placeholder(raw_token) && cfg.agent_control.resolved_auth_token().is_empty() {
-                // Fail-closed: NEVER overwrite a configured $ENV_VAR placeholder on disk when unset!
-                *self
-                    .mcp_last_error
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = Some(format!(
-                    "Companion MCP auth_token 引用的环境变量 '{raw_token}' 未设置，已拒绝启动（未覆盖磁盘配置）。"
-                ));
+        if rebuild_mcp {
+            let old_mcp = self.mcp_server.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(old_mcp) = old_mcp {
+                old_mcp.stop().await;
             }
-
-            if !cfg.agent_control.resolved_auth_token().is_empty() {
-                let mcp_cfg = control_server_config(&cfg);
-                match CompanionMcpServer::start(mcp_cfg, Arc::clone(&self.registry)).await {
-                    Ok(server) => {
-                        *self.mcp_server.lock().unwrap_or_else(|e| e.into_inner()) = Some(server);
-                    }
-                    Err(reason) => {
-                        *self
-                            .mcp_last_error
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner()) = Some(reason);
-                    }
-                }
-            }
-        }
-
-        // Start optional background proactive screen Watcher (strictly OFF by default!)
-        if cfg.watcher.enabled {
-            let watch_cancel = CancellationToken::new();
             *self
-                .watcher_cancel
+                .mcp_last_error
                 .lock()
-                .unwrap_or_else(|e| e.into_inner()) = Some(watch_cancel.clone());
-            let rt_weak = Arc::downgrade(self);
-            tokio::spawn(async move {
-                let mut tick: u64 = 1;
-                loop {
-                    let delay_ms = {
-                        let Some(rt) = rt_weak.upgrade() else {
-                            break;
-                        };
-                        let wcfg = rt.config_snapshot().watcher;
-                        if !wcfg.enabled {
-                            break;
+                .unwrap_or_else(|e| e.into_inner()) = None;
+
+            if cfg.control_listener_enabled() {
+                let raw_token = cfg.agent_control.auth_token.trim();
+                if raw_token.is_empty() && !cfg.agent_control.token_from_environment() {
+                    cfg.agent_control.auth_token = generate_hex_id(24);
+                    match self.config_path.as_ref().map(|p| cfg.save(p)).transpose() {
+                        Ok(_) => *self.config.write().unwrap_or_else(|e| e.into_inner()) = cfg.clone(),
+                        Err(_) => {
+                            *self.mcp_last_error.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some("无法保存新令牌，未启动 Companion MCP。".to_owned());
+                            cfg.agent_control.auth_token.clear();
                         }
-                        compute_next_watch_delay_ms(&wcfg, tick)
-                    };
-                    tick = tick.wrapping_add(1);
-                    tokio::select! {
-                        _ = watch_cancel.cancelled() => break,
-                        _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
                     }
-                    let Some(rt) = rt_weak.upgrade() else {
-                        break;
-                    };
-                    let wcfg = rt.config_snapshot().watcher;
-                    if !wcfg.enabled || rt.standby.load(Ordering::Acquire) {
-                        continue;
-                    }
-                    if wcfg.idle_only && rt.busy.load(Ordering::Acquire) {
-                        continue;
-                    }
-                    let _ = rt.trigger_watch_now(None, None).await;
-                }
-            });
-        }
-
-        // Start background Sleep-time Consolidation scheduler (Direct mode + memory enabled only)
-        if cfg.llm.mode == "direct"
-            && cfg.memory.enabled
-            && cfg.memory.sleep_consolidation.enabled
-        {
-            let cons_cancel = CancellationToken::new();
-            *self
-                .consolidation_cancel
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()) = Some(cons_cancel.clone());
-            let rt_weak = Arc::downgrade(self);
-            tokio::spawn(async move {
-                loop {
-                    tokio::select! {
-                        _ = cons_cancel.cancelled() => break,
-                        _ = tokio::time::sleep(Duration::from_secs(60)) => {}
-                    }
-                    let Some(rt) = rt_weak.upgrade() else {
-                        break;
-                    };
-                    let cfg_now = rt.config_snapshot();
-                    let reports = memory_worker::run_sleep_consolidation_tick(
-                        &rt.memory,
-                        &cfg_now,
-                        &rt.busy,
-                        &rt.consolidation_running,
-                        cons_cancel.clone(),
-                    )
-                    .await;
-                    for rep in reports {
-                        rt.emit(RuntimeEvent::MemoryConsolidated {
-                            scope: rep.scope,
-                            memories_added: rep.memories_added,
-                            memories_superseded: rep.memories_superseded,
-                            profile_updated: rep.profile_updated,
-                            diary_updated: rep.diary_updated,
-                            foresights_changed: rep.foresights_changed,
-                        });
-                    }
-                }
-            });
-        }
-
-        // Sync global Push-to-Talk hotkey (strictly gated on `voice_input.enabled`).
-        if !cfg.voice_input.enabled {
-            if let Some(mut vs) = self
-                .voice_session
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take()
-            {
-                vs.stop();
-                *self.voice_state.lock().unwrap_or_else(|e| e.into_inner()) = "idle".to_string();
-            }
-        } else {
-            let hotkey = cfg.voice_input.ptt_hotkey.trim().to_string();
-            if !hotkey.is_empty() {
-                if !hotkey_is_safe(&hotkey) {
+                } else if is_env_placeholder(raw_token)
+                    && cfg.agent_control.resolved_auth_token().is_empty()
+                {
+                    // Fail-closed: NEVER overwrite a configured $ENV_VAR placeholder on disk when unset!
                     *self
-                        .ptt_last_error
+                        .mcp_last_error
                         .lock()
                         .unwrap_or_else(|e| e.into_inner()) = Some(format!(
-                        "全局 PTT 热键 '{hotkey}' 缺少修饰键或无法解析，已拒绝注册。"
+                        "Companion MCP auth_token 引用的环境变量 '{raw_token}' 未设置，已拒绝启动（未覆盖磁盘配置）。"
                     ));
-                } else {
-                    let rt_weak = Arc::downgrade(self);
-                    let handle = tokio::runtime::Handle::current();
-                    match GlobalPushToTalk::start(&hotkey, move |ev| {
-                        let Some(rt) = rt_weak.upgrade() else {
-                            return;
-                        };
-                        match ev {
-                            PttEvent::Pressed => {
-                                // Only start a PTT-owned capture if no voice session is already active.
-                                let already_running = rt
-                                    .voice_session
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .is_some();
-                                if already_running {
-                                    return;
-                                }
-                                match rt.start_voice_input_internal(true, &handle) {
-                                    Ok(_) => {
-                                        rt.ptt_active_session.store(true, Ordering::Release);
-                                    }
-                                    Err(err) => {
-                                        rt.emit(RuntimeEvent::VoiceStateChanged {
-                                            state: "error".to_string(),
-                                            detail: err,
-                                            transcript: None,
-                                        });
-                                    }
-                                }
-                            }
-                            PttEvent::Released => {
-                                if rt.ptt_active_session.swap(false, Ordering::AcqRel) {
-                                    let _ = rt.toggle_voice_input("stop", &handle);
-                                }
-                            }
-                        }
-                    }) {
-                        Ok(ptt) => {
-                            *self.ptt_hotkey.lock().unwrap_or_else(|e| e.into_inner()) = Some(ptt);
+                }
+
+                if !cfg.agent_control.resolved_auth_token().is_empty() {
+                    let mcp_cfg = control_server_config(&cfg);
+                    match CompanionMcpServer::start(mcp_cfg, Arc::clone(&self.registry)).await {
+                        Ok(server) => {
+                            *self.mcp_server.lock().unwrap_or_else(|e| e.into_inner()) = Some(server);
                         }
                         Err(reason) => {
                             *self
-                                .ptt_last_error
+                                .mcp_last_error
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner()) = Some(reason);
                         }
                     }
                 }
             }
+        }
 
-            // Dual privacy gate: KWS always-on wake-word listener ONLY starts when BOTH
-            // `voice_input.enabled` AND `voice_input.wake_word.enabled` are explicitly true.
-            if cfg.voice_input.wake_word.enabled {
-                let sherpa_lib = non_empty_path(&cfg.voice_input.sherpa_library_path)
-                    .or_else(|| non_empty_path(&cfg.tts.sherpa_library_path));
+        // Start optional background proactive screen Watcher (strictly OFF by default!)
+        if rebuild_watcher {
+            if let Some(old_watch) = self
+                .watcher_cancel
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                old_watch.cancel();
+            }
+            if cfg.watcher.enabled {
+                let watch_cancel = CancellationToken::new();
+                *self
+                    .watcher_cancel
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some(watch_cancel.clone());
                 let rt_weak = Arc::downgrade(self);
-                let handle = tokio::runtime::Handle::current();
-                match LiveKwsListener::start(
-                    &voice_with_bundled_models(&cfg),
-                    sherpa_lib.as_deref(),
-                    Some(self.echo_gate.clone()),
-                    move |ev| {
-                        let Some(rt) = rt_weak.upgrade() else {
-                            return;
+                tokio::spawn(async move {
+                    let mut tick: u64 = 1;
+                    loop {
+                        let delay_ms = {
+                            let Some(rt) = rt_weak.upgrade() else {
+                                break;
+                            };
+                            let wcfg = rt.config_snapshot().watcher;
+                            if !wcfg.enabled {
+                                break;
+                            }
+                            compute_next_watch_delay_ms(&wcfg, tick)
                         };
-                        match ev {
-                            KwsEvent::Detected { keyword } => {
-                                rt.emit(RuntimeEvent::VoiceStateChanged {
-                                    state: rt.voice_state_snapshot(),
-                                    detail: format!("听到唤醒词「{keyword}」"),
-                                    transcript: None,
-                                });
-                                let already_running = rt
-                                    .voice_session
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .is_some();
-                                if !already_running {
-                                    if let Err(err) = rt.start_voice_input_internal(false, &handle)
-                                    {
-                                        rt.emit(RuntimeEvent::VoiceStateChanged {
-                                            state: "error".to_string(),
-                                            detail: err,
-                                            transcript: None,
-                                        });
+                        tick = tick.wrapping_add(1);
+                        tokio::select! {
+                            _ = watch_cancel.cancelled() => break,
+                            _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
+                        }
+                        let Some(rt) = rt_weak.upgrade() else {
+                            break;
+                        };
+                        let wcfg = rt.config_snapshot().watcher;
+                        if !wcfg.enabled || rt.standby.load(Ordering::Acquire) {
+                            continue;
+                        }
+                        if wcfg.idle_only && rt.busy.load(Ordering::Acquire) {
+                            continue;
+                        }
+                        let _ = rt.trigger_watch_now(None, None).await;
+                    }
+                });
+            }
+        }
+
+        // Start background Sleep-time Consolidation scheduler (Direct mode + memory enabled only)
+        if rebuild_consolidation {
+            if let Some(old_cons) = self
+                .consolidation_cancel
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                old_cons.cancel();
+            }
+            if cfg.llm.mode == "direct"
+                && cfg.memory.enabled
+                && cfg.memory.sleep_consolidation.enabled
+            {
+                let cons_cancel = CancellationToken::new();
+                *self
+                    .consolidation_cancel
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some(cons_cancel.clone());
+                let rt_weak = Arc::downgrade(self);
+                tokio::spawn(async move {
+                    loop {
+                        tokio::select! {
+                            _ = cons_cancel.cancelled() => break,
+                            _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                        }
+                        let Some(rt) = rt_weak.upgrade() else {
+                            break;
+                        };
+                        let cfg_now = rt.config_snapshot();
+                        let reports = memory_worker::run_sleep_consolidation_tick(
+                            &rt.memory,
+                            &cfg_now,
+                            &rt.busy,
+                            &rt.consolidation_running,
+                            cons_cancel.clone(),
+                        )
+                        .await;
+                        for rep in reports {
+                            rt.emit(RuntimeEvent::MemoryConsolidated {
+                                scope: rep.scope,
+                                memories_added: rep.memories_added,
+                                memories_superseded: rep.memories_superseded,
+                                profile_updated: rep.profile_updated,
+                                diary_updated: rep.diary_updated,
+                                foresights_changed: rep.foresights_changed,
+                            });
+                        }
+                    }
+                });
+            }
+        }
+
+        // Sync global Push-to-Talk hotkey & KWS listener (strictly gated on `voice_input.enabled`).
+        if rebuild_voice {
+            let _ = self
+                .ptt_hotkey
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            *self
+                .ptt_last_error
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+            self.ptt_active_session.store(false, Ordering::Release);
+            if let Some(mut old_kws) = self
+                .kws_listener
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                old_kws.stop();
+            }
+            *self
+                .kws_last_error
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+
+            if !cfg.voice_input.enabled {
+                if let Some(mut vs) = self
+                    .voice_session
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                {
+                    vs.stop();
+                    *self.voice_state.lock().unwrap_or_else(|e| e.into_inner()) =
+                        "idle".to_string();
+                }
+            } else {
+                let hotkey = cfg.voice_input.ptt_hotkey.trim().to_string();
+                if !hotkey.is_empty() {
+                    if !hotkey_is_safe(&hotkey) {
+                        *self
+                            .ptt_last_error
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = Some(format!(
+                            "全局 PTT 热键 '{hotkey}' 缺少修饰键或无法解析，已拒绝注册。"
+                        ));
+                    } else {
+                        let rt_weak = Arc::downgrade(self);
+                        let handle = tokio::runtime::Handle::current();
+                        match GlobalPushToTalk::start(&hotkey, move |ev| {
+                            let Some(rt) = rt_weak.upgrade() else {
+                                return;
+                            };
+                            match ev {
+                                PttEvent::Pressed => {
+                                    // Only start a PTT-owned capture if no voice session is already active.
+                                    let already_running = rt
+                                        .voice_session
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .is_some();
+                                    if already_running {
+                                        return;
+                                    }
+                                    match rt.start_voice_input_internal(true, &handle) {
+                                        Ok(_) => {
+                                            rt.ptt_active_session.store(true, Ordering::Release);
+                                        }
+                                        Err(err) => {
+                                            rt.emit(RuntimeEvent::VoiceStateChanged {
+                                                state: "error".to_string(),
+                                                detail: err,
+                                                transcript: None,
+                                            });
+                                        }
+                                    }
+                                }
+                                PttEvent::Released => {
+                                    if rt.ptt_active_session.swap(false, Ordering::AcqRel) {
+                                        let _ = rt.toggle_voice_input("stop", &handle);
                                     }
                                 }
                             }
-                            KwsEvent::Error { safe_message } => {
-                                *rt.kws_last_error.lock().unwrap_or_else(|e| e.into_inner()) =
-                                    Some(safe_message.clone());
-                                rt.emit(RuntimeEvent::VoiceStateChanged {
-                                    state: "error".to_string(),
-                                    detail: safe_message,
-                                    transcript: None,
-                                });
+                        }) {
+                            Ok(ptt) => {
+                                *self.ptt_hotkey.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(ptt);
+                            }
+                            Err(reason) => {
+                                *self
+                                    .ptt_last_error
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner()) = Some(reason);
                             }
                         }
-                    },
-                ) {
-                    Ok(listener) => {
-                        *self.kws_listener.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(listener);
                     }
-                    Err(reason) => {
-                        *self
-                            .kws_last_error
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner()) = Some(reason);
+                }
+
+                // Dual privacy gate: KWS always-on wake-word listener ONLY starts when BOTH
+                // `voice_input.enabled` AND `voice_input.wake_word.enabled` are explicitly true.
+                if cfg.voice_input.wake_word.enabled {
+                    let sherpa_lib = non_empty_path(&cfg.voice_input.sherpa_library_path)
+                        .or_else(|| non_empty_path(&cfg.tts.sherpa_library_path));
+                    let rt_weak = Arc::downgrade(self);
+                    let handle = tokio::runtime::Handle::current();
+                    match LiveKwsListener::start(
+                        &voice_with_bundled_models(&cfg),
+                        sherpa_lib.as_deref(),
+                        Some(self.echo_gate.clone()),
+                        move |ev| {
+                            let Some(rt) = rt_weak.upgrade() else {
+                                return;
+                            };
+                            match ev {
+                                KwsEvent::Detected { keyword } => {
+                                    rt.emit(RuntimeEvent::VoiceStateChanged {
+                                        state: rt.voice_state_snapshot(),
+                                        detail: format!("听到唤醒词「{keyword}」"),
+                                        transcript: None,
+                                    });
+                                    let already_running = rt
+                                        .voice_session
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .is_some();
+                                    if !already_running {
+                                        if let Err(err) =
+                                            rt.start_voice_input_internal(false, &handle)
+                                        {
+                                            rt.emit(RuntimeEvent::VoiceStateChanged {
+                                                state: "error".to_string(),
+                                                detail: err,
+                                                transcript: None,
+                                            });
+                                        }
+                                    }
+                                }
+                                KwsEvent::Error { safe_message } => {
+                                    *rt.kws_last_error.lock().unwrap_or_else(|e| e.into_inner()) =
+                                        Some(safe_message.clone());
+                                    rt.emit(RuntimeEvent::VoiceStateChanged {
+                                        state: "error".to_string(),
+                                        detail: safe_message,
+                                        transcript: None,
+                                    });
+                                }
+                            }
+                        },
+                    ) {
+                        Ok(listener) => {
+                            *self.kws_listener.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(listener);
+                        }
+                        Err(reason) => {
+                            *self
+                                .kws_last_error
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner()) = Some(reason);
+                        }
                     }
                 }
             }
@@ -1865,10 +1915,17 @@ impl AppRuntime {
             return Err("模型回复最长等待时间请填 1 到 86400 之间的整数秒。".into());
         }
         // The native page can return the exact same pool expanded with
-        // virtual providers. Unrelated edits must not re-authorize a model
-        // or fail on an old, unused classifier. Validate actual pool edits.
-        if new_cfg.model_router==current.model_router || new_cfg.model_router==current.redacted_for_panel().model_router {
-            new_cfg.model_router=current.model_router.clone();
+        // virtual providers (and with redacted secrets restored above).
+        // Unrelated edits must not re-authorize a model or fail on an old,
+        // unused classifier / stale pool entry. Validate actual pool edits.
+        let panel_redacted = current.redacted_for_panel();
+        let mut panel_restored = panel_redacted.clone();
+        panel_restored.restore_redacted_secrets(&current);
+        if new_cfg.model_router == current.model_router
+            || new_cfg.model_router == panel_restored.model_router
+            || new_cfg.model_router == panel_redacted.model_router
+        {
+            new_cfg.model_router = current.model_router.clone();
         } else {
             new_cfg.prepare_provider_edits(&current)?;
             new_cfg.model_router.validate()?;
@@ -1892,10 +1949,19 @@ impl AppRuntime {
             // either the saved settings or a working connection.
             control_server_config(&new_cfg).validate()?;
         }
-        self.cancel_current_turn().await;
         new_cfg.ensure_runtime_ids();
         if let Some(ref p) = self.config_path {
             new_cfg.save(p)?;
+        }
+        let cancel_turn = new_cfg.llm != current.llm
+            || new_cfg.model_router != current.model_router
+            || new_cfg.memory != current.memory
+            || new_cfg.character != current.character
+            || new_cfg.tts != current.tts
+            || new_cfg.onebot != current.onebot
+            || new_cfg.vision != current.vision;
+        if cancel_turn {
+            self.cancel_current_turn().await;
         }
         let mode = new_cfg.llm.mode.clone();
         let backend_label = if mode == "agent" {
@@ -1911,10 +1977,13 @@ impl AppRuntime {
             self.owner_dialogue.clear();
             self.routes.lock().unwrap().owner_image_exchange = None;
         }
-        let restart_bridge = new_cfg.onebot != current.onebot || (new_cfg.onebot.enabled && self.onebot_service().is_none());
+        let restart_bridge = new_cfg.onebot != current.onebot
+            || (new_cfg.onebot.enabled && self.onebot_service().is_none());
         *self.config.write().unwrap_or_else(|e| e.into_inner()) = new_cfg;
-        if restart_bridge {self.rebuild_onebot(&self.config_snapshot()).await;}
-        self.rebuild_other_backends().await;
+        if restart_bridge {
+            self.rebuild_onebot(&self.config_snapshot()).await;
+        }
+        self.rebuild_other_backends(Some(&current)).await;
         self.emit(RuntimeEvent::ConfigReloaded {
             mode,
             backend_label,
