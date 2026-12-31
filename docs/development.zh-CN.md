@@ -20,6 +20,8 @@ Python 对照版本是 NekoHome-Studio/mea-pet-public 的 `592ca2c`，Rust 基�
 
 ## Windows 独立版
 
+> **公开发版洁净核心包**：对外发布的零模型/零 WebView 便携核心包请使用 `scripts/package-release-windows.ps1`（由 `.github/workflows/release.yml` 在 `v*` tag 推送时自动执行），产出 `MeaPet-win64-core-v<version>.zip` 与 `SHA256SUMS.txt`（对接内置更新检查），不依赖本机 `.dev` 缓存或旧版 `meapet-panel.exe`。下方 `scripts/portable.ps1` 仅用于本机带完整语音模型缓存的离线开发验收。
+
 双击 `../MeaPet-Lite/meapet-desktop.exe` 或 `../MeaPet-Release/meapet-desktop.exe` 启动 Windows x64 优化构建。开发版在 `target/debug`。旧目录 `../MeaPet-Live2D` 和 `../MeaPet-Native` 仅保留原目录名。各目录分别保存配置和记忆。
 
 独立版默认显示程序生成的纯灰色方块，首次安装形象插件时自动启用。默认语音为中文 Mea VITS。面板使用系统 Microsoft Edge WebView2 Runtime，随包提供加载库。设置了示例模型的包使用本机 Ollama 服务 `http://127.0.0.1:11434` 和 `qwen3.5:4b`，可以在面板切换到其他已配置的模型。麦克风、唤醒词、屏幕观察和联网点击反馈默认关闭。
@@ -89,7 +91,7 @@ OneBot 的设置覆盖正反向 WebSocket、HTTP API、事件 POST、Hub 和消�
 - 日语用 Rust 的 `jpreprocess` 读取 `models/gpt-sovits/g2p_ja` 下的 NAIST-JDic，和 GPT-SoVITS 共用一套词典。直接构建桌宠时添加 `--features meapet-desktop/vits-japanese`。本地 `dev.ps1` 已启用此功能，未启用时 Mea VITS 不声明支持日语。
 - 英语读取 `models/mea-vits/cmudict.rep`，来自本机 GPT-SoVITS 源码的 `GPT_SoVITS/text/cmudict.rep`，保留词典原始声明。未收录的英文单词逐字母读，数字逐位读。原版把英语交给日语前端，这里改用英语发音词典。
 - 打包时从原版词典和音素表生成独立的 `lexicon-ipa.txt`，保留中文映射，并追加 66 个音素的内部代号。程序按需加载日语和英语词典。缺少对应资源时不开放该语种。扩展映射与原词典不匹配时保留中文路径，不改写语音包。
-- 本机验证使用 Rust 1.101.0 Windows GNU x64。工作区的 `rust-version` 为 1.85，但本机锁定的部分工具依赖需要更高版本。可用 `cargo metadata --offline --locked --filter-platform x86_64-pc-windows-gnu --format-version 1` 查看依赖要求。
+- 本机验证使用 Rust 1.101.0 Windows GNU x64；工作区当前 `rust-version` 已升级为 `1.97`（CI `lint` 固定在 `1.97.1`）。可用 `cargo metadata --offline --locked --filter-platform x86_64-pc-windows-gnu --format-version 1` 查看依赖要求。
 
 ## 合成语速与参考录音
 

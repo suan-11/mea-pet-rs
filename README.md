@@ -8,7 +8,7 @@ The default desktop pet is a plain 128×128 gray square generated in Rust. Porta
 
 Lightweight desktop companion built in Rust with native transparent click-through rendering, optional Live2D Cubism Native integration, a **native Win32 control panel** (`apps/meapet-native-panel`, zero WebView), local SQLite Memory v2 & affection, multi-backend streaming chat with **Direct native tool calling** (OneBot, local skills, memory/todo edits, model connectors, loopback MCP client) plus Agent Link v1 / Hermes / OpenClaw / Companion MCP, privacy-first in-memory vision, local voice VAD/KWS/PTT, and low-latency TTS + WASAPI/ALSA audio playback.
 
-- **Status** — Active Windows x64 development on `main`, backed by Windows CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) covering `cargo test --locked` and legacy profile import verification (`tests/import-legacy.ps1`). External live verification (real cloud keys, real QQ recipients, physical microphone, Linux desktop) remains tracked in [`HANDOFF.md`](HANDOFF.md) and [`docs/native-verification.zh-CN.md`](docs/native-verification.zh-CN.md).
+- **Status** — Active Windows x64 development on `main` (Rust `1.97+`), backed by multi-platform CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) covering `rustfmt --check`, strict workspace `clippy -D warnings`, Windows full workspace tests + PowerShell 7/5.1 legacy importer (`tests/import-legacy.ps1`) + core package smoke, and Linux (`ubuntu-latest`) tests across all 15 headless core crates plus platform crate compile-checks (`meapet-layer-shell`, `meapet-pet-window`, `meapet-desktop`). Tag-triggered public Windows core packaging ([`.github/workflows/release.yml`](.github/workflows/release.yml) + [`scripts/package-release-windows.ps1`](scripts/package-release-windows.ps1)) builds `MeaPet-win64-core-v<version>.zip` and `SHA256SUMS.txt` directly matching the built-in read-only updater (`crates/meapet-core/src/updater.rs`). External live verification (real cloud keys, real QQ recipients, physical microphone, Linux GUI runtime) remains tracked in [`HANDOFF.md`](HANDOFF.md) and [`docs/native-verification.zh-CN.md`](docs/native-verification.zh-CN.md).
 - **License**: Pure MIT for `mea-pet-rs` source code (see [`LICENSE`](LICENSE)). Optional third-party **Live2D Cubism Core**, character sprites, and voice models are **not** included in this repository and remain subject to their respective licenses.
 - **Archived Legacy UI**: The retired Tauri/WebView2 panel and early static design prototypes have been archived under [`archive/`](archive/README.md) and excluded from the Cargo workspace.
 
@@ -51,14 +51,18 @@ Lightweight desktop companion built in Rust with native transparent click-throug
 ## Quickstart
 
 ```powershell
-# Run default workspace tests (matches GitHub Actions CI, zero Cubism SDK required)
-cargo test --locked
-
-# Strict Clippy check across the workspace
+# Formatting and strict Clippy checks (matches GitHub Actions lint job)
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+
+# Run default workspace tests (matches GitHub Actions CI, zero Cubism SDK required)
+cargo test --workspace --locked
 
 # Build the desktop host, native Win32 panel, plugin manager, and isolated skill worker
 cargo build --release --locked -p meapet-desktop -p meapet-native-panel -p meapet-addons -p meapet-skills
+
+# Assemble a clean public Windows x64 core zip + SHA256SUMS.txt (zero models / WebView / user data)
+./scripts/package-release-windows.ps1 -Profile release
 
 # Optional Live2D developer build (requires a separately provided Cubism Native SDK)
 cargo build --release --locked -p meapet-desktop --features live2d
@@ -67,7 +71,7 @@ cargo build --release --locked -p meapet-desktop --features live2d
 ./tests/import-legacy.ps1
 ```
 
-For staging an isolated Windows native preview directory with existing profiles, see [`docs/native-panel.zh-CN.md`](docs/native-panel.zh-CN.md) (`scripts/build-win32-preview.ps1`) and [`scripts/import-legacy.ps1`](scripts/import-legacy.ps1).
+To cut a public Windows release, bump `[workspace.package].version` in [`Cargo.toml`](Cargo.toml) and push the matching `vX.Y.Z` tag (or dry-run [`Release`](.github/workflows/release.yml) via `workflow_dispatch` with `dry_run=true`). For staging an isolated Windows native preview directory with existing profiles, see [`docs/native-panel.zh-CN.md`](docs/native-panel.zh-CN.md) (`scripts/build-win32-preview.ps1`) and [`scripts/import-legacy.ps1`](scripts/import-legacy.ps1).
 
 ---
 

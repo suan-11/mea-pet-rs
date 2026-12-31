@@ -1,4 +1,16 @@
-# MeaPet Rust 交接 · 2026-12-30
+# MeaPet Rust 交接 · 2026-12-31
+
+## 12 月 31 日 · CI 门禁、Linux 无头核心验证与自动发版流水线
+
+- **工具链与静态门禁清零**：[Cargo.toml](Cargo.toml) 的 `workspace.package.rust-version` 升至 `1.97`，清零全仓 20 个 crate/app 的 `cargo clippy --workspace --all-targets --locked -- -D warnings` 告警与 `cargo fmt --all -- --check` 排版差异。
+- **三路并行 CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）**：
+  - `Format & Clippy`：固定 Rust `1.97.1` 执行 `rustfmt --check` 与严格 `clippy -D warnings`；
+  - `Windows Test & Package Smoke`：全仓 `cargo test --workspace --locked`（含 `meapet-skills` AppContainer 隔离）、PowerShell 7 / 5.1 双版本 `tests/import-legacy.ps1` 与 `scripts/package-release-windows.ps1 -Profile debug` 冒烟；
+  - `Linux Headless Core Tests & Platform Check`：`ubuntu-latest` 安装 ALSA/Wayland/X11 开发包后，跑通全部 **15 个无头核心 crate** 测试，并对 `meapet-layer-shell`、`meapet-pet-window`、`meapet-desktop` 做 Linux 编译回归检查（同步补齐了 `meapet-addons`/`meapet-core` 中依赖 `cfg!(windows)` 连接器的跨平台测试断言，并消除 Linux 下 3 处条件编译 warning）。
+- **公开发版自动打包（[`.github/workflows/release.yml`](.github/workflows/release.yml) + [`scripts/package-release-windows.ps1`](scripts/package-release-windows.ps1)）**：
+  - 与依赖本机 `.dev` 缓存的旧 `scripts/portable.ps1` 解耦，洁净产出 `MeaPet-win64-core-v<version>.zip`（四件套可执行文件 + `cli-adapters/*.json` + 公开示例与文档，零模型/立绘/WebView/用户数据）与标准 `SHA256SUMS.txt`，严格匹配 `crates/meapet-core/src/updater.rs`；
+  - 内置 `tag == Cargo.toml` 版本门禁、prerelease 自动识别、受保护用户路径防泄露检查、`stage-cli.ps1 -VerifyOnly` 以及兼容 Release GUI 子系统的 `Start-Process -Wait` `--doctor --doctor-format json` 冒烟。
+- **云端实跑记录**：`CI`（`#52973045838`）3 个 job 全绿（Windows 5m58s / Linux 4m17s / Lint 2m27s）；`Release` `workflow_dispatch` 干跑（`#52971701864`，`dry_run=true`）全绿（5m47s）。Linux 物理桌面（Wayland/X11 实窗与托盘）、真实云端密钥、真实 QQ 送达与物理麦克风仍属待真机验收边界。
 
 ## 12 月 30 日 · DialogueFlow 2（当前测试入口）
 
