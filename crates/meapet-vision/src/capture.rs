@@ -8,7 +8,9 @@ use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
 use serde::{Deserialize, Serialize};
 
-use crate::consent::{CaptureRegion, CaptureScope};
+#[cfg(target_os = "windows")]
+use crate::consent::CaptureRegion;
+use crate::consent::CaptureScope;
 
 /// Metadata of a visible top-level desktop window for `CaptureScope::Application` selection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

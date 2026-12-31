@@ -15,9 +15,10 @@ mod consult;
 mod reuse;
 pub use reuse::ReusePlan;
 use serde_json::{json, Value};
+#[cfg(windows)]
+use std::io::Write;
 use std::{
     fs::{self, File, OpenOptions},
-    io::Write,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},

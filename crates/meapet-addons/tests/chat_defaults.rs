@@ -347,7 +347,7 @@ fn multiple_tools_need_an_in_turn_choice_no_model_or_stale_selection() {
     assert_ne!(p["token"], picked["token"]);
     let preview=s.dispatch(json!({"action":"preview_chat_proposal","token":picked["token"],"input":"crates/meapet-private/a.rs"})).unwrap();
     assert!(!preview["prompt"].to_string().contains("meapet-private"));
-    assert_eq!(preview["route"]["supports_handoff"], true);
+    assert_eq!(preview["route"]["supports_handoff"], cfg!(windows));
     assert!(state(&s)["connection"].is_null());
     s.dispatch(
         json!({"action":"set_chat_tool_enabled","id":"claude-code","sha256":sha,"enabled":false}),

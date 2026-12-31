@@ -81,7 +81,7 @@ jobs:
           key: linux-stable
       - name: Test all 15 headless core crates
         run: |
-          cargo test --locked \
+          cargo test --locked --no-fail-fast \
             -p meapet-protocol \
             -p meapet-config \
             -p meapet-memory \

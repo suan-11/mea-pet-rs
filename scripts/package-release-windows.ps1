@@ -166,14 +166,31 @@ try {
         & (Join-Path $PSScriptRoot 'stage-cli.ps1') -OutputDir $stageDir -VerifyOnly | Out-Null
 
         [void][IO.Directory]::CreateDirectory($smokeDir)
-        $doctorOut = & (Join-Path $stageDir 'meapet-desktop.exe') `
-            --config (Join-Path $smokeDir 'config.json') `
-            --db (Join-Path $smokeDir 'mea_memory.db') `
-            --doctor --doctor-format json
-        if ($LASTEXITCODE -ne 0) {
-            throw "Staged meapet-desktop.exe --doctor exited with code $LASTEXITCODE"
+        $doctorStdout = Join-Path $smokeDir 'doctor.stdout.json'
+        $doctorStderr = Join-Path $smokeDir 'doctor.stderr.txt'
+        # Release builds use windows_subsystem="windows", so wait explicitly via Start-Process
+        # instead of PowerShell's '&' operator (which returns immediately for GUI-subsystem EXEs).
+        $doctorArgs = @(
+            '--config', ('"{0}"' -f (Join-Path $smokeDir 'config.json')),
+            '--db', ('"{0}"' -f (Join-Path $smokeDir 'mea_memory.db')),
+            '--doctor',
+            '--doctor-format', 'json'
+        )
+        $proc = Start-Process -FilePath (Join-Path $stageDir 'meapet-desktop.exe') `
+            -ArgumentList $doctorArgs `
+            -NoNewWindow -Wait -PassThru `
+            -RedirectStandardOutput $doctorStdout `
+            -RedirectStandardError $doctorStderr
+        if ($proc.ExitCode -ne 0) {
+            $errText = if (Test-Path -LiteralPath $doctorStderr) { [IO.File]::ReadAllText($doctorStderr) } else { '' }
+            throw "Staged meapet-desktop.exe --doctor exited with code $($proc.ExitCode): $errText"
         }
-        $doctorJson = ($doctorOut -join "`n") | ConvertFrom-Json
+        $doctorRaw = if (Test-Path -LiteralPath $doctorStdout) { [IO.File]::ReadAllText($doctorStdout) } else { '' }
+        if ([string]::IsNullOrWhiteSpace($doctorRaw)) {
+            $errText = if (Test-Path -LiteralPath $doctorStderr) { [IO.File]::ReadAllText($doctorStderr) } else { '' }
+            throw "Staged meapet-desktop.exe --doctor produced empty stdout (stderr: $errText)"
+        }
+        $doctorJson = $doctorRaw | ConvertFrom-Json
         if ($null -eq $doctorJson.overall_ready -or $null -eq $doctorJson.memory.schema_version) {
             throw 'Unexpected --doctor JSON payload from staged meapet-desktop.exe'
         }

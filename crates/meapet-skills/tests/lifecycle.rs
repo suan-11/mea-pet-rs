@@ -8,6 +8,7 @@ use std::{
 };
 const WORKER: &str = env!("CARGO_BIN_EXE_meapet-skill-worker");
 const SORT: &str = include_str!("../../../examples/skills/sorted-unique.json");
+#[cfg(windows)]
 const SCRIPT: &str = include_str!("../../../examples/skills/double-rhai.json");
 
 struct Temp(PathBuf);
