@@ -10,8 +10,32 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
+  lint:
+    name: Format & Clippy
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: lint-1.97.1
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run Clippy across workspace
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
   windows:
+    name: Windows Test & Package Smoke
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,11 +44,62 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-stable
       - name: Run default workspace tests
-        run: cargo test --locked
+        run: cargo test --workspace --locked
       - name: Test legacy import on PowerShell 7
         shell: pwsh
         run: ./tests/import-legacy.ps1
       - name: Test legacy import on Windows PowerShell 5.1
         shell: powershell
         run: ./tests/import-legacy.ps1
+      - name: Smoke-test Windows core release packaging (debug)
+        shell: pwsh
+        run: ./scripts/package-release-windows.ps1 -Profile debug -OutputDir "$env:RUNNER_TEMP\meapet-dist-smoke"
+
+  linux:
+    name: Linux Headless Core Tests & Platform Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux audio and display headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libasound2-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxkbcommon-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-stable
+      - name: Test all 15 headless core crates
+        run: |
+          cargo test --locked \
+            -p meapet-protocol \
+            -p meapet-config \
+            -p meapet-memory \
+            -p meapet-conversation \
+            -p meapet-direct \
+            -p meapet-agent \
+            -p meapet-mcp \
+            -p meapet-audio \
+            -p meapet-tts \
+            -p meapet-vision \
+            -p meapet-voice \
+            -p meapet-onebot \
+            -p meapet-addons \
+            -p meapet-skills \
+            -p meapet-core
+      - name: Compile-check Linux platform and desktop crates
+        run: |
+          cargo check --locked \
+            -p meapet-layer-shell \
+            -p meapet-pet-window \
+            -p meapet-desktop

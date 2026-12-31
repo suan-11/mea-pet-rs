@@ -1,0 +1,150 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and package without creating a GitHub Release'
+        type: boolean
+        required: true
+        default: true
+      version:
+        description: 'Optional semver override for dry_run (defaults to Cargo.toml workspace version)'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-windows:
+    name: Build & Package Windows x64 Core
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Resolve and validate release version
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          VERSION_OVERRIDE: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inWorkspacePkg = $false
+          $cargoVersion = ''
+          foreach ($line in [IO.File]::ReadAllLines('Cargo.toml')) {
+            $trimmed = $line.Trim()
+            if ($trimmed -match '^\[(.+)\]$') {
+              $inWorkspacePkg = ($Matches[1].Trim() -eq 'workspace.package')
+              continue
+            }
+            if ($inWorkspacePkg -and $trimmed -match '^version\s*=\s*"([^"]+)"') {
+              $cargoVersion = $Matches[1].Trim()
+              break
+            }
+          }
+          if ([string]::IsNullOrWhiteSpace($cargoVersion)) {
+            throw 'Failed to read [workspace.package].version from Cargo.toml'
+          }
+
+          $eventName = $env:EVENT_NAME
+          $refName = $env:REF_NAME
+          $dryRun = $env:DRY_RUN -eq 'true'
+          $override = if ($env:VERSION_OVERRIDE) { $env:VERSION_OVERRIDE.Trim().TrimStart('v', 'V') } else { '' }
+
+          if ($eventName -eq 'push') {
+            if ($refName -notmatch '^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$') {
+              throw "Tag '$refName' does not match required format vMAJOR.MINOR.PATCH[-prerelease]"
+            }
+            $tagVersion = $Matches[1]
+            if ($tagVersion -cne $cargoVersion) {
+              throw "Tag version '$tagVersion' does not match Cargo.toml workspace.package.version '$cargoVersion'. Bump Cargo.toml before tagging so the built-in updater compares versions accurately."
+            }
+            $version = $tagVersion
+            $tag = $refName
+            $publish = 'true'
+          } else {
+            $version = if ($override) { $override } else { $cargoVersion }
+            if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') {
+              throw "Invalid version '$version'"
+            }
+            $tag = "v$version"
+            $publish = if ($dryRun) { 'false' } else { 'true' }
+          }
+
+          $isPrerelease = if ($version.Contains('-')) { 'true' } else { 'false' }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "publish=$publish" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Resolved release version=$version tag=$tag publish=$publish prerelease=$isPrerelease"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows-stable
+
+      - name: Build, verify, and package Windows x64 core
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          ./scripts/package-release-windows.ps1 `
+            -Version $env:RELEASE_VERSION `
+            -Profile release `
+            -OutputDir "$env:RUNNER_TEMP\release-dist"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: meapet-win64-core-v${{ steps.meta.outputs.version }}
+          path: |
+            ${{ runner.temp }}\release-dist\MeaPet-win64-core-v${{ steps.meta.outputs.version }}.zip
+            ${{ runner.temp }}\release-dist\SHA256SUMS.txt
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.publish == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          $version = $env:RELEASE_VERSION
+          $isPre = $env:IS_PRERELEASE -eq 'true'
+          $zip = "$env:RUNNER_TEMP\release-dist\MeaPet-win64-core-v$version.zip"
+          $sums = "$env:RUNNER_TEMP\release-dist\SHA256SUMS.txt"
+
+          & gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            & gh release upload $tag $zip $sums --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+          } else {
+            $ghArgs = @('release', 'create', $tag, $zip, $sums, '--title', "MeaPet $tag", '--generate-notes')
+            if ($isPre) {
+              $ghArgs += '--prerelease'
+            }
+            & gh @ghArgs
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+          }
