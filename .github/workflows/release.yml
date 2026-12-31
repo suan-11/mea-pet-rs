@@ -98,7 +98,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-windows-stable
+          key: release-windows-static-crt-stable
 
       - name: Build, verify, and package Windows x64 core
         shell: pwsh
@@ -108,6 +108,7 @@ jobs:
           ./scripts/package-release-windows.ps1 `
             -Version $env:RELEASE_VERSION `
             -Profile release `
+            -StaticCrt `
             -OutputDir "$env:RUNNER_TEMP\release-dist"
 
       - name: Upload release artifacts

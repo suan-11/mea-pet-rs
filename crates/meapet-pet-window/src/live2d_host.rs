@@ -1476,7 +1476,11 @@ mod runtime {
                 // an occasional full drain on WGL: eliminating it entirely
                 // retained extra driver memory in the idle measurements.
                 // Only rendered frames count; this never wakes a hidden pet.
-                if !cfg!(windows) || self.frames_rendered % u64::from(self.target_fps.max(1)) == 0 {
+                if !cfg!(windows)
+                    || self
+                        .frames_rendered
+                        .is_multiple_of(u64::from(self.target_fps.max(1)))
+                {
                     (self.gl.finish)();
                 }
                 (self.gl.read_pixels)(
