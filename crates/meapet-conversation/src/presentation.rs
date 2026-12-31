@@ -12,7 +12,7 @@ use meapet_audio::bubble_duration_ms;
 use meapet_protocol::{ErrorCategory, ReplySegment};
 
 use crate::parser::{ParseResult, StreamParseEvent};
-use crate::sentence_splitter::{normalize_for_voice_match, SentenceBuffer};
+use crate::sentence_splitter::first_utterance;
 
 /// Input events consumed by [`TurnPresentation`].
 #[derive(Clone, Debug)]
@@ -106,13 +106,9 @@ pub struct TurnPresentation {
     expected_segments: Option<usize>,
     finished: bool,
 
-    // Sentence-level streaming state
-    seq: usize,
-    sent_buffers: HashMap<usize, SentenceBuffer>,
-    sent_provisional: HashMap<usize, Vec<usize>>,
-    sent_submitted_text: HashMap<usize, String>,
-    bubble_index: HashMap<usize, usize>,
-    cancelled: HashSet<usize>,
+    // Start of the next confirmed utterance in each segment's voice_text.
+    // The original segment stays intact for the single final bubble.
+    sentence_cursor: HashMap<usize, usize>,
 }
 
 impl TurnPresentation {
@@ -141,12 +137,7 @@ impl TurnPresentation {
             turn_id: String::new(),
             expected_segments: None,
             finished: false,
-            seq: 0,
-            sent_buffers: HashMap::new(),
-            sent_provisional: HashMap::new(),
-            sent_submitted_text: HashMap::new(),
-            bubble_index: HashMap::new(),
-            cancelled: HashSet::new(),
+            sentence_cursor: HashMap::new(),
         }
     }
 
@@ -173,15 +164,11 @@ impl TurnPresentation {
                 }
             }
             PresentationInput::Stream(StreamParseEvent::SegmentTextDelta { index, delta }) => {
+                // Text can be read while the model is still writing. Audio
+                // remains gated on a completed segment and its VOICE metadata.
                 let entry = self.texts.entry(index).or_default();
                 entry.push_str(&delta);
                 let current = entry.clone();
-                if self.tts_enabled {
-                    if self.sentence_streaming {
-                        return self.consume_display_delta(index, &delta);
-                    }
-                    return Vec::new();
-                }
                 let mut actions = Vec::new();
                 if self.begun.insert(index) {
                     actions.push(PresentationAction::BeginBubble { index });
@@ -208,17 +195,13 @@ impl TurnPresentation {
                         bubble_index: None,
                     }];
                 }
-                if self.sentence_streaming {
-                    return self.complete_segment_sentences(segment);
-                }
-                self.segments.insert(seg_idx, segment.clone());
                 let missing = segment.missing_required_fields();
+                self.segments.insert(seg_idx, segment);
                 if missing.contains(&"voice_text") || missing.contains(&"voice_language") {
-                    // Fallback immediately to text-only bubble
                     self.tts_results.insert(seg_idx, (false, 0));
                     return self.drain_ready();
                 }
-                vec![PresentationAction::SubmitTts { segment }]
+                vec![self.submit_utterance(seg_idx)]
             }
             PresentationInput::Stream(StreamParseEvent::ProtocolCompleted) => Vec::new(),
             PresentationInput::FormatRepairRequired { result } => {
@@ -226,11 +209,7 @@ impl TurnPresentation {
             }
             PresentationInput::TurnCompleted { turn_id, result } => {
                 self.turn_id = turn_id;
-                self.expected_segments = Some(if self.sentence_streaming {
-                    self.seq
-                } else {
-                    result.segments.len()
-                });
+                self.expected_segments = Some(result.segments.len());
                 if !self.tts_enabled {
                     return self.finish_if_ready(true);
                 }
@@ -266,8 +245,10 @@ impl TurnPresentation {
         if self.finished || !self.segments.contains_key(&index) {
             return Vec::new();
         }
-        self.tts_results
-            .insert(index, (has_audio && audio_duration_ms > 0, audio_duration_ms));
+        self.tts_results.insert(
+            index,
+            (has_audio && audio_duration_ms > 0, audio_duration_ms),
+        );
         self.drain_ready()
     }
 
@@ -277,6 +258,9 @@ impl TurnPresentation {
             return Vec::new();
         }
         self.playing_index = None;
+        if self.sentence_cursor.contains_key(&index) {
+            return vec![self.submit_utterance(index)];
+        }
         self.next_present_index = index + 1;
         self.drain_ready()
     }
@@ -285,10 +269,6 @@ impl TurnPresentation {
         let mut actions = Vec::new();
         while self.playing_index.is_none() {
             let idx = self.next_present_index;
-            if self.cancelled.contains(&idx) {
-                self.next_present_index += 1;
-                continue;
-            }
             if !self.tts_results.contains_key(&idx) || !self.segments.contains_key(&idx) {
                 break;
             }
@@ -299,12 +279,21 @@ impl TurnPresentation {
             } else {
                 self.reply_min_duration_ms
             };
-            actions.push(PresentationAction::FinalizeBubble {
-                segment,
-                duration_ms,
-                has_audio,
-                bubble_index: self.bubble_index.get(&idx).copied(),
-            });
+            if has_audio && self.sentence_cursor.contains_key(&idx) {
+                actions.push(PresentationAction::SetMood { mood: segment.mood });
+                actions.push(PresentationAction::UpdateBubble {
+                    index: idx,
+                    text: segment.display_text,
+                });
+            } else {
+                self.sentence_cursor.remove(&idx);
+                actions.push(PresentationAction::FinalizeBubble {
+                    segment,
+                    duration_ms,
+                    has_audio,
+                    bubble_index: self.sentence_streaming.then_some(idx),
+                });
+            }
             if has_audio {
                 self.playing_index = Some(idx);
                 actions.push(PresentationAction::PlayAudio {
@@ -330,11 +319,7 @@ impl TurnPresentation {
             if self.playing_index.is_some() {
                 return Vec::new();
             }
-            let mut next_idx = self.next_present_index;
-            while self.cancelled.contains(&next_idx) {
-                next_idx += 1;
-            }
-            if next_idx < expected {
+            if self.next_present_index < expected {
                 return Vec::new();
             }
         }
@@ -343,130 +328,119 @@ impl TurnPresentation {
             turn_id: self.turn_id.clone(),
         }]
     }
-
-    fn consume_display_delta(&mut self, index: usize, delta: &str) -> Vec<PresentationAction> {
-        let sentences = {
-            let buf = self.sent_buffers.entry(index).or_default();
-            buf.feed(delta)
-        };
-        let mut actions = Vec::new();
-        for sentence in sentences {
-            let seq = self.seq;
-            self.seq += 1;
-            let pseudo = ReplySegment::new(
-                self.texts.get(&index).cloned().unwrap_or_default(),
-                sentence.clone(),
-                "",
-                "neutral",
-                "",
-                seq,
-            );
-            self.segments.insert(seq, pseudo.clone());
-            self.bubble_index.insert(seq, index);
-            self.sent_provisional.entry(index).or_default().push(seq);
-            self.sent_submitted_text
-                .entry(index)
-                .or_default()
-                .push_str(&sentence);
-            actions.push(PresentationAction::SubmitTts { segment: pseudo });
-        }
-        actions
-    }
-
-    fn submit_segment_item(&mut self, segment: &ReplySegment) -> PresentationAction {
-        let seq = self.seq;
-        self.seq += 1;
-        let item = segment.with_index(seq);
-        self.segments.insert(seq, item.clone());
-        self.bubble_index.insert(seq, segment.index);
-        PresentationAction::SubmitTts { segment: item }
-    }
-
-    fn cancel_provisional(&mut self, segment_index: usize) -> PresentationAction {
-        let seqs = self
-            .sent_provisional
-            .get(&segment_index)
-            .cloned()
-            .unwrap_or_default();
-        for &s in &seqs {
-            self.cancelled.insert(s);
-            self.segments.remove(&s);
-            self.tts_results.remove(&s);
-            if self.playing_index == Some(s) {
-                self.playing_index = None;
+    fn submit_utterance(&mut self, index: usize) -> PresentationAction {
+        let mut segment = self.segments[&index].clone();
+        if self.sentence_streaming {
+            let start = self.sentence_cursor.remove(&index).unwrap_or_default();
+            let remaining = &segment.voice_text[start..];
+            let phrase = first_utterance(remaining);
+            if phrase.len() < remaining.len() {
+                self.sentence_cursor.insert(index, start + phrase.len());
             }
+            segment.voice_text = phrase.trim().to_owned();
         }
-        PresentationAction::CancelTts { indices: seqs }
-    }
-
-    fn complete_segment_sentences(&mut self, segment: ReplySegment) -> Vec<PresentationAction> {
-        let provisional = self
-            .sent_provisional
-            .get(&segment.index)
-            .cloned()
-            .unwrap_or_default();
-        let tail = self
-            .sent_buffers
-            .get_mut(&segment.index)
-            .map(SentenceBuffer::flush)
-            .unwrap_or_default();
-
-        let missing = segment.missing_required_fields();
-        if missing.contains(&"voice_text") || missing.contains(&"voice_language") {
-            let mut actions = Vec::new();
-            if !provisional.is_empty() {
-                actions.push(self.cancel_provisional(segment.index));
-            }
-            let seq = self.seq;
-            self.seq += 1;
-            self.segments.insert(seq, segment.with_index(seq));
-            self.bubble_index.insert(seq, segment.index);
-            self.tts_results.insert(seq, (false, 0));
-            actions.extend(self.drain_ready());
-            return actions;
-        }
-
-        if provisional.is_empty() {
-            return vec![self.submit_segment_item(&segment)];
-        }
-
-        let submitted = self
-            .sent_submitted_text
-            .get(&segment.index)
-            .cloned()
-            .unwrap_or_default();
-        let combined = format!("{submitted}{tail}");
-        if normalize_for_voice_match(&combined) != normalize_for_voice_match(&segment.voice_text) {
-            return vec![
-                self.cancel_provisional(segment.index),
-                self.submit_segment_item(&segment),
-            ];
-        }
-
-        let mut actions = Vec::new();
-        if !tail.is_empty() {
-            let seq = self.seq;
-            self.seq += 1;
-            let pseudo = ReplySegment::new(
-                segment.display_text.clone(),
-                tail,
-                segment.voice_language.clone(),
-                segment.mood.clone(),
-                segment.tts_style.clone(),
-                seq,
-            );
-            self.segments.insert(seq, pseudo.clone());
-            self.bubble_index.insert(seq, segment.index);
-            actions.push(PresentationAction::SubmitTts { segment: pseudo });
-        }
-        actions.push(PresentationAction::SetMood { mood: segment.mood });
-        actions
+        PresentationAction::SubmitTts { segment }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sentence_audio_uses_confirmed_words_once_and_keeps_the_parent_bubble() {
+        let mut p = TurnPresentation::new(true, 3000, &[], true);
+        let display = "你好呀，这是语音试听测试。屏幕上还有一行说明。";
+        let tts = "你好呀，这是语音试听测试。快看，快看，窗外下雪了！";
+        let seg = ReplySegment::new(display, tts, "zh-CN", "shy", "轻声", 0);
+        let mut prefix=String::new();
+        for part in ["你好呀，这是语音试听测试。", "屏幕上还有一行说明。"] {
+            prefix.push_str(part);
+            let actions=p.consume(PresentationInput::Stream(
+                StreamParseEvent::SegmentTextDelta { index:0,delta:part.to_owned() }
+            ));
+            assert!(actions.iter().any(|a|matches!(a, PresentationAction::UpdateBubble{index:0,text} if text==&prefix)));
+            assert!(!actions.iter().any(|a|matches!(a,PresentationAction::SubmitTts{..} | PresentationAction::PlayAudio{..})));
+        }
+        let first = p.consume(PresentationInput::Stream(
+            StreamParseEvent::SegmentCompleted {
+                segment: seg.clone(),
+            },
+        ));
+        let spoken = |requests: &[PresentationAction]| {
+            let [PresentationAction::SubmitTts { segment }] = requests else {
+                panic!("{requests:?}")
+            };
+            assert_eq!(segment.voice_language, seg.voice_language);
+            assert_eq!(segment.mood, seg.mood);
+            assert_eq!(segment.tts_style, seg.tts_style);
+            segment.voice_text.clone()
+        };
+        assert_eq!(spoken(&first), "你好呀，这是语音试听测试。");
+        let part = p.tts_ready(0, true, 2840);
+        assert!(part
+            .iter()
+            .any(|a| matches!(a, PresentationAction::PlayAudio { index: 0, .. })));
+        assert!(!part
+            .iter()
+            .any(|a| matches!(a, PresentationAction::FinalizeBubble { .. })));
+        assert!(p
+            .consume(PresentationInput::TurnCompleted {
+                turn_id: "stream".into(),
+                result: ParseResult {
+                    segments: vec![seg.clone()],
+                    issues: vec![],
+                    done: true,
+                    source_format: "meapet".into()
+                },
+            })
+            .is_empty());
+        let next = p.audio_finished(0);
+        assert_eq!(spoken(&next), "快看，快看，窗外下雪了！");
+        let last = p.tts_ready(0, true, 3440);
+        assert!(matches!(last.as_slice(), [
+            PresentationAction::FinalizeBubble {segment, has_audio:true, duration_ms:3940, ..},
+            PresentationAction::PlayAudio {index:0,..}
+        ] if segment == &seg));
+        assert!(matches!(
+            p.audio_finished(0).as_slice(),
+            [PresentationAction::FinishTurn { .. }]
+        ));
+        assert!(p.audio_finished(0).is_empty());
+    }
+
+    #[test]
+    fn sentence_failure_stops_the_segment_and_keeps_the_next_one() {
+        let mut p = TurnPresentation::new(true, 3000, &[], true);
+        let input = |i| {
+            PresentationInput::Stream(StreamParseEvent::SegmentCompleted {
+                segment: ReplySegment::new(
+                    "完整的文字。",
+                    "这一段要读两句。还有第二句。",
+                    "zh-CN",
+                    "happy",
+                    "",
+                    i,
+                ),
+            })
+        };
+        assert!(matches!(
+            p.consume(input(0)).as_slice(),
+            [PresentationAction::SubmitTts { .. }]
+        ));
+        let fallback = p.tts_ready(0, false, 0);
+        assert!(
+            matches!(fallback.as_slice(), [PresentationAction::FinalizeBubble {segment,has_audio:false,..}] if segment.display_text=="完整的文字。")
+        );
+        assert!(p.audio_finished(0).is_empty());
+        assert!(
+            matches!(p.consume(input(1)).as_slice(), [PresentationAction::SubmitTts{segment}] if segment.index==1)
+        );
+        assert!(p
+            .tts_ready(1, true, 1000)
+            .iter()
+            .any(|a| matches!(a, PresentationAction::PlayAudio { index: 1, .. })));
+    }
 
     #[test]
     fn tts_off_streams_bubbles_and_normalizes_unknown_mood() {
@@ -477,9 +451,9 @@ mod tests {
             false,
         );
         assert_eq!(
-            p.consume(PresentationInput::Stream(StreamParseEvent::SegmentStarted {
-                index: 0
-            })),
+            p.consume(PresentationInput::Stream(
+                StreamParseEvent::SegmentStarted { index: 0 }
+            )),
             vec![PresentationAction::BeginBubble { index: 0 }]
         );
         assert_eq!(
@@ -526,14 +500,20 @@ mod tests {
                 segment: seg0.clone(),
             },
         ));
-        assert!(matches!(a0.as_slice(), [PresentationAction::SubmitTts { .. }]));
+        assert!(matches!(
+            a0.as_slice(),
+            [PresentationAction::SubmitTts { .. }]
+        ));
 
         let a1 = p.consume(PresentationInput::Stream(
             StreamParseEvent::SegmentCompleted {
                 segment: seg1.clone(),
             },
         ));
-        assert!(matches!(a1.as_slice(), [PresentationAction::SubmitTts { .. }]));
+        assert!(matches!(
+            a1.as_slice(),
+            [PresentationAction::SubmitTts { .. }]
+        ));
 
         // Segment 1 TTS fails -> falls back to text, but must wait behind segment 0!
         assert!(p.tts_ready(1, false, 0).is_empty());

@@ -7,6 +7,7 @@
 //! Strictly UI-free: zero `winit`, `tauri`, OpenGL, or WebView dependencies.
 
 pub mod asr;
+mod devices;
 pub mod dynlib;
 pub mod kws;
 pub mod pipeline;
@@ -20,6 +21,7 @@ use meapet_audio::EchoGate;
 use meapet_config::VoiceInputConfig;
 use serde::{Deserialize, Serialize};
 
+pub use devices::input_device_names;
 pub use asr::{
     build_asr_backend, clean_asr_transcript, discover_asr_model_files, encode_pcm16_wav,
     probe_asr_status, resample_linear, AsrBackend, AsrDoctorStatus, AsrModelLayout,

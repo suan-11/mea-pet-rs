@@ -1,0 +1,34 @@
+{
+  "skill": 1,
+  "id": "uppercase",
+  "version": "1.0.0",
+  "name": "文本转大写",
+  "description": "将字母转换为 Unicode 大写形式。",
+  "aliases": [
+    "大小写转换",
+    "大写字母"
+  ],
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "steps": [
+      {
+        "id": "s1",
+        "op": "text.upper.v1",
+        "from": [
+          "input"
+        ]
+      }
+    ]
+  },
+  "tests": [
+    {
+      "input": "hello 世界",
+      "expect": "HELLO 世界"
+    }
+  ]
+}

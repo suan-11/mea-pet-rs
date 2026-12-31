@@ -13,6 +13,10 @@
 pub mod consolidation;
 pub mod embedding;
 pub mod export;
+pub mod growth;
+mod profile;
+pub use profile::{context_only, ProfileState};
+pub use growth::{GrowthEvent, GrowthSnapshot};
 pub mod retrieval;
 pub mod schema;
 pub mod types;
@@ -23,6 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(test)]
 use chrono::Local;
 use meapet_protocol::{
     ConversationKey, FileAttachmentMeta, ReplySegment, SystemTimelineEntry, TurnStatus,
@@ -47,7 +52,7 @@ pub use types::{
     slot_label, ChatRecord, ConsolidationRun, CoreProfileSlot, DiaryEntry, DirectPromptBundle,
     ForesightItem, LorebookEntry, MaintenanceReport, MemoryCreateInput, MemoryDiagnostics,
     MemoryListFilter, MemoryRecord, MemoryScope, MemoryUpdatePatch, RetrievalOptions,
-    CORE_PROFILE_SLOT_KEYS, SCOPE_OWNER,
+    SCOPE_OWNER,
 };
 
 use consolidation::{
@@ -156,6 +161,19 @@ pub fn unix_now_f64() -> f64 {
         .unwrap_or(0.0)
 }
 
+fn insert_foresight(
+    conn: &Connection, scope: &MemoryScope, content: &str, due_at: Option<f64>,
+    expires_at: f64, now: f64,
+) -> Result<i64, String> {
+    conn.execute(
+        "INSERT INTO memory_foresights
+         (scope, content, due_at, expires_at, status, source_chat_ids, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, 'active', '[]', ?5, ?5)",
+        params![scope.as_db_str(), content, due_at, expires_at, now],
+    ).map_err(|e| format!("insert foresight failed: {e}"))?;
+    Ok(conn.last_insert_rowid())
+}
+
 fn content_sha256_hex(text: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(text.as_bytes());
@@ -168,6 +186,10 @@ fn content_sha256_hex(text: &str) -> String {
 }
 
 impl MemoryStore {
+    pub fn persistent(&self) -> bool {
+        self.path.is_some()
+    }
+
     /// Opens an on-disk SQLite memory database, backing up as `mea_memory.db.bak.<timestamp>`
     /// if an existing database requires a schema upgrade.
     pub fn open(path: &Path) -> Result<Self, String> {
@@ -317,8 +339,8 @@ impl MemoryStore {
             .unwrap_or((None, "never".to_string()));
         let affection = get_state_conn(conn, "affection", "5")
             .parse::<i64>()
-            .unwrap_or(5);
-        let tier = affection_tier_for(affection);
+            .unwrap_or(5)
+            .clamp(AFFECTION_MIN, AFFECTION_MAX);
         MemoryDiagnostics {
             path: self
                 .path
@@ -329,7 +351,6 @@ impl MemoryStore {
             memory_count,
             turn_count,
             affection,
-            affection_tier: tier.label.to_string(),
             backup_created: self
                 .backup_created
                 .as_ref()
@@ -362,7 +383,7 @@ impl MemoryStore {
     }
 
     pub fn get_affection(&self) -> i64 {
-        self.get_state("affection", "5").parse::<i64>().unwrap_or(5)
+        self.get_state("affection", "5").parse::<i64>().unwrap_or(5).clamp(AFFECTION_MIN, AFFECTION_MAX)
     }
 
     pub fn get_affection_tier(&self) -> AffectionTier {
@@ -373,48 +394,7 @@ impl MemoryStore {
         if delta <= 0 {
             return Ok(None);
         }
-        let today = Local::now().format("%Y-%m-%d").to_string();
-        let gained_key = format!("affection_gained_{today}");
-        let mut upgrade_event: Option<(i64, i64, AffectionTier)> = None;
-
-        {
-            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let gained_today = get_state_conn(&guard.conn, &gained_key, "0")
-                .parse::<i64>()
-                .unwrap_or(0);
-            if gained_today >= AFFECTION_DAILY_CAP {
-                return Ok(None);
-            }
-            let actual = delta.min(AFFECTION_DAILY_CAP - gained_today);
-            let current = get_state_conn(&guard.conn, "affection", "5")
-                .parse::<i64>()
-                .unwrap_or(5);
-            let new_val = (current + actual).clamp(AFFECTION_MIN, AFFECTION_MAX);
-            if new_val == current {
-                return Ok(None);
-            }
-            set_state_conn(&guard.conn, "affection", &new_val.to_string())?;
-            set_state_conn(
-                &guard.conn,
-                &gained_key,
-                &(gained_today + actual).to_string(),
-            )?;
-            let old_tier = affection_tier_for(current);
-            let new_tier = affection_tier_for(new_val);
-            if new_tier.threshold > old_tier.threshold {
-                upgrade_event = Some((current, new_val, new_tier));
-            }
-        }
-
-        if let Some((old_val, new_val, tier)) = upgrade_event {
-            self.add_event(
-                "milestone",
-                &format!("好感度升级：{}（{old_val}→{new_val}）", tier.label),
-                &serde_json::json!({}),
-            )?;
-            return Ok(Some(tier.description));
-        }
-        Ok(None)
+        Ok(self.credit_affection(delta, false, chrono::Local::now())?.milestone)
     }
 
     pub fn get_mood(&self) -> String {
@@ -458,20 +438,63 @@ impl MemoryStore {
         content: &str,
         mood: &str,
     ) -> Result<i64, String> {
+        self.append_chat(scope, role, content, mood, profile::Recording::History)
+    }
+
+    /// Called only for completed, memory-enabled user turns. Imports, tool
+    /// replies, screenshots and assistant messages do not use this entry point.
+    pub fn add_user_chat_with_profile(
+        &self,
+        scope: &MemoryScope,
+        content: &str,
+        mood: &str,
+        max_chars: usize,
+    ) -> Result<i64, String> {
+        if context_only(content) {
+            return self.add_context_chat(scope, "user", content, mood);
+        }
+        self.append_chat(scope, "user", content, mood, profile::Recording::Observe(max_chars))
+    }
+
+    /// Keep recent turns usable, without indexing the user's temporary constraint
+    /// or a model echo of it for deferred profile extraction or consolidation.
+    pub fn add_context_chat(&self, scope: &MemoryScope, role: &str, content: &str, mood: &str) -> Result<i64,String> {
+        self.append_chat(scope, role, content, mood, profile::Recording::ContextOnly)
+    }
+
+    /// Keep a user caption in chat history, excluding it from profile evidence
+    /// even when a later consolidation run has no access to the attachment.
+    pub fn add_user_chat_without_profile(
+        &self,
+        scope: &MemoryScope,
+        content: &str,
+        mood: &str,
+    ) -> Result<i64, String> {
+        self.append_chat(scope, "user", content, mood, profile::Recording::Excluded)
+    }
+
+    fn append_chat(
+        &self,
+        scope: &MemoryScope,
+        role: &str,
+        content: &str,
+        mood: &str,
+        recording: profile::Recording,
+    ) -> Result<i64, String> {
         let now = unix_now_f64();
         let scope_str = scope.as_db_str();
-        let fts_tokens = tokenize_for_fts(content);
+        let recent_only = matches!(recording, profile::Recording::ContextOnly);
+        let fts_tokens = if recent_only { String::new() } else { tokenize_for_fts(content) };
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard
-            .conn
-            .execute(
+        let tx = guard.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        tx.execute(
                 "INSERT INTO chat_history (role, content, mood, timestamp, summarized, scope, fts_tokens, consolidated)
-                 VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, 0)",
-                params![role, content, mood, now, &scope_str, &fts_tokens],
+                 VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7)",
+                params![role, content, mood, now, &scope_str, &fts_tokens, recent_only],
             )
             .map_err(|e| format!("insert chat_history failed: {e}"))?;
         let row_id = guard.conn.last_insert_rowid();
-        sync_chat_fts(&guard.conn, row_id, &fts_tokens);
+        if !recent_only { sync_chat_fts(&guard.conn, row_id, &fts_tokens); }
 
         if scope.is_owner() {
             set_state_conn(&guard.conn, "last_chat", &now.to_string())?;
@@ -492,7 +515,29 @@ impl MemoryStore {
                 set_state_conn(&guard.conn, "total_days", &days.to_string())?;
             }
         }
+        match recording {
+            profile::Recording::Observe(budget) => {
+                profile::observe(&tx, &scope_str, row_id, content, now, budget)?;
+            }
+            profile::Recording::Excluded => set_state_conn(&tx, &profile::excluded_key(row_id), "1")?,
+            profile::Recording::History | profile::Recording::ContextOnly => {}
+        }
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(row_id)
+    }
+
+    /// Count only the history in this request's own scope. No attachment
+    /// contents or messages from other conversations enter the estimate.
+    pub fn recent_chat_chars(&self, scope: &MemoryScope, limit: usize) -> Result<usize, String> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.conn.query_row(
+            "SELECT COALESCE(sum(length(content)), 0) FROM (
+                 SELECT content FROM chat_history WHERE COALESCE(scope, 'owner') = ?1
+                 ORDER BY id DESC LIMIT ?2
+             )",
+            params![scope.as_db_str(), limit as i64],
+            |row| row.get::<_, usize>(0),
+        ).map_err(|e| format!("count recent chat characters failed: {e}"))
     }
 
     pub fn get_recent_chats(
@@ -1235,11 +1280,9 @@ impl MemoryStore {
         locked: bool,
     ) -> Result<(), String> {
         let key = slot_key.trim();
-        if key.is_empty() {
-            return Err("slot_key cannot be empty".to_string());
-        }
         let now = unix_now_f64();
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        profile::check_manual_key(&guard.conn, &scope.as_db_str(), key)?;
         guard
             .conn
             .execute(
@@ -1267,13 +1310,17 @@ impl MemoryStore {
         slot_key: &str,
     ) -> Result<bool, String> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let rows = guard
-            .conn
+        let tx = guard.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let rows = tx
             .execute(
                 "DELETE FROM core_profile_slots WHERE scope = ?1 AND slot_key = ?2",
                 params![scope.as_db_str(), slot_key.trim()],
             )
             .map_err(|e| format!("delete_core_profile_slot failed: {e}"))?;
+        if rows > 0 {
+            profile::forget_before_now(&tx, &scope.as_db_str(), slot_key.trim())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(rows > 0)
     }
 
@@ -1478,6 +1525,33 @@ impl MemoryStore {
     // Time-bound Foresights (惦记事项)
     // ========================
 
+    /// Only an explicit personal list edit reaches here. A note has no alarm or
+    /// background job. A withdrawal archives one exact active match, never a
+    /// guessed index, another scope's note or all items with a shared prefix.
+    pub fn edit_chat_note(&self, scope: &MemoryScope, text: &str, withdraw: bool) -> Result<bool, String> {
+        let content = text.trim();
+        if content.is_empty() { return Ok(false); }
+        let now = unix_now_f64();
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = guard.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let key = scope.as_db_str();
+        let (id, count): (Option<i64>, i64) = tx.query_row(
+            "SELECT MIN(id), COUNT(*) FROM memory_foresights
+             WHERE scope=?1 AND content=?2 AND status IN ('active','mentioned') AND expires_at>?3",
+            params![key,content,now], |r| Ok((r.get(0)?,r.get(1)?))
+        ).map_err(|e|e.to_string())?;
+        if withdraw {
+            if count != 1 { return Ok(false); }
+            let n = tx.execute("UPDATE memory_foresights SET status='expired', updated_at=?1 WHERE id=?2 AND scope=?3",
+                params![now,id,key]).map_err(|e|e.to_string())?;
+            if n != 1 { return Ok(false); }
+        } else if count == 0 {
+            insert_foresight(&tx, scope, content, None, now + 7.0 * 86_400.0, now)?;
+        }
+        tx.commit().map_err(|e|e.to_string())?;
+        Ok(true)
+    }
+
     pub fn list_foresights(
         &self,
         scope: &MemoryScope,
@@ -1557,16 +1631,7 @@ impl MemoryStore {
                 .map_err(|e| format!("update foresight failed: {e}"))?;
             Ok(fid)
         } else {
-            guard
-                .conn
-                .execute(
-                    "INSERT INTO memory_foresights
-                     (scope, content, due_at, expires_at, status, source_chat_ids, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, 'active', '[]', ?5, ?5)",
-                    params![scope.as_db_str(), content, due_at, eff_expires, now],
-                )
-                .map_err(|e| format!("insert foresight failed: {e}"))?;
-            Ok(guard.conn.last_insert_rowid())
+            insert_foresight(&guard.conn, scope, content, due_at, eff_expires, now)
         }
     }
 
@@ -2019,6 +2084,7 @@ impl MemoryStore {
                 .conn
                 .execute("DELETE FROM chat_history WHERE id = ?1", params![cid]);
             delete_chat_fts(&guard.conn, *cid);
+            let _ = profile::clear_exclusion(&guard.conn, *cid);
         }
         report.pruned_summarized_chats = old_chat_ids.len();
 

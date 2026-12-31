@@ -1,0 +1,8 @@
+{
+  "api": 2,
+  "id": "local-chat",
+  "version": "1.0.0",
+  "profile": {
+    "model": "qwen3.5:4b"
+  }
+}

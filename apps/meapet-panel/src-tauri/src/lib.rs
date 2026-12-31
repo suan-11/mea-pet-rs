@@ -63,7 +63,7 @@ pub fn print_usage() {
            --smoke-ping-count <N>     Ping rounds in --smoke-test (default: {DEFAULT_SMOKE_PING_COUNT}, range 1..=1000)\n\
            --smoke-chat <TEXT>        UTF-8 chat payload for --smoke-test\n\
            --smoke-motion <G[:IDX]>   Motion spec for --smoke-test (default: {DEFAULT_SMOKE_MOTION})\n\
-           --exit-after-ms <MS>       Auto-close GUI window after N milliseconds (diagnostic helper)\n\
+           --exit-after-ms <MS>       Auto-close after N milliseconds without loading or saving window bounds\n\
            --no-console               Accepted when launched detached by meapet-pet-window\n\
            -h, --help                 Show this help message"
     );
@@ -323,6 +323,7 @@ pub fn run_smoke_test(cfg: &PanelCliConfig) -> Result<SmokeTestReport, String> {
     let chat_ack = execute_ack_command(
         &client,
         PanelCommand::SubmitChat {
+            route: None,
             text: cfg.smoke_chat.clone(),
             motion_group: motion_group.clone(),
             motion_index,
@@ -455,10 +456,9 @@ impl PanelIpcState {
 
         match IpcClient::connect_with_timeout(&target_endpoint, DEFAULT_CONNECT_TIMEOUT) {
             Ok(client) => {
-                let app_for_cb = app.clone();
-                client.set_show_panel_handler(move |reason| {
-                    bring_main_window_to_front(&app_for_cb, reason);
-                });
+                let summons = client.take_show_panel_receiver().ok_or("无法订阅面板消息")?;
+                client.send_command_and_wait_reply(PanelCommand::RegisterPanel, DEFAULT_RPC_TIMEOUT)
+                    .map_err(|err| format!("注册面板失败（{err}）"))?;
                 let app_for_ev = app.clone();
                 client.set_runtime_event_handler(move |event_kind, payload| {
                     let _ = app_for_ev.emit(
@@ -470,9 +470,36 @@ impl PanelIpcState {
                     );
                 });
                 let arc = Arc::new(client);
+                let connection = Arc::downgrade(&arc);
+                let owned_by_pet = std::env::var("MEAPET_PANEL_OWNER_ENDPOINT")
+                    .is_ok_and(|owner| owner == target_endpoint);
+                let app = app.clone();
                 let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 guard.client = Some(Arc::clone(&arc));
                 guard.last_error = None;
+                std::thread::spawn(move || {
+                    for reason in summons {
+                        bring_main_window_to_front(&app, reason);
+                    }
+                    // Follow the lifetime of the pet that spawned this panel.
+                    // A visible standalone panel can still reconnect elsewhere.
+                    let state = app.state::<PanelIpcState>();
+                    {
+                        let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        if !inner.client.as_ref().is_some_and(|c| Arc::as_ptr(c) == connection.as_ptr()) {
+                            return; // a newer connection already owns this window
+                        }
+                        inner.last_error = Some("桌宠已断开连接".to_string());
+                    }
+                    let _ = app.emit("meapet://ipc-status", state.snapshot_connection_info(None));
+                    if let Some(window) = app.get_webview_window("main") {
+                        if (owned_by_pet || matches!(window.is_visible(), Ok(false)))
+                            && window.close().is_err()
+                        {
+                            app.exit(0);
+                        }
+                    }
+                });
                 Ok(arc)
             }
             Err(err) => {
@@ -499,6 +526,29 @@ impl PanelIpcState {
             last_error: guard.last_error.clone(),
             snapshot,
         }
+    }
+}
+
+#[tauri::command]
+fn take_panel_target() -> Option<String> {
+    // A newly launched WebView cannot subscribe until after the initial
+    // summon. Consume this launch hint once; later summons arrive over IPC.
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static TAKEN: AtomicBool = AtomicBool::new(false);
+    if TAKEN.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    std::env::var("MEAPET_PANEL_TARGET").ok()
+}
+
+#[tauri::command]
+fn hide_panel(app: AppHandle, state: State<'_, PanelIpcState>) -> Result<(), String> {
+    let win = app.get_webview_window("main").ok_or("未找到面板窗口")?;
+    if state.current_client().is_some_and(|c| c.is_connected()) {
+        win.hide().map_err(|e| e.to_string())
+    } else {
+        // An unattached panel has no pet/tray that could bring it back.
+        win.close().map_err(|e| e.to_string())
     }
 }
 
@@ -573,6 +623,7 @@ fn ipc_ping_benchmark(
 #[tauri::command]
 fn send_chat(
     text: String,
+    route: Option<serde_json::Value>,
     motion: Option<String>,
     attachments: Option<Vec<ChatAttachment>>,
     app: AppHandle,
@@ -595,6 +646,7 @@ fn send_chat(
     execute_ack_command(
         &client,
         PanelCommand::SubmitChat {
+            route,
             text: trimmed.to_string(),
             motion_group,
             motion_index,
@@ -675,6 +727,16 @@ async fn test_connectivity(
 }
 
 #[tauri::command]
+fn manage_control_token(
+    action: String,
+    app: AppHandle,
+    state: State<'_, PanelIpcState>,
+) -> Result<serde_json::Value, String> {
+    let client = state.connect_or_get(&app, None)?;
+    execute_json_command(&client, PanelCommand::ManageControlToken { action })
+}
+
+#[tauri::command]
 fn check_updates(
     app: AppHandle,
     state: State<'_, PanelIpcState>,
@@ -693,7 +755,31 @@ fn list_provider_presets(
 }
 
 #[tauri::command]
-fn manage_plugin(
+async fn model_route(
+    request: serde_json::Value,
+    app: AppHandle,
+    state: State<'_, PanelIpcState>,
+) -> Result<serde_json::Value, String> {
+    let client = state.connect_or_get(&app, None)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        execute_json_command(&client, PanelCommand::ModelRoute { request })
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn skill_task(
+    request: serde_json::Value,
+    app: AppHandle,
+    state: State<'_, PanelIpcState>,
+) -> Result<serde_json::Value, String> {
+    let client = state.connect_or_get(&app, None)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        execute_json_command(&client, PanelCommand::SkillTask { request })
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn manage_plugin(
     action: String,
     plugin_id: String,
     package: String,
@@ -701,7 +787,18 @@ fn manage_plugin(
     state: State<'_, PanelIpcState>,
 ) -> Result<serde_json::Value, String> {
     let client = state.connect_or_get(&app, None)?;
-    execute_json_command(&client, PanelCommand::ManagePlugin { action, plugin_id, package })
+    tauri::async_runtime::spawn_blocking(move || {
+        execute_json_command(&client, PanelCommand::ManagePlugin { action, plugin_id, package })
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn list_input_devices(
+    app: AppHandle,
+    state: State<'_, PanelIpcState>,
+) -> Result<serde_json::Value, String> {
+    let client = state.connect_or_get(&app, None)?;
+    execute_json_command(&client, PanelCommand::ListInputDevices)
 }
 
 #[tauri::command]
@@ -782,6 +879,8 @@ fn execute_json_command(
     let timeout = match &cmd {
         PanelCommand::TestConnectivity { target } if matches!(target.as_str(), "tts" | "tts_audition") => 615,
         PanelCommand::TestConnectivity { .. } => 65,
+        PanelCommand::ManagePlugin { action, .. } if action == "online" => 30,
+        PanelCommand::SkillTask { .. } => 25,
         _ => 6,
     };
     match client
@@ -844,6 +943,31 @@ fn save_config(
 ) -> Result<serde_json::Value, String> {
     let client = state.connect_or_get(&app, None)?;
     execute_json_command(&client, PanelCommand::SaveConfig { config_json })
+}
+
+#[tauri::command]
+fn get_growth(app: AppHandle, state: State<'_, PanelIpcState>) -> Result<serde_json::Value, String> {
+    let client = state.connect_or_get(&app, None)?;
+    execute_json_command(&client, PanelCommand::GetGrowth)
+}
+
+#[tauri::command]
+fn care_pet(
+    action: String,
+    app: AppHandle,
+    state: State<'_, PanelIpcState>,
+) -> Result<serde_json::Value, String> {
+    let client = state.connect_or_get(&app, None)?;
+    execute_json_command(&client, PanelCommand::CarePet { action })
+}
+
+#[tauri::command]
+fn get_live2d_preview(
+    app: AppHandle,
+    state: State<'_, PanelIpcState>,
+) -> Result<serde_json::Value, String> {
+    let client = state.connect_or_get(&app, None)?;
+    execute_json_command(&client, PanelCommand::GetLive2dPreview)
 }
 
 #[tauri::command]
@@ -1206,33 +1330,62 @@ fn get_pet_state(app: AppHandle, state: State<'_, PanelIpcState>) -> Result<Stat
     })
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct WizardBoundsState {
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-    maximized: bool,
-}
-
-fn wizard_state_path() -> std::path::PathBuf {
-    meapet_config::resolve_default_data_dir().join(meapet_config::WIZARD_WINDOW_STATE_FILENAME)
-}
-
-fn load_wizard_bounds(path: &std::path::Path) -> Option<WizardBoundsState> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    let st: WizardBoundsState = serde_json::from_str(&raw).ok()?;
-    if st.width >= 360 && st.height >= 360 && st.width <= 8192 && st.height <= 8192 {
-        Some(st)
-    } else {
-        None
+// Tauri restores client size with set_size, but positions the outer window.
+// Saving the decorated size would add the frame and title bar on every restart.
+fn normal_window_bounds(win: &tauri::WebviewWindow) -> Option<meapet_config::WizardWindowState> {
+    let position = win.outer_position().ok()?;
+    let size = win.inner_size().ok()?;
+    if !(360..=8192).contains(&size.width) || !(360..=8192).contains(&size.height) {
+        return None;
     }
+    Some(meapet_config::WizardWindowState {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+        maximized: false,
+    })
 }
 
-fn save_wizard_bounds(path: &std::path::Path, st: &WizardBoundsState) {
-    if let Ok(json) = serde_json::to_string_pretty(st) {
-        let _ = std::fs::write(path, format!("{json}\n"));
+fn track_window_bounds(win: tauri::WebviewWindow) {
+    let path = meapet_config::resolve_default_data_dir()
+        .join(meapet_config::WIZARD_WINDOW_STATE_FILENAME);
+    let saved = meapet_config::load_wizard_window_state(&path)
+        .filter(|b| (360..=8192).contains(&b.width) && (360..=8192).contains(&b.height));
+    if let Some(b) = &saved {
+        let _ = win.set_size(tauri::PhysicalSize::new(b.width, b.height));
+        let _ = win.set_position(tauri::PhysicalPosition::new(b.x, b.y));
+        if b.maximized {
+            let _ = win.maximize();
+        }
     }
+
+    let bounds = Mutex::new(saved.or_else(|| normal_window_bounds(&win)));
+    let window = win.clone();
+    win.on_window_event(move |event| match event {
+        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+            if window.is_minimized().unwrap_or(true) {
+                return;
+            }
+            let mut last = bounds.lock().unwrap_or_else(|e| e.into_inner());
+            if window.is_maximized().unwrap_or(false) {
+                if let Some(b) = last.as_mut() {
+                    b.maximized = true;
+                }
+            } else if let Some(b) = normal_window_bounds(&window) {
+                *last = Some(b);
+            }
+        }
+        tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
+            let snapshot = bounds.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(b) = snapshot {
+                if let Err(err) = meapet_config::save_wizard_window_state(&path, &b) {
+                    eprintln!("[meapet-panel] Cannot save window size: {err}");
+                }
+            }
+        }
+        _ => {}
+    });
 }
 
 /// Launches the live Tauri v2 GUI panel window.
@@ -1240,22 +1393,13 @@ pub fn run_gui(cfg: PanelCliConfig) -> Result<(), String> {
     let endpoint = cfg.ipc_endpoint.clone();
     let exit_after_ms = cfg.exit_after_ms;
     let ipc_state = PanelIpcState::new(endpoint);
-    let bounds_path = wizard_state_path();
-    let saved_bounds = load_wizard_bounds(&bounds_path);
-    let normal_bounds = Arc::new(Mutex::new(saved_bounds.clone().unwrap_or(
-        WizardBoundsState {
-            x: 120,
-            y: 120,
-            width: 820,
-            height: 760,
-            maximized: false,
-        },
-    )));
 
     tauri::Builder::default()
         .manage(ipc_state)
         .invoke_handler(tauri::generate_handler![
             get_connection_info,
+            take_panel_target,
+            hide_panel,
             reconnect_ipc,
             ipc_ping,
             ipc_ping_benchmark,
@@ -1271,13 +1415,20 @@ pub fn run_gui(cfg: PanelCliConfig) -> Result<(), String> {
             trigger_watch_now,
             test_connectivity,
             check_updates,
+            manage_control_token,
             manage_plugin,
+            model_route,
+            skill_task,
             list_provider_presets,
             list_voice_packs,
+            list_input_devices,
             list_windows,
             get_config,
             save_config,
+            get_live2d_preview,
             get_timeline,
+            get_growth,
+            care_pet,
             list_memories,
             create_memory,
             update_memory,
@@ -1302,42 +1453,9 @@ pub fn run_gui(cfg: PanelCliConfig) -> Result<(), String> {
             get_pet_state,
         ])
         .setup(move |app| {
-            // Restore wizard_window_state.json normal/maximized geometry
-            if let Some(win) = app.get_webview_window("main") {
-                if let Some(ref b) = saved_bounds {
-                    let _ = win.set_size(tauri::PhysicalSize::new(b.width, b.height));
-                    let _ = win.set_position(tauri::PhysicalPosition::new(b.x, b.y));
-                    if b.maximized {
-                        let _ = win.maximize();
-                    }
-                }
-                let win_for_ev = win.clone();
-                let nb = Arc::clone(&normal_bounds);
-                let bp = bounds_path.clone();
-                win.on_window_event(move |event| match event {
-                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                        let is_max = win_for_ev.is_maximized().unwrap_or(false);
-                        let mut guard = nb.lock().unwrap_or_else(|e| e.into_inner());
-                        guard.maximized = is_max;
-                        if !is_max {
-                            if let Ok(pos) = win_for_ev.outer_position() {
-                                guard.x = pos.x;
-                                guard.y = pos.y;
-                            }
-                            if let Ok(sz) = win_for_ev.outer_size() {
-                                if sz.width >= 360 && sz.height >= 360 {
-                                    guard.width = sz.width;
-                                    guard.height = sz.height;
-                                }
-                            }
-                        }
-                    }
-                    tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
-                        let snapshot = nb.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                        save_wizard_bounds(&bp, &snapshot);
-                    }
-                    _ => {}
-                });
+            // Timed diagnostics must not read or overwrite the user's window position.
+            if let (None, Some(win)) = (exit_after_ms, app.get_webview_window("main")) {
+                track_window_bounds(win);
             }
 
             let handle = app.handle().clone();

@@ -2,7 +2,14 @@
 //!
 //! Strictly UI-free: zero window, graphics, or WebView dependencies.
 
+pub mod acp;
+pub mod chat_tools;
+pub mod cli;
+mod cli_process;
+mod discovery;
 pub mod envelope;
+pub mod harness;
+pub mod task_service;
 pub mod hermes;
 pub mod openclaw;
 
@@ -434,22 +441,29 @@ pub(crate) fn build_ws_tls_connector(
     verify_tls: bool,
     ca_file: &str,
 ) -> Result<Option<Connector>, String> {
-    if !base_url.trim().starts_with("wss://") {
+    let url = Url::parse(base_url.trim()).map_err(|err| format!("Agent URL: {err}"))?;
+    if url.scheme() != "wss" {
         return Ok(None);
     }
-    if ca_file.is_empty() && verify_tls {
-        return Ok(None);
+    // Never turn off certificate checks, including for imported legacy settings.
+    if ca_file.trim().is_empty() {
+        return if verify_tls {
+            Ok(None)
+        } else {
+            Err("请启用 Agent WSS 证书校验，或填写受信任的 CA 证书路径。".into())
+        };
     }
     let mut roots = rustls::RootCertStore::empty();
-    if !ca_file.is_empty() {
-        let pem = fs::read(ca_file).map_err(|e| format!("failed to read Agent CA file: {e}"))?;
-        let mut cursor = std::io::Cursor::new(pem);
-        for cert in rustls_pemfile::certs(&mut cursor) {
-            let der = cert.map_err(|e| format!("invalid CA cert PEM: {e}"))?;
-            roots
-                .add(der)
-                .map_err(|e| format!("failed to add CA cert: {e}"))?;
-        }
+    let pem = fs::read(ca_file.trim()).map_err(|e| format!("failed to read Agent CA file: {e}"))?;
+    let mut cursor = std::io::Cursor::new(pem);
+    for cert in rustls_pemfile::certs(&mut cursor) {
+        let der = cert.map_err(|e| format!("invalid CA cert PEM: {e}"))?;
+        roots
+            .add(der)
+            .map_err(|e| format!("failed to add CA cert: {e}"))?;
+    }
+    if roots.is_empty() {
+        return Err("Agent CA 文件中没有 PEM 证书。".into());
     }
     let tls_cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
@@ -1287,6 +1301,73 @@ mod tests {
             timeout_seconds: 30,
             extensions: Map::new(),
         }
+    }
+
+    #[test]
+    fn agent_tls_rejects_untrusted_legacy_options_without_breaking_local_ws() {
+        assert!(build_ws_tls_connector("ws://127.0.0.1", false, "").unwrap().is_none());
+        assert!(build_ws_tls_connector("wss://127.0.0.1", true, "").unwrap().is_none());
+        assert!(build_ws_tls_connector("WSS://127.0.0.1", false, "").is_err());
+    }
+
+    #[tokio::test]
+    async fn agent_tls_authenticates_a_local_websocket_with_a_private_ca() {
+        use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair};
+        use rustls::pki_types::PrivatePkcs8KeyDer;
+        use std::io::Write;
+
+        let mut authority = CertificateParams::default();
+        authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        authority.distinguished_name.push(DnType::CommonName, "MeaPet isolated test CA");
+        let issuer = KeyPair::generate().unwrap();
+        let ca = authority.self_signed(&issuer).unwrap();
+        let key = KeyPair::generate().unwrap();
+        let leaf = CertificateParams::new(vec!["127.0.0.1".to_string()])
+            .unwrap()
+            .signed_by(&key, &ca, &issuer)
+            .unwrap();
+        let server = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![leaf.der().clone()],
+            PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+        )
+        .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("wss://{}/agent-link", listener.local_addr().unwrap());
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!("mea-wss-ca-{}-{nonce}.pem", std::process::id()));
+        let mut file = fs::File::create_new(&tmp).unwrap();
+        let path = tmp.to_str().unwrap();
+        assert!(build_ws_tls_connector(&url, true, path).is_err());
+        file.write_all(ca.pem().as_bytes()).unwrap();
+        drop(file);
+        let connector = build_ws_tls_connector(&url, true, path);
+        fs::remove_file(tmp).unwrap();
+        let connector = connector.unwrap().unwrap();
+        let serve = async {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let tls = acceptor.accept(tcp).await.unwrap();
+            let mut ws = accept_async(tls).await.unwrap();
+            ws.send(Message::Text("local ok".into())).await.unwrap();
+        };
+        let receive = async {
+            let (mut socket, _) = connect_async_tls_with_config(&url, None, false, Some(connector))
+                .await
+                .unwrap();
+            assert_eq!(socket.next().await.unwrap().unwrap().into_text().unwrap(), "local ok");
+        };
+        tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(serve, receive) })
+            .await
+            .unwrap();
     }
 
     #[test]

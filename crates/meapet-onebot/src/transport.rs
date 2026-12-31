@@ -185,6 +185,7 @@ pub fn verify_json_content_type(headers: &HeaderMap) -> bool {
 /// Abstract upstream OneBot API sender (HTTP API, Forward WS, or Reverse WS).
 pub trait UpstreamSender: Send + Sync {
     fn source_id(&self) -> &str;
+    fn bot_id(&self) -> Option<i64> { None }
     fn call<'a>(
         &'a self,
         action: &'a str,
@@ -219,6 +220,18 @@ impl SenderRegistry {
 
     pub fn count(&self) -> usize {
         self.senders.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    // Pin the existing reverse session. Never fall back to HTTP, a second
+    // account or a reconnected socket after the user clicks.
+    pub(crate) fn single_reverse(&self) -> Result<Arc<dyn UpstreamSender>, &'static str> {
+        let guard = self.senders.lock().unwrap_or_else(|e| e.into_inner());
+        let mut reverse = guard.iter().filter(|(name, _)| name.starts_with("reverse_ws:"));
+        let (_, sender) = reverse.next().ok_or("disconnected")?;
+        if reverse.next().is_some() {
+            return Err("ambiguous");
+        }
+        Ok(Arc::clone(sender))
     }
 
     pub fn pick(&self, preferred_source: Option<&str>) -> Option<Arc<dyn UpstreamSender>> {
@@ -258,7 +271,7 @@ pub struct HttpApiSender {
 impl HttpApiSender {
     pub fn new(api_base: String, access_token: String, timeout_s: f64) -> Result<Self, String> {
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs_f64(timeout_s.clamp(1.0, 120.0)))
+            .timeout(Duration::from_secs_f64(timeout_s.clamp(0.5, 120.0)))
             .build()
             .map_err(|e| format!("failed to build OneBot HTTP client: {e}"))?;
         Ok(Self {
@@ -333,6 +346,7 @@ pub type PendingApiMap = Arc<Mutex<HashMap<String, oneshot::Sender<ApiResponse>>
 
 pub struct WsSessionSender {
     source_id: String,
+    bot: std::sync::atomic::AtomicI64,
     out_tx: mpsc::Sender<String>,
     pending: PendingApiMap,
     timeout: Duration,
@@ -347,6 +361,7 @@ impl WsSessionSender {
         let pending = Arc::new(Mutex::new(HashMap::new()));
         let sender = Arc::new(Self {
             source_id,
+            bot: std::sync::atomic::AtomicI64::new(0),
             out_tx,
             pending: Arc::clone(&pending),
             timeout,
@@ -354,18 +369,26 @@ impl WsSessionSender {
         (sender, pending)
     }
 
+    // A reverse connection must not silently change accounts under a preview.
+    pub(crate) fn observe_identity(&self, id: i64) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        id <= 0 || self.bot.compare_exchange(0, id, Relaxed, Relaxed).is_ok()
+            || self.bot.load(Relaxed) == id
+    }
+
     /// Resolves a matching pending WS API call (supports SnowLuma's no-echo single-in-flight fallback).
     pub fn resolve_response(
         pending: &Mutex<HashMap<String, oneshot::Sender<ApiResponse>>>,
         val: &Value,
     ) {
+        // Missing or malformed receipts must never imply a successful send.
         let resp = ApiResponse {
             status: val
                 .get("status")
                 .and_then(Value::as_str)
-                .unwrap_or("ok")
+                .unwrap_or("unknown")
                 .to_string(),
-            retcode: val.get("retcode").and_then(Value::as_i64).unwrap_or(0),
+            retcode: val.get("retcode").and_then(Value::as_i64).unwrap_or(102),
             data: val.get("data").cloned().unwrap_or(Value::Null),
             echo: val.get("echo").and_then(Value::as_str).map(String::from),
         };
@@ -374,7 +397,7 @@ impl WsSessionSender {
             if let Some(tx) = guard.remove(echo) {
                 let _ = tx.send(resp);
             }
-        } else if guard.len() == 1 {
+        } else if guard.len() == 1 && val.get("echo").is_none_or(Value::is_null) {
             // SnowLuma single-in-flight fallback when response omits `echo`
             if let Some(only_key) = guard.keys().next().cloned() {
                 if let Some(tx) = guard.remove(&only_key) {
@@ -403,6 +426,9 @@ fn next_echo_id() -> String {
 }
 
 impl UpstreamSender for WsSessionSender {
+    fn bot_id(&self) -> Option<i64> {
+        Some(self.bot.load(std::sync::atomic::Ordering::Relaxed)).filter(|n| *n > 0)
+    }
     fn source_id(&self) -> &str {
         &self.source_id
     }

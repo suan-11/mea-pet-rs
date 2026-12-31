@@ -1,0 +1,75 @@
+{
+  "description": "从 Git 变更路径生成 Markdown 模块回归清单。输入每行一个相对文件路径，统一斜杠、清理路径，忽略无效和构建产物。只统计 apps、crates 或 tools 根目录下名称满足 meapet-[a-z0-9-]+ 的第二层模块，后面必须还有文件路径。同一完整路径只算一次。每个模块按名称升序列一行，格式严格为 - [ ] 模块名 · N 个文件。无标题、引号或行尾空格，无末尾换行。没有匹配时返回空字符串。",
+  "id": "git-module-checklist",
+  "name": "Git 模块回归清单",
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "skill": 1,
+  "tests": [
+    {
+      "expect": "- [ ] meapet-ab · 2 个文件\n- [ ] meapet-z · 2 个文件",
+      "input": "crates/meapet-z/a.rs\napps/meapet-ab/src/view.js\ncrates/meapet-z/a.rs\napps/meapet-ab/main.rs\ntools/meapet-z/说明.md\ndocs/ignore.md"
+    }
+  ],
+  "version": "1.0.0",
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "rhai": null,
+    "steps": [
+      {
+        "from": [
+          "input"
+        ],
+        "id": "s1",
+        "op": "lines.split.v1"
+      },
+      {
+        "from": [
+          "s1"
+        ],
+        "id": "s2",
+        "op": "lines.relative.v1"
+      },
+      {
+        "from": [
+          "s2"
+        ],
+        "id": "s3",
+        "op": "lines.unique.v1"
+      },
+      {
+        "from": [
+          "s3"
+        ],
+        "id": "s4",
+        "op": "lines.capture.v1",
+        "pattern": "^(?:apps|crates|tools)/(meapet-[a-z0-9-]+)/.+$"
+      },
+      {
+        "from": [
+          "s4"
+        ],
+        "id": "s5",
+        "op": "lines.tally.v1",
+        "template": "- [ ] {key} · {count} 个文件"
+      },
+      {
+        "from": [
+          "s5"
+        ],
+        "id": "s6",
+        "op": "lines.sort.v1"
+      },
+      {
+        "from": [
+          "s6"
+        ],
+        "id": "s7",
+        "op": "lines.join.v1"
+      }
+    ]
+  }
+}

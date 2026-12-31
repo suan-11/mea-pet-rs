@@ -12,6 +12,11 @@ pub enum RuntimeEvent {
         turn_id: String,
         user_text: String,
         mode: String,
+        /// Indices into the submitting panel's own draft. Never broadcast the material.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_material: Option<[usize; 2]>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        workspace_request: bool,
     },
     BubbleBegin {
         turn_id: String,
@@ -39,10 +44,9 @@ pub enum RuntimeEvent {
         state: String,
         safe_text: String,
     },
+    /// Absolute score only. A change in the internal persona tier is not a UI event.
     AffectionChanged {
         affection: i64,
-        tier: String,
-        milestone_line: Option<String>,
     },
     TurnFinished {
         turn_id: String,

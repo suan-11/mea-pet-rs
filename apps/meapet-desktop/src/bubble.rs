@@ -8,6 +8,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(any(target_os = "linux", test))]
+mod glyph;
+mod style;
+use style::BubbleStyle;
+
 /// Mood accent RGB color matching `docs/design-system/REDESIGN.md` §3.1.
 pub fn mood_border_rgb(mood: &str) -> (u8, u8, u8) {
     match mood.trim().to_ascii_lowercase().as_str() {
@@ -50,22 +55,7 @@ pub fn compute_bubble_origin(anchor: PetAnchor, bubble_w: u32, bubble_h: u32) ->
 
 /// Computes appropriate bubble dimensions for `text` (body-only, no titlebar, per `MASTER.md`).
 pub fn measure_bubble_size(text: &str) -> (u32, u32) {
-    let char_count = text.chars().count().max(1);
-    let max_chars_per_line = 22usize;
-    let explicit_lines: Vec<&str> = text.lines().collect();
-    let mut wrapped_lines = 0usize;
-    for line in &explicit_lines {
-        let len = line.chars().count().max(1);
-        wrapped_lines += len.div_ceil(max_chars_per_line);
-    }
-    let lines = wrapped_lines.clamp(1, 8);
-    let width = if lines == 1 {
-        ((char_count as u32) * 16 + 52).clamp(160, 380)
-    } else {
-        380
-    };
-    let height = (lines as u32) * 24 + 44; // includes 10px directional tail
-    (width, height)
+    BubbleStyle::default().measure(text)
 }
 
 /// Rasterizes the Ink-Sakura Night double-ring rounded speech bubble background into a
@@ -78,7 +68,16 @@ pub fn rasterize_bubble_chrome(
     mood: &str,
     bgra: bool,
 ) -> Vec<u8> {
+    rasterize_with_style(width, height, mood, bgra, BubbleStyle::default())
+}
+
+fn rasterize_with_style(width: u32, height: u32, mood: &str, bgra: bool, style: BubbleStyle) -> Vec<u8> {
     let mut buf = vec![0u8; (width as usize) * (height as usize) * 4];
+    let (start, end) = if style.light {
+        ([255u8, 255, 255], [239u8, 239, 242])
+    } else {
+        ([46u8, 36, 64], [26u8, 20, 38])
+    };
     let (mr, mg, mb) = mood_border_rgb(mood);
     let tail_h = 10i32;
     let body_h = (height as i32 - tail_h).max(24);
@@ -129,18 +128,17 @@ pub fn rasterize_bubble_chrome(
             }
 
             let (r, g, b, a_f) = if dist > 0.0 {
-                // Outer Ink Ring (#0B0713)
-                (0x0B, 0x07, 0x13, 0.94 * cov)
+                if style.light { (124, 124, 130, 0.92 * cov) } else { (11, 7, 19, 0.94 * cov) }
             } else if dist > -mood_ring_w {
                 // Inner Mood Border (#FF9DBE / mood tint)
                 (mr, mg, mb, 0.98 * cov)
             } else {
-                // Vertical gradient body (#2E2440 -> #1A1426)
                 let gy = ((fy - top) / (bottom - top).max(1.0)).clamp(0.0, 1.0);
-                let br = (0x2E as f32 + (0x1A as f32 - 0x2E as f32) * gy) as u8;
-                let bg = (0x24 as f32 + (0x14 as f32 - 0x24 as f32) * gy) as u8;
-                let bb = (0x40 as f32 + (0x26 as f32 - 0x40 as f32) * gy) as u8;
-                (br, bg, bb, 0.94 * cov)
+                let channel = |i: usize| {
+                    let a = f32::from(start[i]);
+                    (a + (f32::from(end[i]) - a) * gy) as u8
+                };
+                (channel(0), channel(1), channel(2), 0.94 * cov)
             };
 
             let a = (a_f * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -172,7 +170,26 @@ pub struct BubbleState {
     pub mood: String,
     pub anchor: PetAnchor,
     pub hide_at: Option<Instant>,
+    pub turn_id: Option<String>,
+    pet_visible: bool,
+    style: BubbleStyle,
 }
+
+impl BubbleState {
+    fn dismiss(&mut self) -> Option<String> {
+        self.visible = false;
+        self.hide_at = None;
+        self.turn_id.take()
+    }
+
+    fn expire(&mut self, now: Instant) {
+        if self.hide_at.is_some_and(|end| end <= now) {
+            self.dismiss();
+        }
+    }
+}
+
+type OpenReply = Arc<dyn Fn(String) + Send + Sync>;
 
 /// Platform-adaptive speech bubble controller.
 pub struct SpeechBubbleHost {
@@ -187,17 +204,26 @@ impl SpeechBubbleHost {
     /// Creates a bubble controller (spawning the native transparent layered window on Windows
     /// or `meapet-layer-shell` Wayland overlay surface on Linux when `gui_enabled = true`).
     pub fn new(gui_enabled: bool) -> Self {
+        Self::with_reply_handler(gui_enabled, Arc::new(|_| {}))
+    }
+
+    pub fn with_reply_handler(gui_enabled: bool, open: OpenReply) -> Self {
+        #[cfg(not(target_os = "windows"))]
+        let _ = open;
         let state = Arc::new(Mutex::new(BubbleState {
             visible: false,
             text: String::new(),
             mood: "neutral".to_string(),
             anchor: PetAnchor::default(),
             hide_at: None,
+            turn_id: None,
+            pet_visible: true,
+            style: BubbleStyle::default(),
         }));
 
         #[cfg(target_os = "windows")]
         let win32 = if gui_enabled {
-            win32_bubble::Win32BubbleHandle::spawn().ok()
+            win32_bubble::Win32BubbleHandle::spawn(Arc::clone(&state), open).ok()
         } else {
             None
         };
@@ -219,75 +245,86 @@ impl SpeechBubbleHost {
         }
     }
 
-    pub fn set_anchor(&self, anchor: PetAnchor) {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.anchor = anchor;
-        let visible = guard.visible;
-        let text = guard.text.clone();
-        let mood = guard.mood.clone();
-        drop(guard);
+    pub fn apply_appearance(&self, cfg: &meapet_config::ConfigV2) {
+        let style = BubbleStyle::resolve(&cfg.ui.theme, &cfg.ui.text_color, cfg.display.font_scale);
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if style != state.style {
+            state.style = style;
+            let visible = state.visible;
+            drop(state);
+            if visible { self.refresh(); }
+        }
+    }
 
-        #[cfg(target_os = "windows")]
-        if visible {
-            if let Some(ref w) = self.win32 {
-                w.show(text, mood, anchor, None);
-            }
+    pub fn set_pet_visible(&self, visible: bool) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.pet_visible = visible;
+        if !visible {
+            state.dismiss();
         }
-        #[cfg(target_os = "linux")]
-        if visible {
-            if let Some(ref wl) = self.wayland {
-                wl.lock().unwrap_or_else(|e| e.into_inner()).show(&text, &mood, anchor);
-            }
+        drop(state);
+        self.refresh();
+    }
+
+    pub fn set_anchor(&self, anchor: PetAnchor) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.anchor = anchor;
+        let refresh = state.visible;
+        drop(state);
+        if refresh {
+            self.refresh();
         }
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        let _ = (visible, text, mood);
     }
 
     pub fn show(&self, text: impl Into<String>, mood: impl Into<String>, duration_ms: Option<u64>) {
-        let text = text.into();
-        let mood = mood.into();
-        let hide_at = duration_ms
-            .filter(|&ms| ms > 0)
-            .map(|ms| Instant::now() + Duration::from_millis(ms));
-        let anchor = {
-            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.visible = true;
-            guard.text = text.clone();
-            guard.mood = mood.clone();
-            guard.hide_at = hide_at;
-            guard.anchor
-        };
+        self.show_reply(None, text.into(), mood.into(), duration_ms);
+    }
 
-        #[cfg(target_os = "windows")]
-        if let Some(ref w) = self.win32 {
-            w.show(text, mood, anchor, duration_ms);
+    pub fn show_reply(&self, turn_id: Option<&str>, text: String, mood: String, duration_ms: Option<u64>) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.pet_visible {
+            return;
         }
-        #[cfg(target_os = "linux")]
-        if let Some(ref wl) = self.wayland {
-            wl.lock().unwrap_or_else(|e| e.into_inner()).show(&text, &mood, anchor);
-        }
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        let _ = anchor;
+        state.visible = true;
+        state.turn_id = turn_id.filter(|id| id.starts_with("turn-") || id.starts_with("owner:")).map(String::from);
+        state.text = text;
+        state.mood = mood;
+        state.hide_at = duration_ms.filter(|&ms| ms != 0)
+            .and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
+        drop(state);
+        self.refresh();
+    }
+
+    pub fn hide_turn(&self, id:&str) {
+        let mut state=self.state.lock().unwrap_or_else(|e|e.into_inner());
+        if state.turn_id.as_deref()!=Some(id) {return;}
+        state.dismiss();
+        drop(state);
+        self.refresh();
     }
 
     pub fn hide(&self) {
-        {
-            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.visible = false;
-            guard.hide_at = None;
-        }
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).dismiss();
+        self.refresh();
+    }
+
+    fn refresh(&self) {
         #[cfg(target_os = "windows")]
-        if let Some(ref w) = self.win32 {
-            w.hide();
+        if let Some(w) = &self.win32 {
+            w.refresh();
         }
         #[cfg(target_os = "linux")]
-        if let Some(ref wl) = self.wayland {
-            wl.lock().unwrap_or_else(|e| e.into_inner()).hide();
+        if let Some(wl) = &self.wayland {
+            let s = self.snapshot();
+            let mut wl = wl.lock().unwrap_or_else(|e| e.into_inner());
+            if s.visible { wl.show(&s.text, &s.mood, s.anchor, s.style); } else { wl.hide(); }
         }
     }
 
     pub fn snapshot(&self) -> BubbleState {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.expire(Instant::now());
+        state.clone()
     }
 }
 
@@ -296,7 +333,9 @@ mod win32_bubble {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
-    use std::sync::mpsc;
+    use std::sync::{mpsc,Arc,Mutex};
+    use std::time::Instant;
+    use super::{BubbleState, OpenReply};
     use std::thread::{self, JoinHandle};
 
     use windows_sys::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
@@ -315,36 +354,26 @@ mod win32_bubble {
         WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
-    use super::{compute_bubble_origin, measure_bubble_size, rasterize_bubble_chrome, PetAnchor};
+    use super::{compute_bubble_origin, rasterize_with_style, BubbleStyle, PetAnchor};
 
     const WM_BUBBLE_CMD: u32 = WM_USER + 101;
     const HIDE_TIMER_ID: usize = 1;
 
-    enum BubbleCmd {
-        Show {
-            text: String,
-            mood: String,
-            anchor: PetAnchor,
-            duration_ms: Option<u64>,
-        },
-        Hide,
-        Quit,
-    }
+    const WM_BUBBLE_CLICK: u32 = WM_USER + 102;
+    const WM_BUBBLE_QUIT: u32 = WM_USER + 103;
 
     pub struct Win32BubbleHandle {
         hwnd: isize,
-        tx: mpsc::Sender<BubbleCmd>,
         join: Option<JoinHandle<()>>,
     }
 
     impl Win32BubbleHandle {
-        pub fn spawn() -> Result<Self, String> {
-            let (tx, rx) = mpsc::channel::<BubbleCmd>();
+        pub fn spawn(state:Arc<Mutex<BubbleState>>,open:OpenReply) -> Result<Self, String> {
             let (ready_tx, ready_rx) = mpsc::channel::<Result<isize, String>>();
 
             let join = thread::Builder::new()
                 .name("meapet-win32-bubble".to_string())
-                .spawn(move || run_bubble_thread(rx, ready_tx))
+                .spawn(move || run_bubble_thread(state, open, ready_tx))
                 .map_err(|e| format!("spawn bubble thread failed: {e}"))?;
 
             let hwnd = ready_rx
@@ -353,48 +382,19 @@ mod win32_bubble {
 
             Ok(Self {
                 hwnd,
-                tx,
                 join: Some(join),
             })
         }
 
-        pub fn show(
-            &self,
-            text: String,
-            mood: String,
-            anchor: PetAnchor,
-            duration_ms: Option<u64>,
-        ) {
-            if self
-                .tx
-                .send(BubbleCmd::Show {
-                    text,
-                    mood,
-                    anchor,
-                    duration_ms,
-                })
-                .is_ok()
-            {
-                unsafe {
-                    PostMessageW(self.hwnd as HWND, WM_BUBBLE_CMD, 0, 0);
-                }
-            }
-        }
-
-        pub fn hide(&self) {
-            if self.tx.send(BubbleCmd::Hide).is_ok() {
-                unsafe {
-                    PostMessageW(self.hwnd as HWND, WM_BUBBLE_CMD, 0, 0);
-                }
-            }
+        pub fn refresh(&self) {
+            unsafe { PostMessageW(self.hwnd as HWND, WM_BUBBLE_CMD, 0, 0); }
         }
     }
 
     impl Drop for Win32BubbleHandle {
         fn drop(&mut self) {
-            let _ = self.tx.send(BubbleCmd::Quit);
             unsafe {
-                PostMessageW(self.hwnd as HWND, WM_BUBBLE_CMD, 0, 0);
+                PostMessageW(self.hwnd as HWND, WM_BUBBLE_QUIT, 0, 0);
             }
             if let Some(jh) = self.join.take() {
                 let _ = jh.join();
@@ -414,13 +414,7 @@ mod win32_bubble {
     ) -> LRESULT {
         match msg {
             WM_LBUTTONDOWN => {
-                KillTimer(hwnd, HIDE_TIMER_ID);
-                ShowWindow(hwnd, SW_HIDE);
-                0
-            }
-            WM_TIMER if wparam == HIDE_TIMER_ID => {
-                KillTimer(hwnd, HIDE_TIMER_ID);
-                ShowWindow(hwnd, SW_HIDE);
+                PostMessageW(hwnd, WM_BUBBLE_CLICK, 0, 0);
                 0
             }
             WM_DESTROY => {
@@ -432,7 +426,8 @@ mod win32_bubble {
     }
 
     fn run_bubble_thread(
-        rx: mpsc::Receiver<BubbleCmd>,
+        state: Arc<Mutex<BubbleState>>,
+        open: OpenReply,
         ready_tx: mpsc::Sender<Result<isize, String>>,
     ) {
         unsafe {
@@ -473,32 +468,43 @@ mod win32_bubble {
             let _ = ready_tx.send(Ok(hwnd as isize));
 
             let mut msg: MSG = std::mem::zeroed();
+            let mut displayed = None;
             while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
-                if msg.message == WM_BUBBLE_CMD {
-                    while let Ok(cmd) = rx.try_recv() {
-                        match cmd {
-                            BubbleCmd::Show {
-                                text,
-                                mood,
-                                anchor,
-                                duration_ms,
-                            } => {
-                                render_layered_bubble(hwnd, &text, &mood, anchor);
-                                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                                KillTimer(hwnd, HIDE_TIMER_ID);
-                                if let Some(ms) = duration_ms.filter(|&d| d > 0) {
-                                    SetTimer(hwnd, HIDE_TIMER_ID, ms.min(u32::MAX as u64) as u32, None);
-                                }
-                            }
-                            BubbleCmd::Hide => {
-                                KillTimer(hwnd, HIDE_TIMER_ID);
-                                ShowWindow(hwnd, SW_HIDE);
-                            }
-                            BubbleCmd::Quit => {
-                                DestroyWindow(hwnd);
-                                return;
-                            }
+                if msg.message == WM_BUBBLE_QUIT {
+                    DestroyWindow(hwnd);
+                    return;
+                }
+                if msg.message == WM_BUBBLE_CLICK {
+                    let mut current = state.lock().unwrap_or_else(|e| e.into_inner());
+                    current.expire(Instant::now());
+                    if current.visible && current.turn_id == displayed {
+                        let target = current.dismiss();
+                        drop(current);
+                        KillTimer(hwnd, HIDE_TIMER_ID);
+                        ShowWindow(hwnd, SW_HIDE);
+                        displayed = None;
+                        if let Some(id) = target { open(id); }
+                    }
+                    continue;
+                }
+                if msg.message == WM_BUBBLE_CMD || (msg.message == WM_TIMER && msg.wParam == HIDE_TIMER_ID) {
+                    let now = Instant::now();
+                    let snapshot = {
+                        let mut current = state.lock().unwrap_or_else(|e| e.into_inner());
+                        current.expire(now);
+                        current.clone()
+                    };
+                    KillTimer(hwnd, HIDE_TIMER_ID);
+                    displayed = snapshot.turn_id;
+                    if snapshot.visible {
+                        render_layered_bubble(hwnd, &snapshot.text, &snapshot.mood, snapshot.anchor, snapshot.style);
+                        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        if let Some(deadline) = snapshot.hide_at {
+                            let ms = deadline.saturating_duration_since(now).as_millis().clamp(1, u32::MAX as u128);
+                            SetTimer(hwnd, HIDE_TIMER_ID, ms as u32, None);
                         }
+                    } else {
+                        ShowWindow(hwnd, SW_HIDE);
                     }
                     continue;
                 }
@@ -508,10 +514,10 @@ mod win32_bubble {
         }
     }
 
-    unsafe fn render_layered_bubble(hwnd: HWND, text: &str, mood: &str, anchor: PetAnchor) {
-        let (w, h) = measure_bubble_size(text);
+    unsafe fn render_layered_bubble(hwnd: HWND, text: &str, mood: &str, anchor: PetAnchor, style: BubbleStyle) {
+        let (w, h) = style.measure(text);
         let (x, y) = compute_bubble_origin(anchor, w, h);
-        let chrome = rasterize_bubble_chrome(w, h, mood, true);
+        let chrome = rasterize_with_style(w, h, mood, true, style);
 
         let mem_dc = CreateCompatibleDC(ptr::null_mut());
         if mem_dc.is_null() {
@@ -549,7 +555,7 @@ mod win32_bubble {
         let old_bm = SelectObject(mem_dc, hbm);
         let font_face = to_wide("Microsoft YaHei UI");
         let hfont = CreateFontW(
-            -16,
+            -(style.font_px as i32),
             0,
             0,
             0,
@@ -571,8 +577,8 @@ mod win32_bubble {
         };
 
         SetBkMode(mem_dc, TRANSPARENT as i32);
-        // #FAF6FB in COLORREF (0x00BBGGRR)
-        SetTextColor(mem_dc, 0x00FB_F6FA as COLORREF);
+        let [r, g, b] = style.foreground;
+        SetTextColor(mem_dc, COLORREF::from_le_bytes([r, g, b, 0]));
 
         let mut text_rect = RECT {
             left: 16,
@@ -589,11 +595,11 @@ mod win32_bubble {
             DT_LEFT | DT_WORDBREAK | DT_NOPREFIX,
         );
 
-        // Fix GDI text alpha channel (GDI sets alpha=0 on drawn glyphs; lift alpha while keeping premul invariant)
-        for px in dst.chunks_exact_mut(4) {
-            let max_rgb = px[0].max(px[1]).max(px[2]);
-            if px[3] < max_rgb {
-                px[3] = 250;
+        // GDI may zero alpha even for black glyphs. Compare against the
+        // original buffer instead of guessing coverage from RGB brightness.
+        for (px, before) in dst.chunks_exact_mut(4).zip(chrome.chunks_exact(4)) {
+            if before[3] > 0 && px != before {
+                px[3] = 255;
             }
         }
 
@@ -638,10 +644,11 @@ mod win32_bubble {
 mod wayland_bubble {
     use meapet_layer_shell::{LayerShell, LayerSurfaceHandle};
 
-    use super::{compute_bubble_origin, measure_bubble_size, rasterize_bubble_chrome, PetAnchor};
+    use super::{compute_bubble_origin, rasterize_with_style, BubbleStyle, PetAnchor};
 
     pub struct WaylandBubbleHandle {
         surface: Option<LayerSurfaceHandle>,
+        font: ab_glyph::FontVec,
     }
 
     impl WaylandBubbleHandle {
@@ -650,13 +657,15 @@ mod wayland_bubble {
                 return Err("WAYLAND_DISPLAY not set".to_string());
             }
             LayerShell::init().map_err(|e| e.to_string())?;
-            Ok(Self { surface: None })
+            let font = super::glyph::system_font().ok_or("未找到可用的气泡字体")?;
+            Ok(Self { surface: None, font })
         }
 
-        pub fn show(&mut self, text: &str, mood: &str, anchor: PetAnchor) {
-            let (w, h) = measure_bubble_size(text);
+        pub(super) fn show(&mut self, text: &str, mood: &str, anchor: PetAnchor, style: BubbleStyle) {
+            let (w, h) = style.measure(text);
             let (x, y) = compute_bubble_origin(anchor, w, h);
-            let rgba = rasterize_bubble_chrome(w, h, mood, false);
+            let mut rgba = rasterize_with_style(w, h, mood, false, style);
+            super::glyph::paint(&mut rgba, w, text, style, &self.font);
             if let Some(old) = self.surface.take() {
                 let _ = LayerShell::destroy_surface(old);
             }
@@ -684,6 +693,38 @@ mod wayland_bubble {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_owner_reply_updates_one_bubble_and_late_stop_is_scoped(){
+        let host=SpeechBubbleHost::new(false);
+        for prefix in ["请","请告诉我","请告诉我号码。"] {
+            host.show_reply(Some("owner:qa:1"),prefix.into(),"neutral".into(),None);
+            assert_eq!(host.snapshot().text,prefix);
+            assert!(host.snapshot().visible);
+        }
+        host.hide_turn("owner:qa:0");
+        assert!(host.snapshot().visible);
+        host.hide_turn("owner:qa:1");
+        assert!(!host.snapshot().visible);
+    }
+
+    #[test]
+    fn hidden_expired_and_non_chat_bubbles_never_reopen_a_previous_turn() {
+        let host = SpeechBubbleHost::new(false);
+        host.show_reply(Some("turn-42"),"第一段".into(),"happy".into(),None);
+        assert_eq!(host.snapshot().turn_id.as_deref(), Some("turn-42"));
+        host.show_reply(Some("care-rest"),"休息".into(),"neutral".into(),None);
+        assert!(host.snapshot().turn_id.is_none());
+        host.set_pet_visible(false);
+        host.show_reply(Some("turn-43"),"隐藏时".into(),"happy".into(),None);
+        host.set_pet_visible(true);
+        assert!(!host.snapshot().visible);
+        host.show_reply(Some("turn-44"),"回复".into(),"happy".into(),Some(500));
+        let mut state = host.snapshot();
+        state.expire(Instant::now() + Duration::from_secs(1));
+        assert!(!state.visible);
+        assert!(state.dismiss().is_none());
+    }
 
     #[test]
     fn bubble_rasterizer_preserves_premultiplied_alpha_invariant_with_zero_fringe() {

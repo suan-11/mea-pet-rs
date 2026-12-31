@@ -1,0 +1,54 @@
+{
+  "api": 3,
+  "id": "kimi-cli",
+  "version": "1.1.0",
+  "cli": {
+    "mode": "manual",
+    "consult": {"purposes": ["review", "diagnose", "plan", "explain", "ask"]},
+    "timeout_ms": 120000,
+    "detect": ["kimi"],
+    "input": "argument",
+    "launch": ["--output-format", "stream-json", "{model}", "--prompt", "{prompt}"],
+    "resume": ["--output-format", "stream-json", "{model}", "--session", "{session}", "--prompt", "{prompt}"],
+    "model_flag": "--model",
+    "output": {
+      "format": "jsonl",
+      "text": "/content",
+      "when": {
+        "/role": "assistant"
+      },
+      "skip_nonempty": ["/tool_calls"],
+      "session": ["/session_id"],
+      "session_when": {
+        "/role": "meta",
+        "/type": "session.resume_hint"
+      },
+      "failure": [
+        {
+          "/type": "error"
+        },
+        {
+          "/role": "error"
+        }
+      ]
+    },
+    "tests": [
+      {
+        "status": 0,
+        "stdout": "{\"role\":\"meta\",\"type\":\"session.resume_hint\",\"session_id\":\"test-42\"}\n{\"role\":\"assistant\",\"content\":\"tool\",\"tool_calls\":[{}]}\n{\"role\":\"assistant\",\"content\":\"你好，你好。\"}",
+        "expect": "你好，你好。",
+        "session": "test-42"
+      },
+      {
+        "status": 0,
+        "stdout": "{\"role\":\"assistant\",\"content\":\"tool\",\"tool_calls\":[{}]}",
+        "expect": null
+      },
+      {
+        "status": 0,
+        "stdout": "{\"role\":\"assistant\",\"content\":\"你好，你好。\"}\n{\"type\":\"error\"}",
+        "expect": null
+      }
+    ]
+  }
+}

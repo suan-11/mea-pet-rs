@@ -9,12 +9,15 @@ use std::sync::{Arc, Mutex};
 
 use meapet_protocol::{canonical_tts_language, ReplySegment};
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 
 use crate::gsv::{probe_gsv, GptSovitsBackend, GsvConfig, GsvStatus};
 use crate::mimo::{probe_mimo, MimoStatus, MimoTtsClient, MimoTtsConfig};
 use crate::sherpa::{
-    default_library_candidates, probe_sherpa, SherpaModelConfig, SherpaStatus, SherpaTtsEngine,
+    default_library_candidates, probe_sherpa, SherpaModelConfig, SherpaModelFamily, SherpaStatus,
+    SherpaTtsEngine,
 };
+use crate::vits::Pronunciation;
 use crate::translation::{
     voice_text_language_relation, LanguageRelation, TranslationRouterConfig, TranslationService,
 };
@@ -118,6 +121,7 @@ pub struct TtsDoctorReport {
 pub struct TtsRouter {
     config: TtsRouterConfig,
     sherpa_engine: Arc<Mutex<Option<SherpaTtsEngine>>>,
+    pronunciation: Option<Arc<Pronunciation>>,
     mimo_client: Arc<Mutex<Option<MimoTtsClient>>>,
     translator: Arc<TranslationService>,
 }
@@ -125,8 +129,13 @@ pub struct TtsRouter {
 impl TtsRouter {
     pub fn new(config: TtsRouterConfig) -> Self {
         let translator = TranslationService::new(&config.translation);
+        let pronunciation = config.vits_model_dir.as_deref()
+            .filter(|_| config.enabled && config.engine == TtsEngineKind::VitsOnnx)
+            .and_then(Pronunciation::discover)
+            .map(Arc::new);
         Self {
             config,
+            pronunciation,
             sherpa_engine: Arc::new(Mutex::new(None)),
             mimo_client: Arc::new(Mutex::new(None)),
             translator: Arc::new(translator),
@@ -150,7 +159,13 @@ impl TtsRouter {
             TtsEngineKind::Disabled => Vec::new(),
             TtsEngineKind::Mimo => vec!["zh-CN".to_string(), "en".to_string(), "ja".to_string()],
             TtsEngineKind::SherpaOnnx => vec!["zh-CN".to_string(), "en".to_string()],
-            TtsEngineKind::VitsOnnx => vec!["zh-CN".to_string()],
+            TtsEngineKind::VitsOnnx => {
+                let mut languages = vec!["zh-CN".to_string()];
+                if let Some(frontend) = &self.pronunciation {
+                    frontend.languages(&mut languages);
+                }
+                languages
+            }
             TtsEngineKind::GptSovits => {
                 vec!["zh-CN".to_string(), "ja".to_string(), "en".to_string()]
             }
@@ -245,12 +260,16 @@ impl TtsRouter {
             TtsEngineKind::Mimo => self.synth_mimo(&effective).await.map(Some),
             engine => {
                 let router = self.clone();
+                // Dropping an async chat request doesn't stop spawn_blocking.
+                // Signal the queued or in-flight child before the next turn.
+                let cancel = CancellationToken::new();
+                let _guard = cancel.clone().drop_guard();
                 tokio::task::spawn_blocking(move || {
                     let text = effective.voice_text.trim();
                     if engine == TtsEngineKind::GptSovits {
-                        router.synth_gsv(text, &effective.voice_language, &effective.mood)
+                        router.synth_gsv(text, &effective.voice_language, &effective.mood, &cancel)
                     } else {
-                        router.synth_sherpa(text)
+                        router.synth_sherpa(text, &effective.voice_language)
                     }
                 })
                 .await
@@ -265,9 +284,10 @@ impl TtsRouter {
         text: &str,
         voice_language: &str,
         mood: &str,
+        cancel: &CancellationToken,
     ) -> Result<RoutedAudio, String> {
         let backend = GptSovitsBackend::new(self.config.gsv.clone());
-        let out = backend.synthesize_with_mood(text, voice_language, mood)?;
+        let out = backend.synthesize_cancellable(text, voice_language, mood, cancel)?;
         Ok(RoutedAudio {
             wav_bytes: out.wav_bytes,
             sample_rate: out.sample_rate,
@@ -308,7 +328,23 @@ impl TtsRouter {
         })
     }
 
-    fn synth_sherpa(&self, text: &str) -> Result<RoutedAudio, String> {
+    fn synth_sherpa(&self, text: &str, language: &str) -> Result<RoutedAudio, String> {
+        let mea = self.config.engine == TtsEngineKind::VitsOnnx;
+        let normalized;
+        let input = if mea {
+            let lang = canonical_tts_language(language);
+            normalized = if matches!(lang.as_str(), "jp" | "en") {
+                self.pronunciation.as_ref()
+                    .ok_or("Mea VITS 缺少多语言词典")?
+                    .encode(text, &lang)?
+            } else {
+                text.replace("……", "，").replace('…', "，")
+                    .replace(|c| ('\u{e001}'..='\u{e042}').contains(&c), " ")
+            };
+            &normalized
+        } else {
+            text
+        };
         let mut guard = self.sherpa_engine.lock().unwrap_or_else(|e| e.into_inner());
         if guard.is_none() {
             let candidates = self.sherpa_library_candidates();
@@ -325,20 +361,17 @@ impl TtsRouter {
             }
             let mut model_cfg =
                 SherpaModelConfig::from_vits_dir(model_dir).map_err(|e| e.to_string())?;
-            model_cfg.num_threads = self.config.sherpa_num_threads.max(1);
+            if let (Some(frontend), SherpaModelFamily::Vits { lexicon, .. }) =
+                (&self.pronunciation, &mut model_cfg.family)
+            {
+                *lexicon = Some(frontend.lexicon.clone());
+            }
+            model_cfg.num_threads = self.config.sherpa_num_threads.clamp(1, 16);
             let engine =
                 SherpaTtsEngine::load(&candidates, &model_cfg).map_err(|e| e.to_string())?;
             *guard = Some(engine);
         }
         let engine = guard.as_ref().unwrap();
-        let mea = self.config.engine == TtsEngineKind::VitsOnnx;
-        let normalized;
-        let input = if mea {
-            normalized = text.replace("……", "，").replace('…', "，");
-            &normalized
-        } else {
-            text
-        };
         let audio = engine
             .synthesize(
                 input,

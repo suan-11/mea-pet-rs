@@ -7,6 +7,16 @@
 //! Strictly UI-free: zero window, graphics, or WebView dependencies.
 
 pub mod embedding;
+mod local_skill;
+mod local_tools;
+mod model_metadata;
+mod readiness;
+#[cfg(windows)]
+mod windows_proxy;
+#[cfg(windows)]
+pub use windows_proxy::refreshed_proxy_url;
+pub use local_skill::LocalWorkflowServer;
+pub use model_metadata::ModelMetadata;
 pub mod types;
 
 use std::fs;
@@ -25,8 +35,19 @@ pub use types::{
     DirectError, DirectProtocol, DirectStreamEvent, MessageContent,
 };
 
+fn is_loopback(base: &str) -> bool {
+    url::Url::parse(base).ok().and_then(|url| url.host_str().map(|s| s.to_string())).is_some_and(|host| {
+        host == "localhost" || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    })
+}
+
 const MAX_RETRY_ATTEMPTS: usize = 3;
 const RETRY_BASE_DELAY_MS: u64 = 400;
+mod visible;
+mod tool_calls;
+pub use tool_calls::FunctionCall;
+const TOOLS_UNSUPPORTED: &str = "此模型接口不支持工具调用。";
+
 const MAX_SSE_LINE_BYTES: usize = 2 * 1024 * 1024;
 const PROTECTED_HEADERS: &[&str] = &[
     "authorization",
@@ -37,18 +58,59 @@ const PROTECTED_HEADERS: &[&str] = &[
 ];
 
 /// Async streaming client for Direct LLM providers.
+#[derive(Clone)]
 pub struct DirectClient {
     config: DirectClientConfig,
     http: reqwest::Client,
+    retry: bool,
+}
+
+// Apply paste cleanup only to the wire value. In particular, opening an old
+// account never changes the stored credential or copies it to another host.
+fn wire_key(protocol: DirectProtocol, raw: &str) -> Result<&str, DirectError> {
+    if raw.is_empty() {
+        return Ok("");
+    }
+    let edge = |c: char| c.is_whitespace() || matches!(c, '\u{feff}' | '\u{200b}' | '\u{2060}');
+    let mut token = raw.trim_matches(edge);
+    if protocol != DirectProtocol::AnthropicMessages
+        && token.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("Bearer "))
+    {
+        token = token[7..].trim_matches(edge);
+    }
+    // A malformed header must not turn into an anonymous chat request.
+    if token.is_empty() || HeaderValue::from_str(token).is_err() {
+        return Err(DirectError::new(
+            ErrorCategory::Authentication,
+            "API 密钥含有无效字符，请检查粘贴内容。",
+            false,
+        ));
+    }
+    Ok(token)
 }
 
 impl DirectClient {
-    pub fn new(config: DirectClientConfig) -> Result<Self, DirectError> {
+    pub fn new(mut config: DirectClientConfig) -> Result<Self, DirectError> {
+        let key = wire_key(config.protocol, &config.api_key)?;
+        if key.len() != config.api_key.len() {
+            config.api_key = key.to_owned();
+        }
         let mut builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(config.timeout_seconds.max(5)))
+            .timeout(Duration::from_secs(config.timeout_seconds.max(1)))
             .user_agent("MeaPet-Rust/0.1");
 
+        if crate::is_loopback(&config.base_url) {
+            builder = builder.no_proxy();
+        } else {
+            #[cfg(windows)]
+            if config.verify_tls && config.base_url.starts_with("https://") {
+                if let Some(proxy) = windows_proxy::refreshed_https_proxy() {
+                    builder = builder.proxy(proxy);
+                }
+            }
+        }
         if !config.verify_tls {
             builder = builder.danger_accept_invalid_certs(true);
         }
@@ -78,7 +140,13 @@ impl DirectClient {
             )
         })?;
 
-        Ok(Self { config, http })
+        Ok(Self { config, http, retry: true })
+    }
+
+    /// One approval and (where applicable) one quota proof cover one request.
+    pub fn single_attempt(mut self) -> Self {
+        self.retry = false;
+        self
     }
 
     pub fn config(&self) -> &DirectClientConfig {
@@ -92,6 +160,27 @@ impl DirectClient {
         request: &CanonicalChatRequest,
         cancel: CancellationToken,
     ) -> Result<String, DirectError> {
+        let payload = self.complete_json(request, cancel, None).await?;
+        extract_non_streaming_text(self.config.protocol, &payload)
+    }
+
+    /// Single, bounded completion for a short message. No partial text is
+    /// exposed to the transport before the caller validates the whole output.
+    pub async fn complete_short_text(
+        &self,
+        request: &CanonicalChatRequest,
+        cancel: CancellationToken,
+    ) -> Result<String, DirectError> {
+        let payload = self.complete_json(request, cancel, Some(64 * 1024)).await?;
+        extract_non_streaming_text(self.config.protocol, &payload)
+    }
+
+    async fn complete_json(
+        &self,
+        request: &CanonicalChatRequest,
+        cancel: CancellationToken,
+        limit: Option<usize>,
+    ) -> Result<Value, DirectError> {
         let mut req = request.clone();
         req.stream = false;
         let (url, mut headers, mut body) = build_request_spec(&self.config, &req)?;
@@ -110,18 +199,43 @@ impl DirectClient {
 
         let status = response.status().as_u16();
         if status >= 400 {
-            return Err(map_http_status(status));
+            return Err(request_error(response, &cancel, request.max_tokens).await);
         }
 
-        let payload: Value = response.json().await.map_err(|_| {
-            DirectError::new(
-                ErrorCategory::Protocol,
-                "模型非流式响应 JSON 解析失败。",
-                false,
-            )
-        })?;
+        Self::read_json(response, cancel, limit).await
+    }
 
-        extract_non_streaming_text(self.config.protocol, &payload)
+    async fn read_json(
+        response: reqwest::Response,
+        cancel: CancellationToken,
+        limit: Option<usize>,
+    ) -> Result<Value, DirectError> {
+        let invalid = || DirectError::new(
+            ErrorCategory::Protocol, "模型非流式响应 JSON 无效或超出上限。", false,
+        );
+        let read = async {
+            let Some(limit) = limit else {
+                return response.json().await.map_err(|_| invalid());
+            };
+            if !response.status().is_success() || response.content_length().is_some_and(|n| n > limit as u64) {
+                return Err(invalid());
+            }
+            let mut bytes = Vec::new();
+            let mut stream = response.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(map_reqwest_error)?;
+                if bytes.len().saturating_add(chunk.len()) > limit {
+                    return Err(invalid());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            serde_json::from_slice(&bytes).map_err(|_| invalid())
+        };
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(DirectError::new(ErrorCategory::Cancelled, "请求已取消。", false)),
+            value = read => value,
+        }
     }
 
     /// Streams canonical events into `tx` until completion, error, or cancellation.
@@ -151,9 +265,22 @@ impl DirectClient {
                 .await
             {
                 Ok(()) => return Ok(()),
+                Err(err) if !emitted_any && err.safe_message == TOOLS_UNSUPPORTED
+                    && request.extra.contains_key("tools") && !request.extra.contains_key("messages") && !request.extra.contains_key("input") => {
+                    // An explicit protocol rejection happened before generation.
+                    // Retry only the original chat, never a completed action.
+                    let mut plain=request.clone();
+                    plain.extra.remove("tools");
+                    if let Some(CanonicalMessage { role, content: MessageContent::Text(t) }) = plain.messages.first_mut() {
+                        if role == "system" {
+                            t.push_str("\n本次模型服务已明确拒绝工具调用，正在以纯聊天重试。插件设置未改变，没有执行操作。仅在涉及工具时说明此原因。");
+                        }
+                    }
+                    return self.stream_once(&plain, cancel.clone(), tx, &mut emitted_any).await;
+                }
                 Err(err) => {
                     let can_retry =
-                        err.retryable && !emitted_any && attempt < MAX_RETRY_ATTEMPTS;
+                        self.retry && err.retryable && !emitted_any && attempt < MAX_RETRY_ATTEMPTS;
                     last_err = Some(err.clone());
                     if !can_retry {
                         return Err(err);
@@ -197,9 +324,11 @@ impl DirectClient {
 
         let status = response.status().as_u16();
         if status >= 400 {
-            return Err(map_http_status(status));
+            return Err(request_error(response, &cancel, request.max_tokens).await);
         }
 
+        let mut calls = tool_calls::Collector::default();
+        let mut visible = visible::Visible::default();
         let content_type = response
             .headers()
             .get(CONTENT_TYPE)
@@ -207,6 +336,28 @@ impl DirectClient {
             .unwrap_or("")
             .to_ascii_lowercase();
 
+        // Some compatible servers accept stream=true but return one JSON reply.
+        // Consume that same response exactly once. Never retry the prompt or
+        // synthesize a stream by splitting the completed string into characters.
+        if self.config.protocol != DirectProtocol::OllamaChat
+            && content_type.split(';').next().is_some_and(|s| s.trim()=="application/json")
+        {
+            let payload = Self::read_json(response, cancel.clone(), Some(MAX_SSE_LINE_BYTES)).await?;
+            let mut events:Vec<_>=calls.full(self.config.protocol,&payload)?.into_iter().map(DirectStreamEvent::FunctionCall).collect();
+            if events.is_empty() {
+                events.push(DirectStreamEvent::TextDelta(visible.push(&extract_non_streaming_text(self.config.protocol,&payload)?)));
+            }
+            events.push(DirectStreamEvent::StreamDone { finish_reason: "stop".into() });
+            *emitted_any = true;
+            for evt in events {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled()=>return Err(DirectError::new(ErrorCategory::Cancelled,"请求已取消。",false)),
+                    _ = tx.send(Ok(evt))=>{}
+                }
+            }
+            return Ok(());
+        }
         if self.config.protocol != DirectProtocol::OllamaChat
             && !content_type.contains("text/event-stream")
         {
@@ -261,11 +412,11 @@ impl DirectClient {
                     }
                     lines_read += 1;
                     let json_str = line.strip_prefix("data:").map(str::trim_start).unwrap_or(&line);
-                    let events = parse_ollama_line(json_str)?;
+                    let events = calls.frame(self.config.protocol, "", json_str)?;
                     for ev in events {
                         let is_done = matches!(ev, DirectStreamEvent::StreamDone { .. });
                         *emitted_any = true;
-                        let _ = tx.send(Ok(ev)).await;
+                        if let Some(ev) = visible.event(ev) { let _ = tx.send(Ok(ev)).await; }
                         if is_done {
                             saw_done = true;
                             break;
@@ -278,11 +429,11 @@ impl DirectClient {
                             sse_data.clear();
                             let ev_name = std::mem::replace(&mut sse_event, "message".to_string());
                             let events =
-                                parse_sse_frame(self.config.protocol, &ev_name, &data_joined)?;
+                                calls.frame(self.config.protocol, &ev_name, &data_joined)?;
                             for ev in events {
                                 let is_done = matches!(ev, DirectStreamEvent::StreamDone { .. });
                                 *emitted_any = true;
-                                let _ = tx.send(Ok(ev)).await;
+                                if let Some(ev) = visible.event(ev) { let _ = tx.send(Ok(ev)).await; }
                                 if is_done {
                                     saw_done = true;
                                     break;
@@ -319,10 +470,10 @@ impl DirectClient {
                 if self.config.protocol == DirectProtocol::OllamaChat {
                     lines_read += 1;
                     let json_str = line.strip_prefix("data:").map(str::trim_start).unwrap_or(&line);
-                    for ev in parse_ollama_line(json_str)? {
+                    for ev in calls.frame(self.config.protocol, "", json_str)? {
                         let is_done = matches!(ev, DirectStreamEvent::StreamDone { .. });
                         *emitted_any = true;
-                        let _ = tx.send(Ok(ev)).await;
+                        if let Some(ev) = visible.event(ev) { let _ = tx.send(Ok(ev)).await; }
                         if is_done {
                             saw_done = true;
                         }
@@ -336,10 +487,10 @@ impl DirectClient {
         }
         if !saw_done && !sse_data.is_empty() {
             let data_joined = sse_data.join("\n");
-            for ev in parse_sse_frame(self.config.protocol, &sse_event, &data_joined)? {
+            for ev in calls.frame(self.config.protocol, &sse_event, &data_joined)? {
                 let is_done = matches!(ev, DirectStreamEvent::StreamDone { .. });
                 *emitted_any = true;
-                let _ = tx.send(Ok(ev)).await;
+                if let Some(ev) = visible.event(ev) { let _ = tx.send(Ok(ev)).await; }
                 if is_done {
                     saw_done = true;
                 }
@@ -347,6 +498,7 @@ impl DirectClient {
         }
 
         if !saw_done {
+            calls.check_eof()?;
             match self.config.protocol {
                 DirectProtocol::OpenaiChat => {
                     *emitted_any = true;
@@ -378,11 +530,56 @@ impl DirectClient {
     }
 }
 
+/// Only extract a numeric service limit. Error bodies can contain prompts
+/// and credentials and are never returned to the UI or diagnostic logs.
+async fn request_error(response: reqwest::Response, cancel: &CancellationToken, requested: u32) -> DirectError {
+    let status=response.status().as_u16();
+    if !matches!(status,400|422) {return map_http_status(status);}
+    let read=async {
+        let mut bytes=Vec::new();
+        let mut stream=response.bytes_stream();
+        while let Some(part)=stream.next().await {
+            let part=part.ok()?;
+            if bytes.len()+part.len()>16384 {return None;}
+            bytes.extend_from_slice(&part);
+        }
+        serde_json::from_slice::<Value>(&bytes).ok()
+    };
+    let data=tokio::select!{
+        _=cancel.cancelled()=>return DirectError::new(ErrorCategory::Cancelled,"已取消。",false),
+        res=tokio::time::timeout(Duration::from_secs(2),read)=>res.ok().flatten(),
+    };
+    if let Some(data)=data {
+        let error=data.get("error").unwrap_or(&data);
+        let param=error["param"].as_str().unwrap_or_default();
+        let message=error["message"].as_str().unwrap_or_default().to_ascii_lowercase();
+        if (param=="tools" || message.contains("tools") || message.contains("tool calling") || message.contains("function calling"))
+            && (["not supported","does not support","unsupported","not allowed","unknown parameter","unrecognized"].iter().any(|s|message.contains(s))
+                || error["code"]=="unsupported_parameter") {
+            return DirectError::new(ErrorCategory::Protocol, TOOLS_UNSUPPORTED, false);
+        }
+        let output=["max_tokens","max_output_tokens","max_completion_tokens","num_predict"].iter()
+            .any(|k| param==*k || message.contains(k));
+        let limit=error["max_output_tokens"].as_u64()
+            .or_else(||error["max_completion_tokens"].as_u64())
+            .or_else(||output.then(||error["limit"].as_u64().or_else(||error["max_value"].as_u64())).flatten())
+            .filter(|l| *l>0 && *l<u64::from(requested));
+        if let Some(n)=limit {
+            return DirectError::new(ErrorCategory::Protocol,
+                format!("服务允许的回复上限为 {n} tokens，请在「模型与费用」的高级设置中调低单次回复上限。"), false);
+        }
+        if output || error["code"]=="context_length_exceeded" {
+            return DirectError::new(ErrorCategory::Protocol,"服务未接受这次回复长度。请缩短对话或调低单次回复上限。",false);
+        }
+    }
+    map_http_status(status)
+}
+
 fn map_http_status(status: u16) -> DirectError {
     match status {
         401 => DirectError::new(
             ErrorCategory::Authentication,
-            "模型接口认证失败，请检查 API Key。",
+            "服务没有接受 API 密钥，请在「模型提供商」检查密钥和服务地址。",
             false,
         ),
         403 => DirectError::new(
@@ -505,7 +702,6 @@ fn build_request_spec(
                 "options": {
                     "temperature": req.temperature,
                     "num_predict": req.max_tokens,
-                    "num_ctx": 8192,
                 }
             });
             if let Some(ref fmt) = req.response_format {
@@ -516,6 +712,13 @@ fn build_request_spec(
     };
 
     if let Value::Object(ref mut map) = body {
+        if req.service_output_limit || req.max_tokens >= 1_000_000 {
+            match cfg.protocol {
+                DirectProtocol::OpenaiChat => { map.remove("max_tokens"); }
+                DirectProtocol::OpenaiResponses => { map.remove("max_output_tokens"); }
+                _ => {}
+            }
+        }
         for (k, v) in &req.extra {
             map.insert(k.clone(), v.clone());
         }
@@ -688,25 +891,19 @@ fn parse_openai_chat_frame(data: &str) -> Result<Vec<DirectStreamEvent>, DirectE
         .and_then(Value::as_object)
     {
         if let Some(delta) = choice.get("delta").and_then(Value::as_object) {
-            let mut reasoning = delta
+            let reasoning = delta
                 .get("reasoning_content")
                 .or_else(|| delta.get("reasoning"))
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
             let content_val = delta.get("content");
-            let mut content = content_val
+            let content = content_val
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
 
-            // Handle Ollama/qwen3.5 where `content` is explicitly `""` and text is in `reasoning`.
-            // DeepSeek R1 sends `content: null` (or omitted) when streaming thinking tokens.
-            if matches!(content_val, Some(Value::String(s)) if s.is_empty()) && reasoning.is_some()
-            {
-                content = reasoning.take();
-            }
-
+            // Reasoning is private even if the provider sends content: "".
             if let Some(r) = reasoning {
                 events.push(DirectStreamEvent::ReasoningDelta(r));
             }
@@ -1016,6 +1213,63 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
         format!("http://{addr}")
+    }
+
+    #[test]
+    fn connector_followup_keeps_both_receipts_across_protocols() {
+        use DirectProtocol::*;
+        for proto in [OpenaiChat, OpenaiResponses, AnthropicMessages, OllamaChat] {
+            let cfg = DirectClientConfig::new(proto, "http://127.0.0.1:1/v1", "").unwrap();
+            let mut req = CanonicalChatRequest::new("fixture", vec![
+                CanonicalMessage::text("system", "test"),
+                CanonicalMessage::text("user", "check-connector-once"),
+            ]);
+            let def = |name: &str| json!({"name":name,"description":"test","parameters":{"type":"object","properties":{}}});
+            let call = |name: &str| serde_json::from_value::<FunctionCall>(
+                json!({"name":name, "id":format!("test_{name}"),"arguments":{}})
+            ).unwrap();
+            req.offer_functions(proto, &[def("tools_status"), def("connector_request")]);
+            req.answer_function(proto, &call("tools_status"), &json!({"result":"first-receipt"}));
+            req.offer_functions(proto, &[def("connector_request")]);
+            let body = build_request_spec(&cfg, &req).unwrap().2;
+            assert!(body.get("tool_choice").is_none());
+            assert_eq!(body["tools"].as_array().unwrap().len(),1);
+            assert!(body["tools"].to_string().contains("connector_request"));
+            req.answer_function(proto, &call("connector_request"), &json!({"result":"last-receipt"}));
+            let body = build_request_spec(&cfg, &req).unwrap().2;
+            if proto == AnthropicMessages {
+                assert_eq!(body["tool_choice"]["type"], "none");
+            } else {
+                assert!(body.get("tools").is_none());
+            }
+            let payload = body.to_string();
+            for needle in ["check-connector-once","first-receipt","last-receipt"] {
+                assert_eq!(payload.matches(needle).count(), 1, "{proto:?} {needle}");
+            }
+        }
+    }
+
+    #[test]
+    fn output_ceiling_respects_service_window_and_protocol() {
+        use DirectProtocol::*;
+        for (protocol, name) in [(OpenaiChat,"max_tokens"), (OpenaiResponses,"max_output_tokens"),
+                                (AnthropicMessages,"max_tokens"), (OllamaChat,"num_predict")] {
+            let cfg=DirectClientConfig::new(protocol,"http://127.0.0.1:1/v1","").unwrap();
+            let value=|user,room,reported| {
+                let mut req=CanonicalChatRequest::new("example", vec![CanonicalMessage::text("user","hi")]);
+                req.limit_reply(user,room,reported,protocol);
+                let body=build_request_spec(&cfg,&req).unwrap().2;
+                if protocol==OllamaChat {body["options"][name].as_u64()} else {body[name].as_u64()}
+            };
+            assert_eq!(value(1_000_000, 32000, Some(8192)),Some(8192));
+            assert_eq!(value(1_000_000, 3000, Some(8192)),Some(3000));
+            assert_eq!(value(2048, 32000, None),Some(2048));
+            let auto=value(1_000_000, 32000, None);
+            match protocol {
+                OpenaiChat | OpenaiResponses => assert!(auto.is_none()),
+                AnthropicMessages | OllamaChat => assert_eq!(auto,Some(32000)),
+            }
+        }
     }
 
     #[tokio::test]

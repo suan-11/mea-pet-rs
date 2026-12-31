@@ -53,6 +53,10 @@ third_party/CubismSdkForNative/
 config.json
 config.v1.bak.json
 pet_window_state.json
+appearance.local.json
+appearance.local.*.tmp
+Live2DCubismCore.dll
+harness.local.json
 wizard_window_state.json
 logs/
 *.log

@@ -46,7 +46,13 @@ pub fn inspect_voice_pack_dir(dir: &Path) -> Option<VoicePackInfo> {
             .iter()
             .any(|n| n.to_ascii_lowercase().ends_with(ext))
     };
-    if matches!(name.as_str(), "voice_kws" | "voice_vad" | "voice_asr") {
+    // The Mandarin verifier has two decoder graphs, a recognizer and a
+    // transcript vocabulary. It is a component of GPT-SoVITS, not another
+    // selectable TTS model. Do not hide a whole converted voice by name.
+    let helper = matches!(name.as_str(), "gsv-zh" | "g2p_en" | "g2p_ja")
+        && !dir.join("t2s_encoder.onnx").is_file()
+        && !dir.join("model.onnx").is_file();
+    if helper || matches!(name.as_str(), "voice_kws" | "voice_vad" | "voice_asr") {
         return None;
     }
     let gsv = has_ext(".ckpt")
@@ -147,6 +153,16 @@ mod tests {
 
         fs::write(incomplete_vits.join("config.json"), b"{}").unwrap();
 
+        for name in ["gsv-zh", "g2p_en", "g2p_ja"] {
+            let helper = root.join(name);
+            fs::create_dir(&helper).unwrap();
+            fs::write(helper.join("tokens.txt"), b"symbols").unwrap();
+            fs::write(helper.join("model.int8.onnx"), b"recognizer").unwrap();
+            if name == "gsv-zh" {
+                fs::write(helper.join("t2s_s_decoder.onnx"), b"decoder").unwrap();
+            }
+            assert!(inspect_voice_pack_dir(&helper).is_none());
+        }
         let packs = scan_voice_packs(std::slice::from_ref(&root));
         assert_eq!(packs.len(), 3);
         let onnx = packs.iter().find(|p| p.name == "mea-onnx").unwrap();
@@ -176,6 +192,11 @@ mod tests {
         assert!(!inspect_voice_pack_dir(&bundle).unwrap().ready);
         fs::write(bundle.join("lexicon.txt"), b"fixture").unwrap();
         assert!(inspect_voice_pack_dir(&bundle).unwrap().ready);
+        let helper = root.join("gsv-zh");
+        for file in crate::gsv::GSV_FILES {
+            fs::write(helper.join(file), b"fixture").unwrap();
+        }
+        assert!(inspect_voice_pack_dir(&helper).unwrap().ready);
         let _ = fs::remove_dir_all(&root);
     }
 }

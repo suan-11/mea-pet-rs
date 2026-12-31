@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MeaPet · 桌面面板重构原型（离线演示）</title>
+  <link rel="stylesheet" href="prototype.css" />
+</head>
+<body>
+  <div class="panel-shell" id="panel-root">
+    <!-- 独立打开时的轻量演练控制条（嵌入 index.html 时隐藏） -->
+    <div id="standalone-bar" class="standalone-bar">
+      <span><strong>离线原型演示</strong> · 合成数据，不连接真实模型 / CLI</span>
+      <div class="mini-actions">
+        <button type="button" class="btn-ghost btn-xs" id="sa-path-a">路径A 本地复用</button>
+        <button type="button" class="btn-ghost btn-xs" id="sa-path-b1">路径B1 任务生成</button>
+        <button type="button" class="btn-ghost btn-xs" id="sa-path-b2">路径B2 工具提议</button>
+        <button type="button" class="btn-ghost btn-xs" id="sa-error-save">模拟保存报错</button>
+        <button type="button" class="btn-ghost btn-xs" id="sa-toggle-ipc">切换断连</button>
+      </div>
+    </div>
+
+    <!-- 极简顶部栏：中性灰色方块占位 + Mea + 在线状态 + 主题切换 -->
+    <header class="panel-header">
+      <div class="brand-group">
+        <span class="pet-cube pet-cube--header" role="img" aria-label="Mea 灰色方块占位头像"></span>
+        <div class="brand-name-row">
+          <h1 class="panel-title">MeaPet</h1>
+          <span id="ipc-status-badge" class="pill pill--success" role="status" aria-live="polite" title="面板 IPC 在线仅表示桌宠窗口在线，不代表外部模型或 CLI 可用">
+            <span class="pill-dot" aria-hidden="true"></span>
+            <span id="ipc-status-text">桌宠在线</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <span id="voice-status-badge" class="pill" title="当前语音状态">语音待命</span>
+        <button id="affection-badge" type="button" class="icon-chip-btn" aria-controls="growth-pane" aria-pressed="false" title="查看养成手帐">
+          熟人 · 38
+        </button>
+        <button id="btn-theme-toggle" type="button" class="icon-chip-btn" aria-label="切换浅色或深色主题" title="切换浅色 / 深色">
+          浅色
+        </button>
+        <button id="btn-reconnect" type="button" class="btn-secondary btn-xs" hidden>重连</button>
+      </div>
+    </header>
+
+    <p id="mcp-active-risk" class="risk-banner" role="alert" hidden>
+      提示：远程控制 MCP 正在使用局域网明文 HTTP 监听，令牌与请求可能被读取。
+    </p>
+
+    <!-- 6 固定页签（契约 data-tab 固定） -->
+    <nav class="tab-bar" role="tablist" aria-label="功能分区">
+      <button type="button" class="tab-btn tab-btn--active" role="tab" aria-selected="true" aria-controls="tab-chat" tabindex="0" data-tab="chat">
+        对话与时间线
+      </button>
+      <button id="growth-tab-btn" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="growth-pane" tabindex="-1" data-tab="growth">
+        养成
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-memory" tabindex="-1" data-tab="memory">
+        记忆管理
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-tasks" tabindex="-1" data-tab="tasks">
+        任务<span id="task-mark"></span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-wizard" tabindex="-1" data-tab="wizard">
+        设置
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-doctor" tabindex="-1" data-tab="doctor">
+        诊断与控制
+      </button>
+    </nav>
+
+    <main class="panel-main" id="panel-main" data-active-tab="chat">
+      <!-- ==================== TAB 1: 对话与时间线 ==================== -->
+      <section class="tab-pane" id="tab-chat" role="tabpanel" aria-label="对话与时间线">
+        <!-- 轻薄伴侣条：上次实际回复模型 + 轻互动 -->
+        <div class="companion-strip">
+          <div class="companion-left">
+            <span class="pet-cube pet-cube--bar" aria-hidden="true"></span>
+            <div class="companion-meta">
+              <span class="companion-status-line" id="route-last">上次实际回复：<strong>尚未发送</strong></span>
+              <span class="companion-status-line" id="chat-scope-note">面板 IPC 在线仅表示桌宠在线；对话回复按下方限制执行。</span>
+            </div>
+          </div>
+          <div class="companion-actions">
+            <button id="btn-pat-head" type="button" class="btn-ghost btn-xs">摸摸头</button>
+            <button id="btn-voice-toggle" type="button" class="btn-ghost btn-xs">语音</button>
+            <button id="btn-watch-now" type="button" class="btn-ghost btn-xs">看屏</button>
+            <button id="btn-clear-log" type="button" class="btn-ghost btn-xs">清空</button>
+          </div>
+        </div>
+
+        <!-- 状态异常条（仅在断连 / 无模型 / Agent 模式等情形显示） -->
+        <div id="chat-alert-bar" class="chat-alert-bar" role="alert" hidden>
+          <span id="chat-alert-text" class="chat-alert-text"></span>
+          <div id="chat-alert-actions" class="row-wrap"></div>
+        </div>
+
+        <!-- 消息主滚动区 -->
+        <div id="timeline-list" class="timeline-list" role="log" aria-live="polite"></div>
+      </section>
+
+      <!-- ==================== TAB 2: 养成 ==================== -->
+      <section class="tab-pane" id="growth-pane" role="tabpanel" aria-labelledby="growth-tab-btn" hidden>
+        <article class="card">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">养成手帐</h2>
+              <p class="helper-text" id="growth-day-label">手帐日期 · 2026-12-28（合成数据）</p>
+            </div>
+            <div class="row-wrap">
+              <span class="pill pill--success" id="growth-status-pill"><span class="pill-dot"></span>已同步（模拟）</span>
+              <button type="button" class="btn-secondary btn-compact" id="growth-btn-refresh">刷新</button>
+            </div>
+          </div>
+
+          <div class="growth-hero">
+            <div class="growth-ring-wrap">
+              <svg width="104" height="104" viewBox="0 0 104 104" aria-hidden="true">
+                <circle cx="52" cy="52" r="44" fill="none" stroke="var(--surface-elevated)" stroke-width="8"></circle>
+                <circle id="growth-ring-arc" cx="52" cy="52" r="44" fill="none" stroke="var(--primary)" stroke-width="8"
+                        stroke-linecap="round" stroke-dasharray="276.46" stroke-dashoffset="165" transform="rotate(-90 52 52)"></circle>
+              </svg>
+              <div class="growth-ring-center">
+                <span class="growth-ring-cap">好感度</span>
+                <strong class="growth-ring-val" id="growth-affection-value">38</strong>
+                <span class="growth-ring-cap" id="growth-tier-badge">熟人</span>
+              </div>
+            </div>
+            <div style="flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 8px;">
+              <p class="helper-text" id="growth-tier-desc" style="color: var(--text-primary);"></p>
+              <div class="row-between">
+                <span class="helper-text" id="growth-next-stage-text"></span>
+                <span class="helper-text mono" id="growth-stage-range-label"></span>
+              </div>
+              <div class="progress-track" role="progressbar" aria-label="阶段进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40">
+                <div class="progress-fill" id="growth-stage-progress-fill" style="width: 40%;"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="growth-stats-grid">
+            <div class="stat-tile"><span class="helper-text">陪伴天数</span><strong id="growth-companion-days">--</strong></div>
+            <div class="stat-tile"><span class="helper-text">连续陪伴</span><strong id="growth-streak-days">--</strong></div>
+            <div class="stat-tile"><span class="helper-text">今日好感</span><strong class="mono" id="growth-daily-gain">--</strong></div>
+          </div>
+
+          <div>
+            <span class="field-label">七阶段进展</span>
+            <ol class="stage-track" id="growth-tiers-track" style="margin-top: 6px;"></ol>
+          </div>
+        </article>
+
+        <section class="card">
+          <div class="section-head">
+            <h3 class="sub-title">状态手记</h3>
+            <span class="helper-text" id="growth-today-counts"></span>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 8px;" id="growth-vitals-list"></div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <h3 class="sub-title">每日照料</h3>
+              <p class="helper-text">每种每日一次，好感满上限后仍可完成照料。（无离线惩罚）</p>
+            </div>
+          </div>
+          <div class="care-grid" id="growth-care-grid"></div>
+          <p class="helper-text" id="growth-care-feedback" role="status"></p>
+        </section>
+      </section>
+
+      <!-- ==================== TAB 3: 记忆管理 ==================== -->
+      <section class="tab-pane" id="tab-memory" role="tabpanel" hidden>
+        <div class="card">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">伴侣记忆本</h2>
+              <p class="helper-text">SQLite 本地存储 · FTS5 + 可选向量混合检索（合成示例）</p>
+            </div>
+            <div class="row-wrap">
+              <select id="mem-scope-select" class="select-input" style="width: auto;" aria-label="记忆分域">
+                <option value="owner">主人私域 (owner)</option>
+              </select>
+              <button type="button" class="btn-secondary btn-compact" id="btn-mem-consolidate">立即整理</button>
+              <button type="button" class="btn-secondary btn-compact" id="btn-mem-export">导出预览</button>
+            </div>
+          </div>
+
+          <div class="subtab-bar" role="tablist" aria-label="记忆分区">
+            <button type="button" class="subtab-btn subtab-btn--active" data-mem-subtab="profile">核心档案</button>
+            <button type="button" class="subtab-btn" data-mem-subtab="stream">记忆流</button>
+            <button type="button" class="subtab-btn" data-mem-subtab="diary">角色日记</button>
+            <button type="button" class="subtab-btn" data-mem-subtab="lorebook">世界书</button>
+            <button type="button" class="subtab-btn" data-mem-subtab="foresight">惦记事项</button>
+          </div>
+
+          <p class="helper-text" id="mem-feedback" role="status"></p>
+          <div id="mem-content-list" style="display: flex; flex-direction: column; gap: 8px;"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: 任务中心（路径 A / B1） ==================== -->
+      <section class="tab-pane" id="tab-tasks" role="tabpanel" hidden>
+        <div class="card">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">本地任务与技能</h2>
+              <p class="helper-text">先查本地能力，搜索留在本机、不调用模型、不产生费用。</p>
+            </div>
+            <div class="row-wrap">
+              <button type="button" class="btn-ghost btn-compact" id="task-toggle-hit-mode" title="切换演示：本地是否已安装回归清单能力">
+                模拟本地未命中
+              </button>
+              <button type="button" class="btn-secondary btn-compact" id="task-refresh">刷新</button>
+            </div>
+          </div>
+
+          <form id="task-search" class="row-wrap" style="align-items: stretch;">
+            <input class="text-input" style="flex: 1 1 180px;" type="search" id="task-query" aria-label="任务需求"
+                   maxlength="256" placeholder="例如：帮我根据 Git 变更列出回归清单" autocomplete="off" />
+            <button type="submit" class="btn-secondary">查找能力</button>
+          </form>
+          <p class="helper-text" id="task-match" role="status"></p>
+
+          <div id="task-library" class="task-library-row" aria-label="本地能力"></div>
+          <div id="task-drafts" class="task-library-row" hidden></div>
+
+          <div id="task-editor" style="display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--hairline); padding-top: 10px;">
+            <div class="row-between">
+              <div class="row-wrap">
+                <strong id="task-name" style="font-size: 0.9rem;"></strong>
+                <span id="task-version-pill" class="pill"></span>
+              </div>
+              <div class="row-wrap">
+                <button type="button" class="btn-ghost btn-xs" id="task-example">填入 3 行示例</button>
+                <button type="button" class="btn-ghost btn-xs" id="task-archive" hidden>归档</button>
+                <button type="button" class="btn-ghost btn-xs" id="task-rollback" hidden>测试稳定版 / 回滚</button>
+              </div>
+            </div>
+            <p class="helper-text" id="task-description"></p>
+
+            <label class="field-group">
+              <span class="field-label" id="task-input-label">本次输入（仅处理粘贴文本，不读取磁盘）</span>
+              <textarea id="task-input" class="text-input mono" rows="4" spellcheck="false" autocomplete="off"></textarea>
+            </label>
+
+            <div class="row-wrap">
+              <button type="button" class="btn-primary" id="task-run">允许并运行一次</button>
+              <button type="button" class="btn-secondary" id="task-new">创建或导入技能</button>
+            </div>
+
+            <!-- 路径 B1：创建 / 导入技能区域 -->
+            <div id="task-author" hidden style="display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--hairline); padding-top: 10px;">
+              <div class="wizard-grid">
+                <label class="field-group">
+                  <span class="field-label">验收目标</span>
+                  <select class="select-input" id="task-contract">
+                    <option value="module_checklist">Git 变更路径 → 模块回归清单</option>
+                    <option value="sorted_unique">文本逐行去重并排序</option>
+                    <option value="double">整数翻倍</option>
+                  </select>
+                </label>
+                <label class="field-group">
+                  <span class="field-label">生成或导入方式</span>
+                  <select class="select-input" id="task-route">
+                    <option value="ollama">本机模型 · Ollama</option>
+                    <option value="strata">本机模型 · Strata</option>
+                    <option value="file">导入技能 JSON（≤64 KiB）</option>
+                    <option value="manual">手动交接（复制请求 / 粘贴 JSON）</option>
+                  </select>
+                </label>
+                <label class="field-group field-group--wide" id="task-model-label">
+                  <span class="field-label">已下载本机模型</span>
+                  <input class="text-input mono" id="task-model" value="qwen3.5:4b-instruct-q4_K_M" autocomplete="off" />
+                </label>
+                <label class="field-group field-group--wide" id="task-verify-mode-label">
+                  <span class="field-label">验收演练分支（原型模拟）</span>
+                  <select class="select-input" id="task-verify-scenario">
+                    <option value="pass">首次验收直接通过</option>
+                    <option value="fix_pass">首次失败 → 自动修复 1 次（禁止加权限）→ 通过</option>
+                    <option value="fix_fail">修复后仍失败（禁止安装）</option>
+                  </select>
+                </label>
+              </div>
+              <input type="file" id="task-file" accept=".json,application/json" aria-label="选择技能 JSON 文件" hidden />
+              <p id="task-route-hint" class="helper-text"></p>
+              <div class="row-wrap">
+                <button type="button" class="btn-primary" id="task-preview">检查复用并预览请求</button>
+                <button type="button" class="btn-secondary" id="task-back">返回本地能力</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 后台进度条（切页继续运行） -->
+          <div id="task-progress" class="inline-card inline-card--local" hidden>
+            <div class="row-between">
+              <strong id="task-stage" role="status" style="font-size: 0.82rem;">正在准备任务…</strong>
+              <span class="pill pill--info">后台运行 · 切页不中断</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill" id="task-progress-fill" style="width: 35%;"></div></div>
+            <p class="helper-text">取消任务只停止本地等待，不保证能撤销已发出的外部动作。</p>
+            <div class="row-wrap">
+              <button type="button" class="btn-secondary btn-compact" id="task-cancel">取消任务</button>
+              <button type="button" class="btn-ghost btn-xs" id="task-sim-poll-err">模拟轮询异常</button>
+              <button type="button" class="btn-secondary btn-xs" id="task-poll-retry" hidden>恢复进度查询</button>
+            </div>
+          </div>
+
+          <!-- 预览 / 验收 / 结果决定区 -->
+          <div id="task-review" style="display: flex; flex-direction: column; gap: 10px;" hidden></div>
+          <p class="helper-text" id="task-message" role="status"></p>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 5: 设置（7 大项折叠） ==================== -->
+      <section class="tab-pane" id="tab-wizard" role="tabpanel" hidden>
+        <form id="config-wizard-form" novalidate style="display: flex; flex-direction: column; gap: 11px; min-width: 0;">
+          <div class="settings-head">
+            <div class="settings-head-left">
+              <div class="settings-head-title-row">
+                <h2 class="section-title">设置</h2>
+                <span id="cfg-status-pill" class="pill pill--success"><span class="pill-dot"></span>已加载</span>
+              </div>
+              <p class="helper-text" id="cfg-feedback" role="status">默认收起，一次聚焦一个大项。</p>
+            </div>
+            <div class="row-wrap">
+              <button id="btn-cfg-reload" type="button" class="btn-secondary btn-compact">重新读取</button>
+              <button id="btn-cfg-save" type="submit" class="btn-primary btn-compact">保存设置</button>
+            </div>
+          </div>
+
+          <div class="settings-search-wrap">
+            <label class="settings-search">
+              <span class="sr-only">查找设置</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4.5 4.5"></path>
+              </svg>
+              <input type="search" id="settings-search" placeholder="搜索设置项，如 免费、CLI、主题、麦克风、白名单" autocomplete="off" />
+              <button type="button" class="btn-ghost btn-xs" id="settings-search-clear" hidden>清空</button>
+            </label>
+            <div id="settings-search-hits" class="settings-search-hits" aria-label="匹配字段直达" hidden></div>
+            <div id="settings-empty" class="card" hidden>
+              <p class="helper-text">没找到匹配的设置项（搜索仅索引标题与说明，不会检索密钥或路径）。</p>
+              <div><button type="button" class="btn-secondary btn-xs" id="settings-empty-clear">清空搜索</button></div>
+            </div>
+          </div>
+
+          <!-- 7 大项手风琴容器（契约 ID 由 JS 填充挂载） -->
+          <div id="settings-sections"></div>
+
+          <!-- 以下为被 groupSettings() 移入 7 个 details 的单一实例字段（不克隆，不丢监听） -->
+          <div id="settings-staging" hidden>
+            <!-- 1. 模型与费用 -->
+            <fieldset class="wizard-fieldset" id="route-settings">
+              <legend>全局费用与隐私限制</legend>
+              <div class="guard-toggles">
+                <label class="guard-pill"><input type="checkbox" id="cfg-route-free" checked />免费模式</label>
+                <label class="guard-pill"><input type="checkbox" id="cfg-route-local" />仅本地</label>
+                <label class="guard-pill"><input type="checkbox" id="cfg-route-sub" />允许已授权的订阅内模型</label>
+              </div>
+              <p class="helper-text" id="cfg-route-status" role="status"></p>
+              <p class="helper-text">免费模式与仅本地是独立开关，可同时开启。无符合条件的模型时停止并提示，禁止静默切收费服务。</p>
+
+              <div class="row-between">
+                <strong class="sub-title">模型池（区分已登记 / 已授权 / 已加载 / 本轮已使用）</strong>
+                <div class="row-wrap">
+                  <button type="button" id="route-add-direct" class="btn-secondary btn-xs">添加直连</button>
+                  <button type="button" id="route-add-agent" class="btn-secondary btn-xs">添加 Agent</button>
+                </div>
+              </div>
+              <div id="route-pool" style="display: flex; flex-direction: column; gap: 7px;"></div>
+
+              <label class="field-group">
+                <span class="field-label">可选本地分类器</span>
+                <select id="cfg-route-classifier" class="select-input">
+                  <option value="">关闭 · 仅使用本地规则</option>
+                </select>
+                <span class="helper-text">仅在均衡模式无法判断时，交给已加载且获准分类的本地模型。</span>
+              </label>
+            </fieldset>
+
+            <fieldset class="wizard-fieldset" id="settings-connection">
+              <legend>直连服务与默认参数</legend>
+              <div class="wizard-grid">
+                <label class="field-group">
+                  <span class="field-label">回复后端模式</span>
+                  <select id="cfg-mode" class="select-input">
+                    <option value="direct">直连模型 (Direct LLM)</option>
+                    <option value="agent">外部 Agent (WS 后端)</option>
+                  </select>
+                </label>
+                <label class="field-group">
+                  <span class="field-label">直连协议</span>
+                  <select id="cfg-direct-protocol" class="select-input">
+                    <option value="ollama_chat">Ollama (/api/chat)</option>
+                    <option value="openai_chat">OpenAI Chat</option>
+                    <option value="openai_responses">OpenAI Responses</option>
+                    <option value="anthropic_messages">Anthropic Messages</option>
+                  </select>
+                </label>
+                <label class="field-group">
+                  <span class="field-label">直连模型名</span>
+                  <input id="cfg-direct-model" type="text" class="text-input mono" value="qwen3.5:4b-instruct-q4_K_M" />
+                </label>
+                <label class="field-group">
+                  <span class="field-label">最大回复长度 (max_tokens)</span>
+                  <input id="cfg-direct-max-tokens" type="number" min="64" max="131072" value="2048" class="text-input mono" />
+                </label>
+                <label class="field-group field-group--wide">
+                  <span class="field-label">直连 API Base URL</span>
+                  <input id="cfg-direct-base" type="text" class="text-input mono" value="http://127.0.0.1:11434" placeholder="http://127.0.0.1:11434" />
+                  <span class="helper-text" id="cfg-direct-base-error" hidden></span>
+                </label>
+                <label class="field-group field-group--wide">
+                  <span class="field-label">API Key / $ENV 占位符（脱敏，不被搜索索引）</span>
+                  <input id="cfg-direct-key" type="password" autocomplete="off" class="text-input mono" placeholder="$MEAPET_API_KEY" />
+                </label>
+              </div>
+            </fieldset>
+
+            <!-- 2. 工具与权限 -->
+            <fieldset class="wizard-fieldset" id="settings-cli">
+              <legend>聊天工具与 CLI 连接器中心 <span class="pill pill--proto" style="margin-left: 6px;">原型 · 待接入</span></legend>
+              <p class="helper-text">
+                聊天内自动发现、提议与调用外部 CLI 尚未接通生产接口。下方状态来自开发者隔离探测合成记录；面板加载时不自动探测。
+              </p>
+              <div id="cli-settings" data-state="原型 · 1 模拟可用 / 2 需登录" style="display: flex; flex-direction: column; gap: 10px;"></div>
+            </fieldset>
+
+            <fieldset class="wizard-fieldset" id="settings-agents">
+              <legend>外部 Agent 对话后端（独立入口）</legend>
+              <div class="wizard-grid">
+                <label class="field-group">
+                  <span class="field-label">Agent 协议类型</span>
+                  <select id="cfg-agent-kind" class="select-input">
+                    <option value="agent_link">Agent Link v1</option>
+                    <option value="hermes">Hermes Gateway</option>
+                    <option value="openclaw">OpenClaw v4</option>
+                  </select>
+                </label>
+                <label class="field-group">
+                  <span class="field-label">Agent Token ($ENV)</span>
+                  <input id="cfg-agent-token" type="password" autocomplete="off" class="text-input mono" placeholder="$AGENT_LINK_TOKEN" />
+                </label>
+                <label class="field-group field-group--wide">
+                  <span class="field-label">Agent WebSocket 地址</span>
+                  <input id="cfg-agent-url" type="text" class="text-input mono" value="ws://127.0.0.1:8766/agent-link" />
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="wizard-fieldset" id="settings-control">
+              <legend>远程控制 MCP</legend>
+              <div class="wizard-grid">
+                <label class="checkbox-row field-group--wide">
+                  <input type="checkbox" id="cfg-mcp-enabled" />
+                  <span>启用 Companion MCP 控制服务（默认仅限本机）</span>
+                </label>
+                <label class="field-group">
+                  <span class="field-label">监听端口 (0–65535)</span>
+                  <input id="cfg-mcp-port" type="number" min="0" max="65535" value="8765" class="text-input mono" />
+                  <span class="helper-text" id="cfg-mcp-port-error" hidden></span>
+                </label>
+                <label class="checkbox-row" style="align-self: end; padding-bottom: 6px;">
+                  <input type="checkbox" id="cfg-mcp-http" />
+                  <span>允许局域网明文 HTTP（不推荐）</span>
+                </label>
+              </div>
+            </fieldset>
+
+            <!-- 3. 外观与互动 -->
+            <fieldset class="wizard-fieldset" id="settings-display">
+              <legend>主题与显示</legend>
+              <div class="wizard-grid">
+                <label class="field-group">
+                  <span class="field-label">面板配色</span>
+                  <select id="cfg-theme" class="select-input">
+                    <option value="dark">深色 · 静谧墨夜</option>
+                    <option value="light">浅色 · 暖纸晴昼</option>
+                  </select>
+                </label>
+                <label class="field-group">
+                  <span class="field-label">文字缩放 <output id="cfg-font-scale-val" class="mono">100%</output></span>
+                  <input id="cfg-font-scale" type="range" min="100" max="125" step="5" value="100" class="range-input" />
+                </label>
+                <label class="field-group field-group--wide">
+                  <span class="field-label">桌宠灰色方块尺寸 <output id="cfg-display-size-val" class="mono">100%</output></span>
+                  <input id="cfg-display-size" type="range" min="60" max="180" step="10" value="100" class="range-input" />
+                </label>
+                <label class="checkbox-row field-group--wide">
+                  <input id="cfg-reduced-motion" type="checkbox" />
+                  <span>减少动效</span>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="wizard-fieldset" id="settings-touch">
+              <legend>互动与触摸反馈</legend>
+              <label class="checkbox-row">
+                <input id="cfg-click-feedback-enabled" type="checkbox" checked />
+                <span>启用点击互动与本地预设反馈</span>
+              </label>
+            </fieldset>
+
+            <!-- 4. 语音与听写 -->
+            <fieldset class="wizard-fieldset" id="settings-speech">
+              <legend>语音播报与翻译</legend>
+              <div class="wizard-grid">
+                <label class="checkbox-row field-group--wide">
+                  <input id="cfg-tts-enabled" type="checkbox" />
+                  <span>启用 TTS 语音播报</span>
+                </label>
+                <label class="field-group">
+                  <span class="field-label">播报语言</span>
+                  <select id="cfg-tts-lang" class="select-input">
+                    <option value="zh-CN">中文 (zh-CN)</option>
+                    <option value="ja">日语 (ja)</option>
+                    <option value="en">英语 (en)</option>
+                  </select>
+                </label>
+                <label class="field-group">
+                  <span class="field-label">播报音量 <output id="cfg-tts-volume-val" class="mono">60%</output></span>
+                  <input id="cfg-tts-volume" type="range" min="0" max="100" value="60" class="range-input" />
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="wizard-fieldset" id="settings-voice">
+              <legend>麦克风听写与唤醒词</legend>
+              <div class="wizard-grid">
+                <label class="checkbox-row field-group--wide">
+                  <input id="cfg-voice-enabled" type="checkbox" />
+                  <span>启用本地语音听写（默认关闭）</span>
+                </label>
+                <label class="checkbox-row field-group--wide">
+                  <input id="cfg-voice-wake-enabled" type="checkbox" />
+                  <span>独立开启唤醒词监听 (KWS)</span>
+                </label>
+                <label class="field-group field-group--wide">
+                  <span class="field-label">全局 PTT 热键</span>
+                  <input id="cfg-voice-ptt" type="text" class="text-input mono" placeholder="如 Ctrl+Shift+Space" />
+                </label>
+              </div>
+            </fieldset>
+
+            <!-- 5. 视觉与记忆 -->
+            <fieldset class="wizard-fieldset" id="settings-vision">
+              <legend>屏幕观察范围</legend>
+              <div class="wizard-grid">
+                <label class="checkbox-row field-group--wide">
+                  <input id="cfg-watcher-enabled" type="checkbox" />
+                  <span>启用空闲主动看屏观察（默认关闭，每次仍需隐私确认）</span>
+                </label>
+                <label class="field-group field-group--wide">
+                  <span class="field-label">默认建议截图范围</span>
+                  <select id="cfg-vision-scope" class="select-input">
+                    <option value="region">框选区域</option>
+                    <option value="application">指定窗口</option>
+                    <option value="full_screen">全屏</option>
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="wizard-fieldset" id="settings-memory">
+              <legend>记忆整理与检索</legend>
+              <div class="wizard-grid">
+                <label class="checkbox-row field-group--wide">
+                  <input id="cfg-mem-enabled" type="checkbox" checked />
+                  <span>启用本地记忆引擎</span>
+                </label>
+                <label class="checkbox-row field-group--wide">
+                  <input id="cfg-mem-sleep-enabled" type="checkbox" checked />
+                  <span>启用空闲期异步记忆整理</span>
+                </label>
+                <label class="field-group">
+                  <span class="field-label">空闲触发时长（分钟）</span>
+                  <input id="cfg-mem-idle-mins" type="number" min="1" max="1440" value="10" class="text-input mono" />
+                </label>
+                <label class="field-group">
+                  <span class="field-label">检索方式</span>
+                  <select id="cfg-mem-retrieval" class="select-input">
+                    <option value="fts">仅本地 SQLite FTS5</option>
+                    <option value="hybrid">FTS5 + 可选向量</option>
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+
+            <!-- 6. 消息接入 -->
+            <fieldset class="wizard-fieldset" id="settings-onebot">
+              <legend>QQ 与 OneBot 接入</legend>
+              <div class="wizard-grid">
+                <label class="checkbox-row field-group--wide">
+                  <input id="cfg-onebot-enabled" type="checkbox" />
+                  <span>启用 OneBot v11 消息通道</span>
+                </label>
+                <label class="field-group field-group--wide">
+                  <span class="field-label">回复模式</span>
+                  <select id="cfg-onebot-mode" class="select-input">
+                    <option value="pet">桌宠回复</option>
+                    <option value="hub">仅 Hub 广播</option>
+                    <option value="both">双通道</option>
+                  </select>
+                </label>
+                <label class="field-group field-group--wide">
+                  <span class="field-label">允许用户白名单（正整数，逗号分隔）</span>
+                  <input id="cfg-ob-allow-users" type="text" class="text-input mono" placeholder="留空表示不放行" />
+                </label>
+              </div>
+            </fieldset>
+
+            <!-- 7. 检测与更新 -->
+            <div class="wizard-fieldset" id="settings-checks-box">
+              <p class="helper-text">打开页面或展开本项不会自动联网。以下操作均为手动触发，副作用已标明：</p>
+              <div class="row-wrap">
+                <button type="button" class="btn-secondary btn-compact" data-probe="直连检查（仅发送最小心跳）">测试直连</button>
+                <button type="button" class="btn-secondary btn-compact" data-probe="Agent 握手检查（不发聊天记录）">测试 Agent</button>
+                <button type="button" class="btn-secondary btn-compact" data-probe="TTS 试听（本机播放合成示例）">试听语音</button>
+                <button type="button" class="btn-secondary btn-compact" data-probe="版本检查（仅读本地清单模拟）">检查更新</button>
+              </div>
+              <p class="helper-text mono" id="wizard-probe-result" role="status">尚未检测</p>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <!-- ==================== TAB 6: 诊断与控制（含插件全生命周期） ==================== -->
+      <section class="tab-pane" id="tab-doctor" role="tabpanel" hidden>
+        <div class="card">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">插件管理</h2>
+              <p class="helper-text">区分 API 1 互动、API 2 形象、API 3 CLI 适配器；技能任务在「任务」页单独管理。</p>
+            </div>
+            <div class="row-wrap">
+              <button type="button" class="btn-secondary btn-compact" id="install-plugin">模拟安装插件</button>
+              <button type="button" class="btn-secondary btn-compact" id="check-plugins">检查本地更新</button>
+            </div>
+          </div>
+          <div id="plugin-list" style="display: flex; flex-direction: column; gap: 8px;"></div>
+          <p class="helper-text" id="plugin-status" role="status"></p>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">系统诊断报告</h2>
+              <p class="helper-text">严格区分 ready / missing / failed，不输出任何密钥。（合成报告）</p>
+            </div>
+            <button type="button" class="btn-secondary btn-compact" id="btn-run-doctor">立即运行诊断</button>
+          </div>
+          <div id="doctor-list" style="display: flex; flex-direction: column; gap: 7px;"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 浮岛输入区（仅在对话页可见；切页不丢草稿） -->
+    <footer id="composer-shell" class="composer-shell">
+      <form id="chat-form" class="composer-card" novalidate>
+        <!-- 发送前透明状态条 -->
+        <div class="composer-top">
+          <div class="composer-guards">
+            <button type="button" id="route-open" class="route-trigger" aria-haspopup="dialog" aria-controls="route-dialog">
+              <span class="route-trigger-dot" aria-hidden="true"></span>
+              <span id="route-open-label">免费 · 均衡 ▾</span>
+            </button>
+            <span class="pill pill--success" id="composer-cost-pill" title="没有账单数据时不显示虚构的今日实付金额">
+              额外 API 上限 ¥0.00
+            </span>
+            <span class="pill" id="composer-privacy-pill">允许已授权云端</span>
+          </div>
+          <div class="composer-ime-row">
+            <button type="button" id="btn-sim-ime" class="btn-ghost btn-xs" aria-pressed="false" title="原型演示开关：开启后模拟中文输入法组词状态，按 Enter 仅上屏不误发">
+              模拟中文组词
+            </button>
+            <span id="ime-status-pill" class="ime-pill" aria-live="polite">IME 就绪</span>
+          </div>
+        </div>
+
+        <label for="chat-input" class="sr-only">对 Mea 说点什么</label>
+        <textarea id="chat-input" class="chat-textarea" rows="2" lang="zh-CN"
+          placeholder="对 Mea 说一句话，或粘贴 3 行 Git 路径试试…（Enter 发送，Shift+Enter 换行，组词期 Enter 仅上屏）"
+          aria-describedby="composer-feedback"></textarea>
+
+        <div class="composer-bottom">
+          <div class="composer-tools">
+            <button type="button" id="btn-paste-git" class="btn-ghost btn-xs">填入 Git 变更示例</button>
+            <select id="chat-motion-select" class="select-input select-motion" aria-label="发送时附带动作">
+              <option value="">不触发动作</option>
+              <option value="Idle:0">Idle:0</option>
+              <option value="Angry:0">Angry:0</option>
+            </select>
+            <span class="composer-hint">附件仅内存传输</span>
+          </div>
+          <div class="composer-submit-group">
+            <button type="button" id="btn-cancel-turn" class="btn-secondary btn-compact" hidden>打断 / 取消</button>
+            <button type="submit" id="btn-send" class="btn-primary btn-compact">发送</button>
+          </div>
+        </div>
+        <span id="composer-feedback" class="composer-feedback" role="alert"></span>
+      </form>
+    </footer>
+  </div>
+
+  <!-- 模型路由弹窗 -->
+  <dialog id="route-dialog" class="app-dialog" aria-labelledby="route-title">
+    <div class="dialog-inner">
+      <div class="row-between">
+        <h2 id="route-title" class="dialog-title">模型路由与费用边界</h2>
+        <button type="button" id="route-close" class="btn-secondary btn-xs">关闭</button>
+      </div>
+      <p class="helper-text" id="route-dialog-last">上次实际回复：尚未发送</p>
+      <div class="guard-toggles">
+        <label class="guard-pill"><input type="checkbox" id="route-free" />免费模式</label>
+        <label class="guard-pill"><input type="checkbox" id="route-local" />仅本地</label>
+      </div>
+      <p class="helper-text" id="route-limit"></p>
+
+      <div class="route-grid" id="route-strategies" role="radiogroup" aria-label="自动选择策略">
+        <label class="route-radio-card"><input type="radio" name="route-strategy" value="fast" /><span><strong>极速</strong><small>优先轻量模型</small></span></label>
+        <label class="route-radio-card"><input type="radio" name="route-strategy" value="balanced" checked /><span><strong>均衡</strong><small>按内容与上下文</small></span></label>
+        <label class="route-radio-card"><input type="radio" name="route-strategy" value="deep" /><span><strong>深度思考</strong><small>优先推理模型</small></span></label>
+        <label class="route-radio-card"><input type="radio" name="route-strategy" value="custom" /><span><strong>自定义</strong><small>按模型池顺序</small></span></label>
+      </div>
+
+      <label class="field-group">
+        <span class="field-label">手动指定模型（受上方费用与仅本地限制）</span>
+        <select id="route-model" class="select-input"><option value="">自动选择</option></select>
+      </label>
+
+      <label class="field-group">
+        <span class="field-label">生效范围</span>
+        <select id="route-scope" class="select-input">
+          <option value="once">仅下一条消息</option>
+          <option value="session">当前会话锁定</option>
+          <option value="default">全局默认</option>
+        </select>
+      </label>
+
+      <p class="helper-text" id="route-message" role="status"></p>
+      <div class="row-between">
+        <button type="button" id="route-edit" class="btn-ghost btn-compact">管理模型池</button>
+        <div class="row-wrap">
+          <button type="button" id="route-reset" class="btn-secondary btn-compact">跟随全局</button>
+          <button type="button" id="route-apply" class="btn-primary btn-compact">应用</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 主动工具提议审批弹窗（路径 B2 · 原型待接入） -->
+  <dialog id="tool-approval-dialog" class="app-dialog" aria-labelledby="tool-approval-title">
+    <div class="dialog-inner">
+      <div class="row-between">
+        <div class="row-wrap">
+          <h2 id="tool-approval-title" class="dialog-title">查看本次工具请求</h2>
+          <span class="pill pill--proto">原型 · 待接入</span>
+        </div>
+        <button type="button" id="tool-approval-close" class="btn-secondary btn-xs">关闭</button>
+      </div>
+
+      <label class="field-group">
+        <span class="field-label">演练分支（仅原型切换）</span>
+        <select id="tool-sim-branch" class="select-input">
+          <option value="ok">正常模拟通过（DeepSeek Harness 回环）</option>
+          <option value="free_block">免费模式拦截（费用未知，禁止绕过）</option>
+          <option value="auth_fail">登录失效拦截（WorkBuddy 需登录）</option>
+          <option value="session_fail">建会话失败 / 超时恢复（Hermes）</option>
+        </select>
+      </label>
+
+      <div class="kv-list" id="tool-approval-kv"></div>
+
+      <div>
+        <span class="field-label">将发出的内容（默认不含聊天记录、附件、凭据）</span>
+        <pre class="code-block" id="tool-approval-payload" style="margin-top: 4px;"></pre>
+      </div>
+
+      <div id="tool-approval-edit-area" hidden>
+        <label class="field-group">
+          <span class="field-label">修改本次发送范围（移除不想发送的行）</span>
+          <textarea id="tool-approval-edit-input" class="text-input mono" rows="3"></textarea>
+        </label>
+      </div>
+
+      <p class="helper-text" id="tool-approval-warning" role="alert"></p>
+
+      <div class="row-between">
+        <button type="button" id="tool-approval-reject" class="btn-danger btn-compact">拒绝（留草稿）</button>
+        <div class="row-wrap">
+          <button type="button" id="tool-approval-edit" class="btn-secondary btn-compact">修改范围</button>
+          <button type="button" id="tool-approval-allow" class="btn-primary btn-compact">仅本次允许</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 通用确认弹窗（重新读取防覆盖 / 另行授权导出目录） -->
+  <dialog id="confirm-dialog" class="app-dialog" aria-labelledby="confirm-title">
+    <div class="dialog-inner">
+      <h2 id="confirm-title" class="dialog-title">确认操作</h2>
+      <p class="helper-text" id="confirm-body" style="color: var(--text-secondary);"></p>
+      <div id="confirm-extra"></div>
+      <div class="row-between" style="justify-content: flex-end;">
+        <button type="button" id="confirm-cancel" class="btn-secondary btn-compact">取消</button>
+        <button type="button" id="confirm-ok" class="btn-primary btn-compact">确认</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="mock-data.js"></script>
+  <script src="prototype.js"></script>
+</body>
+</html>

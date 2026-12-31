@@ -30,6 +30,17 @@ pub struct Live2dMetricsReport {
     pub active_expression: Option<String>,
 }
 
+/// Limit both dimensions with one factor before allocating GL and Win32 buffers.
+/// The requested zoom is retained, so moving to a larger screen restores it.
+pub(crate) fn fit_surface(size: (u32, u32), available: Option<(u32, u32)>) -> (u32, u32) {
+    let (w, h) = size;
+    let (aw, ah) = available.unwrap_or((4096, 4096));
+    let k = (aw.clamp(1, 4096) as f64 / w.max(1) as f64)
+        .min(ah.clamp(1, 4096) as f64 / h.max(1) as f64)
+        .min(1.0);
+    ((w as f64 * k).round().max(1.) as u32, (h as f64 * k).round().max(1.) as u32)
+}
+
 /// Computes an aspect-preserving `(width, height)` from a canvas size and optional CLI overrides.
 pub fn compute_aspect_preserving_size(
     canvas_w: f32,
@@ -236,6 +247,36 @@ impl GazeTracker {
     }
 }
 
+/// Validate required fields before passing a descriptor to the C++ parser.
+/// The appearance importer separately checks the location of every asset.
+#[cfg(any(test, feature = "live2d"))]
+fn valid_descriptor(raw: &[u8]) -> bool {
+    let raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(raw) else {
+        return false;
+    };
+    let path = |v: &serde_json::Value| {
+        v.as_str().is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+    };
+    let refs = &v["FileReferences"];
+    path(&refs["Moc"])
+        && refs["Textures"].as_array().is_some_and(|items| {
+            !items.is_empty() && items.iter().all(path)
+        })
+        && refs.get("Expressions").is_none_or(|items| {
+            items.as_array().is_some_and(|items| {
+                items.iter().all(|item| item["Name"].is_string() && path(&item["File"]))
+            })
+        })
+        && refs.get("Motions").is_none_or(|groups| {
+            groups.as_object().is_some_and(|groups| {
+                groups.values().all(|items| {
+                    items.as_array().is_some_and(|items| items.iter().all(|item| path(&item["File"])))
+                })
+            })
+        })
+}
+
 #[cfg(feature = "live2d")]
 mod runtime {
     use std::ffi::c_void;
@@ -292,6 +333,7 @@ mod runtime {
     type GlClearColorFn = unsafe extern "system" fn(f32, f32, f32, f32);
     type GlClearFn = unsafe extern "system" fn(u32);
     type GlFinishFn = unsafe extern "system" fn();
+    type GlGetErrorFn = unsafe extern "system" fn() -> u32;
     type GlReadPixelsFn = unsafe extern "system" fn(i32, i32, i32, i32, u32, u32, *mut c_void);
 
     struct GlFns {
@@ -314,6 +356,7 @@ mod runtime {
         clear_color: GlClearColorFn,
         clear: GlClearFn,
         finish: GlFinishFn,
+        get_error: GlGetErrorFn,
         read_pixels: GlReadPixelsFn,
     }
 
@@ -326,7 +369,8 @@ mod runtime {
         use windows_sys::Win32::Foundation::{FreeLibrary, HWND, LPARAM, LRESULT, WPARAM};
         use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC, HDC};
         use windows_sys::Win32::Graphics::OpenGL::{
-            wglCreateContext, wglDeleteContext, wglGetProcAddress, wglMakeCurrent,
+            wglCreateContext, wglDeleteContext, wglGetCurrentContext, wglGetCurrentDC,
+            wglGetProcAddress, wglMakeCurrent,
             ChoosePixelFormat, SetPixelFormat, HGLRC, PFD_DOUBLEBUFFER, PFD_DRAW_TO_WINDOW,
             PFD_MAIN_PLANE, PFD_SUPPORT_OPENGL, PFD_TYPE_RGBA, PIXELFORMATDESCRIPTOR,
         };
@@ -492,6 +536,11 @@ mod runtime {
             }
 
             pub fn make_current(&self) -> Result<(), WindowError> {
+                // Rebinding the same WGL pair can flush the driver. Check both
+                // handles, as another renderer may have run on this thread.
+                if unsafe { wglGetCurrentContext() == self.hglrc && wglGetCurrentDC() == self.hdc } {
+                    return Ok(());
+                }
                 if unsafe { wglMakeCurrent(self.hdc, self.hglrc) } == 0 {
                     return Err(WindowError::Platform("wglMakeCurrent failed".to_string()));
                 }
@@ -886,6 +935,7 @@ mod runtime {
                 clear_color: load!("glClearColor", GlClearColorFn),
                 clear: load!("glClear", GlClearFn),
                 finish: load!("glFinish", GlFinishFn),
+                get_error: load!("glGetError", GlGetErrorFn),
                 read_pixels: load!("glReadPixels", GlReadPixelsFn),
             })
         }
@@ -904,6 +954,15 @@ mod runtime {
 
     impl OffscreenFbo {
         fn new(gl: &GlFns, width: u32, height: u32) -> Result<Self, WindowError> {
+            // Bound both driver allocations and the CPU readback/copy buffers.
+            if width == 0
+                || height == 0
+                || width > 16384
+                || height > 16384
+                || u64::from(width) * u64::from(height) > 16 * 1024 * 1024
+            {
+                return Err(WindowError::Platform("invalid Live2D render surface size".into()));
+            }
             let mut color_tex = 0u32;
             let mut depth_stencil_rbo = 0u32;
             let mut fbo = 0u32;
@@ -950,7 +1009,12 @@ mod runtime {
                 );
 
                 let status = (gl.check_framebuffer_status)(GL_FRAMEBUFFER);
-                if status != GL_FRAMEBUFFER_COMPLETE {
+                if status != GL_FRAMEBUFFER_COMPLETE
+                    || fbo == 0
+                    || color_tex == 0
+                    || depth_stencil_rbo == 0
+                    || (gl.get_error)() != 0
+                {
                     (gl.delete_framebuffers)(1, &fbo);
                     (gl.delete_renderbuffers)(1, &depth_stencil_rbo);
                     (gl.delete_textures)(1, &color_tex);
@@ -989,22 +1053,24 @@ mod runtime {
     }
 
     /// Complete offscreen Live2D session owning model, FBO, GL context, and Cubism runtime
-    /// in strict RAII teardown order (`model` -> `fbo` -> `gl_ctx` -> `_runtime`).
+    /// in teardown order: model, FBO, Cubism static renderer, GL context.
     pub struct Live2dSession {
         // IMPORTANT: Do not reorder these 4 fields! Rust drops struct fields top-to-bottom.
         model: Live2dModel,
         fbo: OffscreenFbo,
-        gl_ctx: OffscreenGlContext,
         _runtime: Live2dRuntime,
+        gl_ctx: OffscreenGlContext,
 
         gl: GlFns,
         model_path: PathBuf,
         canvas_pixels: (f32, f32),
+        sizing_extent: (f32, f32),
         target_fps: u32,
         viewport_scale: f32,
         viewport_offset: (f32, f32),
         gl_readback: Vec<u8>,
         frame: PremultipliedFrame,
+        viewport: crate::viewport::Viewport,
         first_frame_bgra: Option<Vec<u8>>,
         gaze: GazeTracker,
         active_motion: Option<String>,
@@ -1015,6 +1081,14 @@ mod runtime {
         max_rgb_exceeding_alpha: u64,
         max_animated_pixel_diff: usize,
         session_started_at: Instant,
+    }
+
+    impl Drop for Live2dSession {
+        fn drop(&mut self) {
+            // Model/FBO deletion and Cubism's final StaticRelease all need
+            // their owning GL context. Its field must be the last to drop.
+            let _ = self.gl_ctx.make_current();
+        }
     }
 
     impl Live2dSession {
@@ -1028,40 +1102,77 @@ mod runtime {
             initial_motion: Option<&str>,
             initial_expression: Option<&str>,
             need_straight_rgba: bool,
+            work_area: Option<(u32, u32)>,
         ) -> Result<Self, WindowError> {
-            // Fast-fail before creating an OpenGL context so missing-model fallback to PNG/WebP
-            // avoids loading the GPU OpenGL driver into the process.
+            // Reject malformed input before creating a context or calling the SDK.
+            use std::io::Read;
+            const MAX_DESCRIPTOR: u64 = 1024 * 1024;
+            let mut bytes = Vec::new();
             if !model_path.is_file() {
-                return Err(WindowError::Platform(format!(
-                    "Live2D model3.json not found: {}",
-                    model_path.display()
-                )));
+                return Err(WindowError::Platform("Live2D model3.json not found".into()));
             }
+            let file = std::fs::File::open(model_path)
+                .map_err(|_| WindowError::Platform("Live2D descriptor unavailable".into()))?;
+            if !file.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_DESCRIPTOR)
+                || file.take(MAX_DESCRIPTOR + 1).read_to_end(&mut bytes).is_err()
+                || bytes.len() > MAX_DESCRIPTOR as usize
+                || !super::valid_descriptor(&bytes)
+            {
+                return Err(WindowError::Platform("invalid Live2D model3.json".into()));
+            }
+            use meapet_config::boot;
+            boot::mark("live2d.descriptor");
             let gl_ctx = OffscreenGlContext::new()?;
             let gl = GlFns::load(&gl_ctx)?;
+            boot::mark("gl.context");
             let runtime = Live2dRuntime::init()
                 .map_err(|e| WindowError::Platform(format!("Live2dRuntime::init: {e}")))?;
             runtime
                 .gl_init()
                 .map_err(|e| WindowError::Platform(format!("Live2dRuntime::gl_init: {e}")))?;
 
-            let mut model = runtime
-                .load_model(model_path)
+            boot::mark("cubism.init");
+            extern "C" fn record(stage: *const std::ffi::c_char) {
+                // The shim passes only fixed, NUL-terminated diagnostic labels.
+                if let Ok(label) = unsafe { std::ffi::CStr::from_ptr(stage) }.to_str() {
+                    meapet_config::boot::mark(label);
+                }
+            }
+            let trace = boot::active();
+            if trace {
+                unsafe { meapet_live2d_sys::ffi::meapet_live2d_set_load_trace(Some(record)) };
+            }
+            let result = runtime.load_model(model_path);
+            if trace {
+                unsafe { meapet_live2d_sys::ffi::meapet_live2d_set_load_trace(None) };
+            }
+            let mut model = result
                 .map_err(|e| WindowError::Platform(format!("Live2dRuntime::load_model: {e}")))?;
+            boot::mark("live2d.loaded");
 
             let (cw, ch) = model
                 .canvas_pixels()
                 .map_err(|e| WindowError::Platform(format!("canvas_pixels: {e}")))?;
-            let (win_w, win_h) = compute_aspect_preserving_size(
-                cw,
-                ch,
+            let [left, bottom, right, top] = model.framing()
+                .map_err(|e| WindowError::Platform(format!("model framing: {e}")))?;
+            // Explicit canvas captures retain their requested aspect. Ordinary
+            // desktop windows don't allocate space for unused canvas margins.
+            let sizing_extent = if explicit_width.is_some() || explicit_height.is_some() {
+                (cw, ch)
+            } else {
+                (right - left, top - bottom)
+            };
+            let (win_w, win_h) = super::fit_surface(compute_aspect_preserving_size(
+                sizing_extent.0,
+                sizing_extent.1,
                 scale,
                 explicit_width,
                 explicit_height,
                 DEFAULT_LIVE2D_LONG_EDGE,
-            );
+            ), work_area);
 
             let fbo = OffscreenFbo::new(&gl, win_w, win_h)?;
+            boot::mark("live2d.target");
             model
                 .resize(win_w, win_h)
                 .map_err(|e| WindowError::Platform(format!("model.resize: {e}")))?;
@@ -1114,17 +1225,19 @@ mod runtime {
             Ok(Self {
                 model,
                 fbo,
-                gl_ctx,
                 _runtime: runtime,
+                gl_ctx,
                 gl,
                 model_path: model_path.to_path_buf(),
                 canvas_pixels: (cw, ch),
+                sizing_extent,
                 target_fps: target_fps.clamp(1, 120),
                 viewport_scale: 1.0,
                 viewport_offset: (0.0, 0.0),
                 gl_readback: vec![0u8; byte_len],
                 frame,
-                first_frame_bgra: None,
+                viewport: crate::viewport::Viewport::new((win_w,win_h), &Default::default()),
+                first_frame_bgra: Some(Vec::new()),
                 gaze: GazeTracker::default(),
                 active_motion,
                 active_expression,
@@ -1137,15 +1250,66 @@ mod runtime {
         }
 
         pub fn dimensions(&self) -> (u32, u32) {
+            (self.frame().width, self.frame().height)
+        }
+
+        pub(crate) fn full_size(&self) -> (u32, u32) {
             (self.fbo.width, self.fbo.height)
+        }
+
+        /// Full-frame comparison is only for the animation smoke report.
+        pub(crate) fn collect_animation_diff(&mut self, enabled: bool) {
+            self.first_frame_bgra = enabled.then(Vec::new);
+        }
+
+        pub(crate) fn layout(&self) -> crate::viewport::Layout {
+            self.viewport.layout
+        }
+
+        pub(crate) fn preview(&self) -> Result<String, String> {
+            crate::viewport::preview(&self.frame)
+        }
+
+        pub(crate) fn configure_surface(
+            &mut self,
+            full_size: (u32, u32),
+            viewport: &meapet_config::Live2dViewport,
+        ) -> Result<(), WindowError> {
+            let (w, h) = full_size;
+            if self.full_size() != full_size {
+                self.gl_ctx.make_current()?;
+                // Allocate the replacement first. Keep the model, motion and
+                // GL context alive across resizes, including while hidden.
+                let next = OffscreenFbo::new(&self.gl, w, h)?;
+                self.model.resize(w, h)
+                    .map_err(|e| WindowError::Platform(format!("model.resize: {e}")))?;
+                self.fbo = next;
+                let len = w as usize * h as usize * 4;
+                self.gl_readback.resize(len, 0);
+                self.frame.width = w;
+                self.frame.height = h;
+                self.frame.premul_bgra.resize(len, 0);
+                if !self.frame.straight_rgba.is_empty() {
+                    self.frame.straight_rgba.resize(len, 0);
+                }
+                if let Some(baseline) = &mut self.first_frame_bgra {
+                    baseline.clear();
+                }
+            }
+            self.viewport = crate::viewport::Viewport::new(full_size, viewport);
+            Ok(())
         }
 
         pub fn canvas_pixels(&self) -> (f32, f32) {
             self.canvas_pixels
         }
 
+        pub(crate) fn sizing_extent(&self) -> (f32, f32) {
+            self.sizing_extent
+        }
+
         pub fn frame(&self) -> &PremultipliedFrame {
-            &self.frame
+            self.viewport.visible(&self.frame)
         }
 
         pub fn frames_rendered(&self) -> u64 {
@@ -1264,12 +1428,24 @@ mod runtime {
                 (self.gl.viewport)(vx, vy, vw, vh);
             }
 
+            if self.frames_rendered == 0 {
+                meapet_config::boot::mark("draw.begin");
+            }
             self.model
                 .update_and_draw(dt_secs)
                 .map_err(|e| WindowError::Platform(format!("update_and_draw: {e}")))?;
+            if self.frames_rendered == 0 {
+                meapet_config::boot::mark("draw.submit");
+            }
 
             unsafe {
-                (self.gl.finish)();
+                // Client-memory readback already waits for this frame. Keep
+                // an occasional full drain on WGL: eliminating it entirely
+                // retained extra driver memory in the idle measurements.
+                // Only rendered frames count; this never wakes a hidden pet.
+                if !cfg!(windows) || self.frames_rendered % u64::from(self.target_fps.max(1)) == 0 {
+                    (self.gl.finish)();
+                }
                 (self.gl.read_pixels)(
                     0,
                     0,
@@ -1279,8 +1455,18 @@ mod runtime {
                     GL_UNSIGNED_BYTE,
                     self.gl_readback.as_mut_ptr().cast::<c_void>(),
                 );
+                // Never publish an old or partially read frame on driver failure.
+                let error = (self.gl.get_error)();
+                if error != 0 {
+                    return Err(WindowError::Platform(format!(
+                        "Live2D render/readback failed (OpenGL 0x{error:X})"
+                    )));
+                }
             }
 
+            if self.frames_rendered == 0 {
+                meapet_config::boot::mark("draw.readback");
+            }
             let straight_opt = if self.frame.straight_rgba.is_empty() {
                 None
             } else {
@@ -1295,13 +1481,16 @@ mod runtime {
             );
             self.max_rgb_exceeding_alpha = self.max_rgb_exceeding_alpha.max(violations);
 
-            if let Some(ref baseline) = self.first_frame_bgra {
-                let diff = count_differing_pixels(baseline, &self.frame.premul_bgra, 2);
-                self.max_animated_pixel_diff = self.max_animated_pixel_diff.max(diff);
-            } else {
-                self.first_frame_bgra = Some(self.frame.premul_bgra.clone());
+            if let Some(baseline) = &mut self.first_frame_bgra {
+                if baseline.is_empty() {
+                    baseline.extend_from_slice(&self.frame.premul_bgra);
+                } else {
+                    let diff = count_differing_pixels(baseline, &self.frame.premul_bgra, 2);
+                    self.max_animated_pixel_diff = self.max_animated_pixel_diff.max(diff);
+                }
             }
 
+            self.viewport.update(&self.frame);
             self.frames_rendered += 1;
             self.total_render_ms += tick_start.elapsed().as_secs_f64() * 1000.0;
             Ok(())
@@ -1346,6 +1535,31 @@ pub use runtime::Live2dSession;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fit_surface_uses_one_scale_on_portrait_landscape_and_small_displays() {
+        assert_eq!(fit_surface((1200,2400),Some((1366,720))), (360,720));
+        assert_eq!(fit_surface((2400,1200),Some((800,1080))), (800,400));
+        assert_eq!(fit_surface((180,300),Some((1366,720))), (180,300));
+        assert_eq!(fit_surface((u32::MAX,1),None), (4096,1));
+        assert_eq!(fit_surface((1000,1000),Some((390,730))), (390,390));
+        assert_eq!(fit_surface((1,2000),Some((200,40))), (1,40));
+    }
+
+    #[test]
+    fn descriptor_rejects_incomplete_foreign_data_before_native_load() {
+        let valid = br#"{"FileReferences":{"Moc":"a.moc3","Textures":["a.png"]}}"#;
+        assert!(valid_descriptor(valid));
+        assert!(valid_descriptor(&[b"\xef\xbb\xbf".as_slice(), valid.as_slice()].concat()));
+        for invalid in [
+            "{", "{}", r#"{"FileReferences":{"Moc":"x","Textures":[]}}"#,
+            r#"{"FileReferences":{"Moc":"x","Textures":[null]}}"#,
+            r#"{"FileReferences":{"Moc":"x","Textures":["a.png"],"Motions":{"Idle":[{}]}}}"#,
+            r#"{"FileReferences":{"Moc":"x\u0000","Textures":["a.png"]}}"#,
+        ] {
+            assert!(!valid_descriptor(invalid.as_bytes()));
+        }
+    }
 
     #[test]
     fn aspect_preserving_size_matches_5000x7000_canvas_ratio() {

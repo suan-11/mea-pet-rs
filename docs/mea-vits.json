@@ -1,0 +1,16 @@
+{
+  "mea-vits/cmudict.rep": "a89a031728feb600a5f2f2c566f66d7e01c7efb7640ff307b9e3c28b82c8d4a9",
+  "mea-vits/lexicon-ipa.txt": "abbf9cff3a18b85e68efb162c8f7374d75df0d6bf4a009b975610ee7d872f98f",
+  "mea-vits/lexicon.txt": "e2685f0850d052e642a4d03163015d9cd41901e8110616349a8e75f600e9fcae",
+  "mea-vits/model.onnx": "dc42ca6d5cea4c553ac30c4439b8c3a276f1383720b32d4f2a5d956ddaa2b869",
+  "mea-vits/speakers.txt": "fdf1a6cd1dba7749fc60f469773baa4570a7df480f481d2a022b6f8da17c6706",
+  "mea-vits/tokens.txt": "4a9a69f643e017596e8921a2d4be6da4dc1df1469da115c3b4b3fa18105fc3be",
+  "gpt-sovits/g2p_ja/char_def.bin": "cd3dbb6fa448906590c2e5ef2600378e4bd074c4d1d6fc5c049d4fd8c2d2d556",
+  "gpt-sovits/g2p_ja/dict.da": "26f14fe3affdb0966e1696ae6cd4b7faac91bf85b7ca57a5d8cdc045da58d043",
+  "gpt-sovits/g2p_ja/dict.vals": "7fb308e1909be247779be0a4c81070416635c4ff0ab266d48a5e964baffd345f",
+  "gpt-sovits/g2p_ja/dict.words": "7ef63438285a3dd50299aa826f3d62d9657a907184e055a179af3e00eae820aa",
+  "gpt-sovits/g2p_ja/dict.wordsidx": "67b30a728ab8816def37d9e2775d99dc98bf8eaa6f74a821dd3ee2fd009e8b61",
+  "gpt-sovits/g2p_ja/matrix.mtx": "a64b58ac89b2ca21f3ae6c56ca772f8d4488cc636f47b821b4cca9c0c67c95d2",
+  "gpt-sovits/g2p_ja/metadata.json": "8fa56e3d131c9d7cabc3633bb7c2add979469a1e22be90ecd714e81df20a5dd4",
+  "gpt-sovits/g2p_ja/unk.bin": "1ff6b44ab3145cd8ac731b9cb0500804feae5fa257aee8bc78a65a8dc80bb454"
+}

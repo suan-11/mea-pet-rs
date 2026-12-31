@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MeaPet v2 · 离线设计评审台（与产品界面分离）</title>
+  <style>
+    :root {
+      --bg: #111215;
+      --bar: #181A1F;
+      --chip: #22252D;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #F0F1F5;
+      --muted: #989CA8;
+      --accent: #E58AA6;
+      --on-accent: #1C0A11;
+      font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.5; }
+    .wb-bar {
+      position: sticky; top: 0; z-index: 10;
+      background: var(--bar);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 18px;
+      display: flex; flex-direction: column; gap: 9px;
+    }
+    .wb-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .wb-head h1 { margin: 0; font-size: 15px; font-weight: 600; }
+    .wb-head a { color: var(--accent); text-decoration: none; font-size: 12px; }
+    .wb-head a:hover { text-decoration: underline; }
+    .wb-sub { font-size: 12px; color: var(--muted); }
+    .wb-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+    .grp { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .grp-label { font-size: 11px; color: var(--muted); margin-right: 4px; }
+    .wb-btn {
+      padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--chip); color: var(--text); font: inherit; font-size: 12px; cursor: pointer;
+    }
+    .wb-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+    .stage { padding: 20px; display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; align-items: flex-start; }
+    .frame-box { display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
+    .frame-cap { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; gap: 10px; }
+    .frame-resizable {
+      resize: both;
+      overflow: hidden;
+      min-width: 360px;
+      min-height: 460px;
+      max-width: calc(100vw - 40px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      background: #FAF9F6;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+    }
+    iframe { border: none; width: 100%; height: 100%; display: block; }
+    .footer-info { max-width: 1120px; margin: 0 auto 40px; padding: 0 18px; display: flex; flex-direction: column; gap: 16px; }
+    .doc-link { display: inline-flex; gap: 8px; align-items: center; padding: 10px 14px; border-radius: 10px; background: var(--bar); border: 1px solid var(--border); color: var(--text); text-decoration: none; width: fit-content; }
+    .doc-link span { color: var(--accent); }
+    .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .gallery figure { margin: 0; background: var(--bar); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .gallery img { width: 100%; height: auto; display: block; }
+    .gallery figcaption { padding: 8px 10px; font-size: 11px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header class="wb-bar">
+    <div class="wb-head">
+      <div>
+        <h1>MeaPet v2 · 离线设计评审台</h1>
+        <span class="wb-sub">此处仅用于评审控制；下方窗口内嵌的 app.html 为纯净产品界面，不含任何演示或调试按钮。</span>
+      </div>
+      <a href="app.html" target="_blank">单独打开纯净 app.html ↗</a>
+    </div>
+
+    <div class="wb-row">
+      <div class="grp">
+        <span class="grp-label">视口</span>
+        <button class="wb-btn" data-view="640" aria-pressed="true">640×840 默认</button>
+        <button class="wb-btn" data-view="960" aria-pressed="false">960×640 横屏</button>
+        <button class="wb-btn" data-view="460" aria-pressed="false">460×580 最小</button>
+        <button class="wb-btn" data-view="420" aria-pressed="false">420px 窄屏</button>
+        <button class="wb-btn" data-view="both" aria-pressed="false">明暗对照</button>
+      </div>
+      <div class="grp">
+        <span class="grp-label">主题</span>
+        <button class="wb-btn" data-theme="light" aria-pressed="true">浅色 · 晨纸</button>
+        <button class="wb-btn" data-theme="dark" aria-pressed="false">深色 · 夜墨</button>
+      </div>
+      <div class="grp">
+        <span class="grp-label">字号</span>
+        <button class="wb-btn" id="btn-scale" aria-pressed="false">125% 字号</button>
+        <button class="wb-btn" id="btn-motion" aria-pressed="false">减少动效</button>
+      </div>
+    </div>
+
+    <div class="wb-row">
+      <span class="grp-label">注入状态</span>
+      <button class="wb-btn" data-scenario="empty" aria-pressed="true">空白首页</button>
+      <button class="wb-btn" data-scenario="conversation" aria-pressed="false">多轮对话</button>
+      <button class="wb-btn" data-scenario="bubbles" aria-pressed="false">气泡细节对照</button>
+      <button class="wb-btn" data-scenario="router" aria-pressed="false">模型选择器</button>
+      <button class="wb-btn" data-scenario="tool_auth" aria-pressed="false">工具授权</button>
+      <button class="wb-btn" data-scenario="tool_login" aria-pressed="false">需登录拦截</button>
+      <button class="wb-btn" data-scenario="tool_free_block" aria-pressed="false">免费模式拦截</button>
+      <button class="wb-btn" data-scenario="task_running" aria-pressed="false">任务进行中</button>
+      <button class="wb-btn" data-scenario="skill_install" aria-pressed="false">技能生成与安装</button>
+      <button class="wb-btn" data-scenario="settings_closed" aria-pressed="false">设置 7 大类</button>
+      <button class="wb-btn" data-scenario="settings_models" aria-pressed="false">设置 · 高级展开</button>
+      <button class="wb-btn" data-scenario="settings_search" aria-pressed="false">搜索直达高级项</button>
+      <button class="wb-btn" data-scenario="settings_error" aria-pressed="false">保存报错定位</button>
+      <button class="wb-btn" data-scenario="growth" aria-pressed="false">养成</button>
+      <button class="wb-btn" data-scenario="memory" aria-pressed="false">记忆</button>
+      <button class="wb-btn" data-scenario="doctor" aria-pressed="false">诊断与插件</button>
+    </div>
+  </header>
+
+  <main class="stage" id="stage"></main>
+
+  <section class="footer-info">
+    <a class="doc-link" href="DESIGN_V2.md">阅读第二轮设计说明 <span>DESIGN_V2.md →</span></a>
+
+    <div class="gallery">
+      <figure><a href="previews/home-light-640.png"><img src="previews/home-light-640.png" alt="聊天首页 浅色" /></a><figcaption>聊天首页 · 浅色 640×840</figcaption></figure>
+      <figure><a href="previews/landscape-bubbles-light.png"><img src="previews/landscape-bubbles-light.png" alt="横屏侧栏与气泡 浅色" /></a><figcaption>横屏侧栏与气泡 · 浅色 960×640</figcaption></figure>
+      <figure><a href="previews/landscape-settings-dark.png"><img src="previews/landscape-settings-dark.png" alt="横屏侧栏与设置 深色" /></a><figcaption>横屏侧栏与设置 · 深色 960×640</figcaption></figure>
+      <figure><a href="previews/home-dark-640.png"><img src="previews/home-dark-640.png" alt="聊天首页 深色" /></a><figcaption>聊天首页 · 深色 640×840</figcaption></figure>
+      <figure><a href="previews/conv-light-640.png"><img src="previews/conv-light-640.png" alt="聊天气泡 浅色" /></a><figcaption>聊天气泡与连续分组 · 浅色 640×840</figcaption></figure>
+      <figure><a href="previews/bubbles-dark-640.png"><img src="previews/bubbles-dark-640.png" alt="聊天气泡 深色" /></a><figcaption>气泡细节与思考态 · 深色 640×840</figcaption></figure>
+      <figure><a href="previews/router-dark-640.png"><img src="previews/router-dark-640.png" alt="模型选择器 深色" /></a><figcaption>模型选择器 · 深色</figcaption></figure>
+      <figure><a href="previews/tool-auth-light-640.png"><img src="previews/tool-auth-light-640.png" alt="工具授权 浅色" /></a><figcaption>对话内工具授权 · 浅色</figcaption></figure>
+      <figure><a href="previews/skill-dark-640.png"><img src="previews/skill-dark-640.png" alt="技能安装询问 深色" /></a><figcaption>技能沉淀与安装 · 深色</figcaption></figure>
+      <figure><a href="previews/tasks-light-640.png"><img src="previews/tasks-light-640.png" alt="任务进行中 浅色" /></a><figcaption>任务进行中 · 浅色</figcaption></figure>
+      <figure><a href="previews/settings-light-640.png"><img src="previews/settings-light-640.png" alt="设置七大类 浅色" /></a><figcaption>设置七大类 · 浅色</figcaption></figure>
+      <figure><a href="previews/settings-adv-dark-640.png"><img src="previews/settings-adv-dark-640.png" alt="设置高级展开 深色" /></a><figcaption>设置 · 常用 + 高级折叠 · 深色</figcaption></figure>
+      <figure><a href="previews/growth-light-640.png"><img src="previews/growth-light-640.png" alt="养成页面 浅色" /></a><figcaption>养成（去仪表盘感）· 浅色</figcaption></figure>
+      <figure><a href="previews/memory-dark-640.png"><img src="previews/memory-dark-640.png" alt="记忆页面 深色" /></a><figcaption>记忆列表 · 深色</figcaption></figure>
+      <figure><a href="previews/narrow-420-125.png"><img src="previews/narrow-420-125.png" alt="420px 125% 字号验证" /></a><figcaption>420px 窄屏 + 125% 字号</figcaption></figure>
+    </div>
+  </section>
+
+  <script>
+    (function () {
+      "use strict";
+      var cfg = { view: "640", theme: "light", scale: 1, reducedMotion: false, scenario: "empty" };
+      var stage = document.getElementById("stage");
+
+      function makeUrl(theme) {
+        return "app.html?theme=" + theme + "&scale=" + cfg.scale
+          + "&reducedMotion=" + (cfg.reducedMotion ? "1" : "0") + "&scenario=" + cfg.scenario;
+      }
+
+      function frame(w, h, theme, label) {
+        var box = document.createElement("div");
+        box.className = "frame-box";
+        var cap = document.createElement("div");
+        cap.className = "frame-cap";
+        var l = document.createElement("span"); l.textContent = label + "（右下角可拖拽拉伸窗口）";
+        var r = document.createElement("span"); r.textContent = w + "×" + h;
+        cap.append(l, r);
+        var holder = document.createElement("div");
+        holder.className = "frame-resizable";
+        holder.style.width = w + "px";
+        holder.style.height = h + "px";
+        var f = document.createElement("iframe");
+        f.dataset.theme = theme;
+        f.title = label;
+        f.src = makeUrl(theme);
+        holder.appendChild(f);
+        if (window.ResizeObserver) {
+          var ro = new ResizeObserver(function () {
+            var rect = holder.getBoundingClientRect();
+            r.textContent = Math.round(rect.width) + "×" + Math.round(rect.height);
+          });
+          ro.observe(holder);
+        }
+        box.append(cap, holder);
+        return box;
+      }
+
+      function render(reload) {
+        if (!reload) {
+          stage.querySelectorAll("iframe").forEach(function (f) {
+            if (f.contentWindow) {
+              f.contentWindow.postMessage({
+                source: "meapet-v2-workbench",
+                theme: f.dataset.theme || cfg.theme,
+                scale: cfg.scale,
+                reducedMotion: cfg.reducedMotion,
+                scenario: cfg.scenario
+              }, "*");
+            }
+          });
+          return;
+        }
+        while (stage.firstChild) stage.removeChild(stage.firstChild);
+        if (cfg.view === "both") {
+          stage.append(frame(460, 740, "light", "浅色 · 晨纸"), frame(460, 740, "dark", "深色 · 夜墨"));
+        } else {
+          var size = cfg.view === "960" ? [960, 640, "横屏侧栏"]
+            : cfg.view === "460" ? [460, 580, "最小窗口"]
+            : cfg.view === "420" ? [420, 720, "窄屏测试"]
+            : [640, 840, "默认窗口"];
+          stage.appendChild(frame(size[0], size[1], cfg.theme, size[2] + " · " + (cfg.theme === "light" ? "浅色" : "深色")));
+        }
+      }
+
+      document.querySelectorAll("[data-view]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          cfg.view = b.dataset.view;
+          document.querySelectorAll("[data-view]").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+          render(true);
+        });
+      });
+      document.querySelectorAll("[data-theme]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          cfg.theme = b.dataset.theme;
+          document.querySelectorAll("[data-theme]").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+          if (cfg.view !== "both") {
+            stage.querySelectorAll("iframe").forEach(function (f) { f.dataset.theme = cfg.theme; });
+            render(false);
+          }
+        });
+      });
+      document.querySelectorAll("[data-scenario]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          cfg.scenario = b.dataset.scenario;
+          document.querySelectorAll("[data-scenario]").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+          render(false);
+        });
+      });
+      document.getElementById("btn-scale").addEventListener("click", function () {
+        cfg.scale = cfg.scale === 1 ? 1.25 : 1;
+        this.setAttribute("aria-pressed", String(cfg.scale === 1.25));
+        render(false);
+      });
+      document.getElementById("btn-motion").addEventListener("click", function () {
+        cfg.reducedMotion = !cfg.reducedMotion;
+        this.setAttribute("aria-pressed", String(cfg.reducedMotion));
+        render(false);
+      });
+
+      render(true);
+    })();
+  </script>
+</body>
+</html>

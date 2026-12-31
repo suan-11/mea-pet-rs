@@ -123,16 +123,20 @@ struct RotationState {
 
 impl TranslationService {
     pub fn new(cfg: &TranslationRouterConfig) -> Self {
-        let providers: Vec<String> = cfg
+        let mut providers: Vec<String> = cfg
             .providers
             .iter()
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty())
             .collect();
         let client = reqwest::Client::builder()
+            .no_proxy().redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(TRANSLATE_TIMEOUT_SECS))
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .unwrap_or_else(|_| {
+                providers.clear();
+                reqwest::Client::new()
+            });
         Self {
             providers,
             max_attempts: cfg.max_attempts.clamp(1, 3),

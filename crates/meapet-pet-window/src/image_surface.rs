@@ -121,10 +121,15 @@ impl PremultipliedFrame {
             path: path.display().to_string(),
             source,
         })?;
-        let reader = reader.with_guessed_format().map_err(|source| SurfaceError::Io {
+        let mut reader = reader.with_guessed_format().map_err(|source| SurfaceError::Io {
             path: path.display().to_string(),
             source,
         })?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(8192);
+        limits.max_image_height = Some(8192);
+        limits.max_alloc = Some(128 * 1024 * 1024);
+        reader.limits(limits);
         let dynamic = reader.decode().map_err(|err| SurfaceError::Decode {
             path: path.display().to_string(),
             message: err.to_string(),
@@ -210,6 +215,10 @@ impl PremultipliedFrame {
             (None, None) => (src_w, src_h),
         };
 
+        // Bound the target before allocating the three presentation buffers.
+        if dst_w > 8192 || dst_h > 8192 || u64::from(dst_w) * u64::from(dst_h) > 16 * 1024 * 1024 {
+            return Err(SurfaceError::InvalidDimensions { width: dst_w, height: dst_h });
+        }
         if dst_w == src_w && dst_h == src_h {
             Self::from_straight_rgba(rgba.into_raw(), src_w, src_h)
         } else {

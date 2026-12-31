@@ -1,3 +1,7 @@
+#[cfg(feature = "cubism")]
+#[path = "build/deferred_blends.rs"]
+mod deferred_blends;
+
 #[cfg(not(feature = "cubism"))]
 fn main() {
     println!("cargo:rerun-if-env-changed=MEAPET_CUBISM_SDK_DIR");
@@ -95,8 +99,19 @@ fn main() {
         fw_build.flag("-std=c++14");
     }
 
+    let gl = framework_src.join("Rendering/OpenGL");
+    let generated = if target_os == "windows" {
+        fw_build.include(&gl);
+        deferred_blends::generate(&gl, &out_dir)
+    } else {
+        Vec::new()
+    };
     for src in &framework_sources {
-        fw_build.file(src);
+        if let Some((_, file)) = generated.iter().find(|(name, _)| *src == gl.join(name)) {
+            fw_build.file(file);
+        } else {
+            fw_build.file(src);
+        }
     }
     fw_build.compile("cubism_framework");
 

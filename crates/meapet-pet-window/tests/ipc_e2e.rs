@@ -100,6 +100,7 @@ fn live_pet_window_ipc_roundtrip_chinese_utf8_and_sub_10ms_latency() {
         let chat_reply = client
             .send_command_and_wait_reply(
                 PanelCommand::SubmitChat {
+                    route: None,
                     text: chinese_msg.clone(),
                     motion_group: Some("Idle".to_string()),
                     motion_index: Some(0),

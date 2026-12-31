@@ -1,0 +1,34 @@
+{
+  "skill": 1,
+  "id": "trim-text",
+  "version": "1.0.0",
+  "name": "清理首尾空白",
+  "description": "去掉文本开头和结尾的空格及换行。",
+  "aliases": [
+    "去空格",
+    "清理文本"
+  ],
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "steps": [
+      {
+        "id": "s1",
+        "op": "text.trim.v1",
+        "from": [
+          "input"
+        ]
+      }
+    ]
+  },
+  "tests": [
+    {
+      "input": "  米娅  ",
+      "expect": "米娅"
+    }
+  ]
+}

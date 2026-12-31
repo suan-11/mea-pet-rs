@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Upper bound on raw streamed characters to protect memory against runaway backends.
-pub const MAX_RAW_CHARS: usize = 400_000;
+pub const MAX_RAW_CHARS: usize = 4_000_000;
 const BOUNDARY_WINDOW_BYTES: usize = 64;
 
 fn re_segment_start() -> &'static Regex {
@@ -376,6 +376,7 @@ pub struct MeaPetOutputStreamParser {
     raw: String,
     raw_chars: usize,
     started_count: usize,
+    plain_bytes: usize,
     completed_count: usize,
     display_byte_lens: HashMap<usize, usize>,
     done_emitted: bool,
@@ -445,6 +446,23 @@ impl MeaPetOutputStreamParser {
             }
         }
         self.last_scan_byte = self.raw.len();
+
+        // A provider may answer in ordinary text instead of the structured
+        // format. Preview only visible prose; never stream a partial protocol,
+        // legacy mood/TTS header, tool payload, or metadata after a tag.
+        if self.starts.is_empty() {
+            let raw = self.raw.trim_start();
+            let visible = raw.split('<').next().unwrap_or_default();
+            if !raw.starts_with(['[','{']) && visible.len() > self.plain_bytes {
+                if self.plain_bytes == 0 {
+                    events.push(StreamParseEvent::SegmentStarted { index: 0 });
+                }
+                events.push(StreamParseEvent::SegmentTextDelta {
+                    index: 0, delta: visible[self.plain_bytes..].to_owned(),
+                });
+                self.plain_bytes = visible.len();
+            }
+        }
 
         while self.started_count < self.starts.len() {
             events.push(StreamParseEvent::SegmentStarted {
@@ -561,6 +579,18 @@ mod tests {
         assert!(final_res.done);
         assert!(!final_res.requires_repair(true));
         assert_eq!(final_res.segments.len(), 2);
+    }
+
+    #[test]
+    fn plain_text_streams_before_closing_without_metadata() {
+        let mut parser=MeaPetOutputStreamParser::new();
+        let mut text=String::new();
+        for (piece, visible) in [("  慢","慢"),("慢说","慢慢说"),("<TT","慢慢说"),("S>{}</TTS>","慢慢说")] {
+            for event in parser.feed(piece).unwrap() {
+                if let StreamParseEvent::SegmentTextDelta{index:0,delta}=event {text.push_str(&delta);}
+            }
+            assert_eq!(text,visible);
+        }
     }
 
     #[test]

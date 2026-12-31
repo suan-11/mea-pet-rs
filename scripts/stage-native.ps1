@@ -1,8 +1,14 @@
 # Copy already converted local assets into the portable runtime. No model downloads on launch.
-param([string]$OutputDir = (Join-Path $PSScriptRoot '..\target\debug'))
+param(
+    [string]$OutputDir,
+    [ValidateSet('debug','release')][string]$Profile = 'debug'
+)
 $ErrorActionPreference = 'Stop'
+if (!$OutputDir) { $OutputDir = Join-Path $PSScriptRoot "..\target\$Profile" }
 $workspace = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $cache = Join-Path $workspace '.dev'
+& "$PSScriptRoot\stage-cli.ps1" -OutputDir $OutputDir
+& "$PSScriptRoot\stage-examples.ps1" -OutputDir $OutputDir
 $legacy = Join-Path $workspace 'mea-pet-public'
 function Copy-LocalAsset([string]$Source, [string]$Relative) {
     if (!(Test-Path -LiteralPath $Source -PathType Leaf)) { return }
@@ -16,30 +22,34 @@ function Copy-LocalAsset([string]$Source, [string]$Relative) {
     Copy-Item -LiteralPath $Source -Destination $dest
 }
 $sherpa = Join-Path $cache 'sherpa-onnx-v2.0.1-win-x64-shared-MD-Release\lib'
-$sdk = if ($env:MEAPET_CUBISM_SDK_DIR) { $env:MEAPET_CUBISM_SDK_DIR } else { "$cache\CubismSdkForNative-5-r.6" }
-if (Test-Path "$sdk\Core\dll\windows\x86_64\Live2DCubismCore.dll") {
-    Copy-LocalAsset "$sdk\Core\dll\windows\x86_64\Live2DCubismCore.dll" 'Live2DCubismCore.dll'
-    Copy-LocalAsset "$sdk\LICENSE.md" 'licenses\Cubism-LICENSE.md'
-    Copy-LocalAsset "$sdk\NOTICE.md" 'licenses\Cubism-NOTICE.md'
-    foreach ($dll in 'libstdc++-6.dll','libgcc_s_seh-1.dll','libwinpthread-1.dll') {
-        Copy-LocalAsset "$cache\mingw64\bin\$dll" $dll
-    }
-    $model = "$legacy\live2d\model\mea_live2d"
-    if (Test-Path -LiteralPath $model) {
-        Get-ChildItem $model -File -Recurse | Where-Object Extension -in '.json','.moc3','.png' | ForEach-Object {
-            Copy-LocalAsset $_.FullName ("live2d\model\mea_live2d\" + $_.FullName.Substring($model.Length+1))
-        }
-    }
-}
+# No character art, external renderer or SDK is included in a standard build.
 foreach ($file in 'onnxruntime.dll','onnxruntime_providers_shared.dll','sherpa-onnx-c-api.dll') {
     Copy-LocalAsset "$sherpa\$file" "sherpa-onnx\$file"
 }
 foreach ($file in 'model.onnx','tokens.txt','lexicon.txt','speakers.txt') {
     Copy-LocalAsset "$cache\mea-onnx\$file" "models\mea-vits\$file"
 }
-if (Test-Path "$legacy\sprites") {
-    Get-ChildItem "$legacy\sprites" -File | Where-Object Extension -in '.png','.webp' | ForEach-Object {
-        Copy-LocalAsset $_.FullName "sprites\$($_.Name)"
+# Sherpa's Chinese VITS adapter takes a lexicon, even when the model also
+# knows Japanese and English phones. Give each non-blank symbol a private
+# codepoint in a separate lexicon. Preserve the original files byte for byte.
+$mea = Join-Path $OutputDir 'models\mea-vits'
+if ((Test-Path "$mea\tokens.txt") -and (Test-Path "$mea\lexicon.txt")) {
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    $rows = foreach ($line in [IO.File]::ReadAllLines("$mea\tokens.txt")) {
+        if ($line -match '^(\S) ([0-9]+)$') {
+            $symbol = $Matches[1]
+            $id = [int]$Matches[2]
+            if ($id -ge 1 -and $id -le 66) { "$([char](0xe000 + $id)) $symbol" }
+        }
+    }
+    if ($rows.Count -ne 66) { throw 'Unexpected Mea VITS token alphabet' }
+    $lexicon = [IO.File]::ReadAllText("$mea\lexicon.txt").TrimEnd()
+    [IO.File]::WriteAllText("$mea\lexicon-ipa.txt", $lexicon + [char]10 + ($rows -join [char]10) + [char]10, $utf8)
+    Copy-LocalAsset "$cache\gsv-upstream\GPT_SoVITS\text\cmudict.rep" 'models\mea-vits\cmudict.rep'
+}
+if (Test-Path "$cache\naist-jdic") {
+    Get-ChildItem "$cache\naist-jdic" -File | ForEach-Object {
+        Copy-LocalAsset $_.FullName "models\gpt-sovits\g2p_ja\$($_.Name)"
     }
 }
 foreach ($zone in 'upper','lower_left','lower_right') {
@@ -66,9 +76,9 @@ if (Test-Path "$cache\zipformer-zh-en\tokens.txt") {
         Copy-LocalAsset $_.FullName "models\voice_asr\$($_.Name)"
     }
 }
-$worker = "$cache\gsv-rs\target\debug\examples\gpt_sovits_demo.exe"
+$worker = "$cache\gsv-rs\target\$Profile\meapet-gsv.exe"
 if (Test-Path -LiteralPath $worker) {
-    Copy-LocalAsset $worker 'gpt-sovits\gpt_sovits_demo.exe'
+    Copy-LocalAsset $worker 'gpt-sovits\meapet-gsv.exe'
     Copy-LocalAsset "$cache\gsv-rs\LICENSE" 'gpt-sovits\LICENSE'
     Copy-LocalAsset "$sherpa\onnxruntime.dll" 'gpt-sovits\onnxruntime.dll'
     foreach ($dll in 'libstdc++-6.dll','libgcc_s_seh-1.dll','libwinpthread-1.dll') {
@@ -81,12 +91,20 @@ if (Test-Path -LiteralPath $worker) {
             }
         }
     }
-    if (Test-Path "$cache\naist-jdic") {
-        Get-ChildItem "$cache\naist-jdic" -File | ForEach-Object {
-            Copy-LocalAsset $_.FullName "models\gpt-sovits\g2p_ja\$($_.Name)"
+    $frontend = "$cache\V2Pro-mobile"
+    $checks = Get-Content -Raw -LiteralPath "$PSScriptRoot\..\docs\gsv-zh.json" | ConvertFrom-Json
+    foreach ($entry in $checks.PSObject.Properties) {
+        $file = $entry.Name
+        $source = "$cache\gsv-zh\$file"
+        if (!(Test-Path -LiteralPath $source -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $source).Hash -ne $entry.Value) {
+            throw "Missing or invalid Mandarin GPT-SoVITS asset: $file"
+        }
+        Copy-LocalAsset $source "models\gsv-zh\$file"
+        if ((Get-FileHash -LiteralPath "$OutputDir\models\gsv-zh\$file").Hash -ne $entry.Value) {
+            throw "Staged Mandarin asset mismatch: $file"
         }
     }
-    $frontend = "$cache\V2Pro-mobile"
     $graphs = "$cache\onnx\mea-v2pro"
     if (Test-Path "$graphs\mea-weights.json") {
         $manifest = Get-Content -Raw "$graphs\mea-weights.json" | ConvertFrom-Json

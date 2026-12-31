@@ -163,6 +163,17 @@ mod imp {
             Ok(Self(ptr))
         }
 
+        pub(crate) fn framing(&self) -> Result<[f32; 4], Live2dError> {
+            let mut bounds = [0.0; 4];
+            let rc = unsafe { ffi::meapet_live2d_get_framing(self.0, bounds.as_mut_ptr()) };
+            if rc != 0 || !bounds.iter().all(|v| v.is_finite())
+                || bounds[2] <= bounds[0] || bounds[3] <= bounds[1]
+            {
+                return Err(Live2dError::OperationFailed("invalid model bounds".into()));
+            }
+            Ok(bounds)
+        }
+
         pub(crate) fn canvas_pixels(&self) -> Result<(f32, f32), Live2dError> {
             let mut w = 0.0f32;
             let mut h = 0.0f32;
@@ -313,6 +324,9 @@ mod imp {
         pub(crate) fn canvas_pixels(&self) -> Result<(f32, f32), Live2dError> {
             Err(Live2dError::FeatureDisabled)
         }
+        pub(crate) fn framing(&self) -> Result<[f32; 4], Live2dError> {
+            Err(Live2dError::FeatureDisabled)
+        }
         pub(crate) fn resize(&mut self, _width: u32, _height: u32) -> Result<(), Live2dError> {
             Err(Live2dError::FeatureDisabled)
         }
@@ -411,6 +425,11 @@ impl Live2dModel {
     /// (e.g. `(5000.0, 7000.0)` for `mea.model3.json`).
     pub fn canvas_pixels(&self) -> Result<(f32, f32), Live2dError> {
         self.handle.canvas_pixels()
+    }
+
+    /// Stable, unclipped rest-pose bounds in model units [left, bottom, right, top].
+    pub fn framing(&self) -> Result<[f32; 4], Live2dError> {
+        self.handle.framing()
     }
 
     /// Updates the viewport / render-target dimensions used for aspect-preserving projection.

@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as B64;
@@ -31,6 +31,7 @@ pub struct MimoTtsConfig {
     pub style: String,
     pub voice_clone: bool,
     pub clone_ref: String,
+    pub clone_dir: Option<PathBuf>,
     pub reference_audios: BTreeMap<String, String>,
     pub timeout_seconds: u64,
 }
@@ -45,6 +46,7 @@ impl Default for MimoTtsConfig {
             style: String::new(),
             voice_clone: false,
             clone_ref: String::new(),
+            clone_dir: None,
             reference_audios: BTreeMap::new(),
             timeout_seconds: 60,
         }
@@ -140,9 +142,11 @@ impl MimoTtsClient {
             config.timeout_seconds.max(15)
         };
         let http = reqwest::Client::builder()
+            .no_proxy()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(timeout_s))
             .user_agent("MeaPet-Rust/0.1")
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| format!("failed to build MiMo HTTP client: {e}"))?;
         Ok(Self { config, http })
@@ -176,8 +180,8 @@ impl MimoTtsClient {
         );
 
         let (model_name, voice_field) = if self.config.voice_clone {
-            let ref_path = self.pick_clone_ref(voice_language)?;
-            let uri = build_clone_voice_uri(Path::new(&ref_path))?;
+            let ref_path = self.pick_clone_ref(voice_language, mood)?;
+            let uri = build_clone_voice_uri(&ref_path)?;
             (DEFAULT_MIMO_CLONE_MODEL.to_string(), uri)
         } else {
             (self.config.model.clone(), self.config.voice.clone())
@@ -241,18 +245,76 @@ impl MimoTtsClient {
         })
     }
 
-    fn pick_clone_ref(&self, voice_language: &str) -> Result<String, String> {
+    fn pick_clone_ref(&self, voice_language: &str, mood: &str) -> Result<PathBuf, String> {
         let lang = canonical_tts_language(voice_language);
+        // A language-specific recording is an explicit choice, even when
+        // its filename has no conventional language prefix.
         if let Some(mapped) = self.config.reference_audios.get(&lang) {
-            if !mapped.trim().is_empty() && Path::new(mapped).is_file() {
-                return Ok(mapped.clone());
+            let path = Path::new(mapped.trim());
+            if path.is_file() {
+                return Ok(path.to_owned());
             }
         }
-        if !self.config.clone_ref.trim().is_empty() && Path::new(&self.config.clone_ref).is_file() {
-            return Ok(self.config.clone_ref.clone());
+        let direct = Path::new(self.config.clone_ref.trim());
+        if direct.is_file() && clip_language(direct).is_none_or(|code| code == lang) {
+            return Ok(direct.to_owned());
         }
-        Err(format!("MiMo voice-clone 未找到语言 '{lang}' 对应的参考音频文件。"))
+        // Scan only the explicitly configured directory, non-recursively.
+        // Do not upload generated utterances, symlink targets or bundled clips.
+        if let Some(dir) = self.config.clone_dir.as_ref() {
+            if let Some(file) = select_clip(dir, &lang, mood) {
+                return Ok(file);
+            }
+        }
+        Err(format!("MiMo 未找到语言 '{lang}' 可用的克隆参考录音。"))
     }
+}
+
+fn clip_language(path: &Path) -> Option<&'static str> {
+    for part in path.components().rev() {
+        let name = part.as_os_str().to_string_lossy().to_ascii_lowercase();
+        match name.split_once('_').map(|(key, _)| key) {
+            Some("jp" | "ja") => return Some("jp"),
+            Some("zh" | "cn") => return Some("zh"),
+            Some("en") => return Some("en"),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn select_clip(dir: &Path, language: &str, mood: &str) -> Option<PathBuf> {
+    let mood = mood.trim().to_ascii_lowercase();
+    fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            if !entry.file_type().ok()?.is_file() {
+                return None;
+            }
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.starts_with("mea_") || !(name.ends_with(".wav") || name.ends_with(".mp3")) {
+                return None;
+            }
+            let size = entry.metadata().ok()?.len();
+            if size < 8192 || size.div_ceil(3) * 4 + 23 > MAX_CLONE_VOICE_URI_BYTES as u64 {
+                return None;
+            }
+            let code = clip_language(&path);
+            if code.is_some_and(|c| c != language) {
+                return None;
+            }
+            let rank = (
+                code.is_some(),
+                name.contains("normal"),
+                !mood.is_empty() && name.contains(&mood),
+                size,
+            );
+            Some((rank, path))
+        })
+        .max()
+        .map(|(_, path)| path)
 }
 
 fn build_clone_voice_uri(ref_path: &Path) -> Result<String, String> {
@@ -344,6 +406,96 @@ mod tests {
         assert_eq!(res.sample_rate, 24_000);
         assert_eq!(res.duration_ms, 500);
         assert_eq!(&res.wav_bytes[0..4], b"RIFF");
+    }
+
+    #[tokio::test]
+    async fn clone_request_uses_one_matching_recording_and_never_forwards_it_on_redirect() {
+        use axum::response::Redirect;
+        use std::sync::{Arc, Mutex};
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("mea-mimo-test-{}-{stamp}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let tone = generate_sine_wav(310.0, 300, 24000, 0.1);
+        let other = generate_sine_wav(220.0, 400, 24000, 0.1);
+        for name in [
+            "jp_normal.wav",
+            "zh_angry.wav",
+            "mea_private.wav",
+            "no-language.wav",
+        ] {
+            fs::write(dir.join(name), &other).unwrap();
+        }
+        let chinese = dir.join("zh_normal.wav");
+        fs::write(&chinese, &tone).unwrap();
+        fs::write(dir.join("zh_tiny.wav"), b"RIFF").unwrap();
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let received = Arc::clone(&seen);
+        let b64 = B64.encode(&tone);
+        let app = Router::new()
+            .route(
+                "/v1/chat/completions",
+                post(move |Json(body): Json<Value>| {
+                    received.lock().unwrap().push(body);
+                    let data = b64.clone();
+                    async move { Json(json!({"audio":{"data":data}})) }
+                }),
+            )
+            .route(
+                "/redirect/chat/completions",
+                post(|| async { Redirect::temporary("/v1/chat/completions") }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut config = MimoTtsConfig {
+            api_key: "fixture-only".into(),
+            api_base: format!("http://{addr}/v1"),
+            voice_clone: true,
+            clone_ref: dir.join("jp_normal.wav").display().to_string(),
+            clone_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        let client = MimoTtsClient::new(config.clone()).unwrap();
+        assert_eq!(client.pick_clone_ref("zh-CN", "angry").unwrap(), chinese);
+        assert_eq!(
+            client.pick_clone_ref("ja-JP", "happy").unwrap(),
+            dir.join("jp_normal.wav")
+        );
+        let output = client
+            .synthesize("好。", "zh-CN", "angry", "")
+            .await
+            .unwrap();
+        assert_eq!(output.wav_bytes, tone);
+        config
+            .reference_audios
+            .insert("zh".into(), dir.join("zh_angry.wav").display().to_string());
+        let mapped = MimoTtsClient::new(config.clone()).unwrap();
+        assert_eq!(
+            mapped.pick_clone_ref("zh", "happy").unwrap(),
+            dir.join("zh_angry.wav")
+        );
+        config.api_base = format!("http://{addr}/redirect");
+        let redirected = MimoTtsClient::new(config).unwrap();
+        assert!(redirected
+            .synthesize("你好", "zh", "happy", "")
+            .await
+            .is_err());
+        server.abort();
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["model"], DEFAULT_MIMO_CLONE_MODEL);
+        assert_eq!(
+            requests[0]["audio"]["voice"],
+            format!("data:audio/wav;base64,{}", B64.encode(&tone))
+        );
+        fs::remove_file(dir.join("no-language.wav")).unwrap();
+        assert!(client.pick_clone_ref("en-US", "happy").is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

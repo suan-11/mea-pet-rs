@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 bzip2 = "0.6"
 flate2 = { version = "1", features = ["rust_backend"] }
+meapet-agent = { path = "../meapet-agent" }
 meapet-config = { path = "../meapet-config" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -19,3 +20,8 @@ sha2 = "0.10"
 tar = { version = "0.4", default-features = false }
 tokio = { version = "1", features = ["macros", "rt"] }
 zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
+
+[dev-dependencies]
+rcgen = "0.13"
+tokio-rustls = "0.26"
+tokio = { version = "1", features = ["net", "io-util"] }

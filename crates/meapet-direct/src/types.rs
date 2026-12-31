@@ -110,7 +110,7 @@ impl DirectClientConfig {
             protocol,
             base_url: normalized,
             api_key: api_key.into().trim().to_string(),
-            timeout_seconds: 120,
+            timeout_seconds: 60,
             verify_tls: true,
             ca_file: String::new(),
             extra_headers: BTreeMap::new(),
@@ -120,12 +120,40 @@ impl DirectClientConfig {
     /// Appends `path` to `base_url` without duplicating `/v1`.
     pub fn endpoint(&self, path: &str) -> String {
         let mut target = format!("/{}", path.trim_start_matches('/'));
-        if self.base_url.to_ascii_lowercase().ends_with("/v1")
-            && target.to_ascii_lowercase().starts_with("/v1/")
-        {
-            target = target[3..].to_string();
+        let base = self.base_url.trim_end_matches('/');
+        // A pasted endpoint can also be a model list. Only inspect URL path
+        // segments, never strip a hostname that happens to match a suffix.
+        let has_path = base.split_once("://").is_some_and(|(_, s)| s.contains('/'));
+        if self.protocol == DirectProtocol::OllamaChat && target.starts_with("/api/") {
+            for suffix in ["/api/chat", "/api/tags", "/api/ps", "/api/show"] {
+                if let Some(root) = base.strip_suffix(suffix) {
+                    return format!("{root}{target}");
+                }
+            }
+            if has_path && base.ends_with("/api") {
+                return format!("{base}{}", &target[4..]);
+            }
         }
-        format!("{}{}", self.base_url, target)
+        // Accept the endpoint copied from a provider's documentation as
+        // well as its base URL. Keep any gateway prefix or API version.
+        if target.starts_with("/v1/") {
+            let suffix = match self.protocol {
+                DirectProtocol::OpenaiChat => "/chat/completions",
+                DirectProtocol::OpenaiResponses => "/responses",
+                DirectProtocol::AnthropicMessages => "/messages",
+                DirectProtocol::OllamaChat => return format!("{base}{target}"),
+            };
+            if let Some(root) = base.strip_suffix(suffix).or_else(|| base.strip_suffix("/models"))
+                .filter(|root| root.split_once("://").is_some_and(|(_, s)| !s.is_empty()))
+            {
+                return format!("{root}{}", &target[3..]);
+            }
+            if has_path && base.rsplit('/').next().and_then(|s| s.strip_prefix(['v', 'V']))
+                .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())) {
+                target = target[3..].to_string();
+            }
+        }
+        format!("{base}{target}")
     }
 }
 
@@ -196,6 +224,9 @@ pub struct CanonicalChatRequest {
     pub messages: Vec<CanonicalMessage>,
     pub temperature: f64,
     pub max_tokens: u32,
+    /// Let a compatible server pick its own output cap when it did not
+    /// publish one. Never send the user's large ceiling as a minimum.
+    pub service_output_limit: bool,
     pub stream: bool,
     pub response_format: Option<Value>,
     pub extra: Map<String, Value>,
@@ -207,11 +238,19 @@ impl CanonicalChatRequest {
             model: model.into(),
             messages,
             temperature: 0.7,
-            max_tokens: 2048,
+            max_tokens: 1_000_000,
+            service_output_limit: false,
             stream: true,
             response_format: None,
             extra: Map::new(),
         }
+    }
+
+    pub fn limit_reply(&mut self, requested: u32, remaining: u32, reported: Option<u32>, protocol: DirectProtocol) {
+        self.service_output_limit = requested >= 1_000_000 && reported.is_none()
+            && matches!(protocol, DirectProtocol::OpenaiChat | DirectProtocol::OpenaiResponses);
+        let upper = reported.unwrap_or(remaining);
+        self.max_tokens = requested.clamp(1, 1_000_000).min(upper).min(remaining).max(1);
     }
 }
 
@@ -219,6 +258,7 @@ impl CanonicalChatRequest {
 /// Note: `ReasoningDelta` is strictly for diagnostics — NEVER enters bubbles, TTS, or timeline text.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum DirectStreamEvent {
+    FunctionCall(crate::FunctionCall),
     TextDelta(String),
     ReasoningDelta(String),
     Usage(Map<String, Value>),

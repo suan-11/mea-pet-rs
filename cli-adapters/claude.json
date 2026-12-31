@@ -1,0 +1,44 @@
+{
+  "api": 3,
+  "id": "claude-code",
+  "version": "1.1.0",
+  "cli": {
+    "mode": "manual",
+    "consult": {"purposes": ["review", "diagnose", "plan", "explain", "ask"]},
+    "timeout_ms": 120000,
+    "detect": ["claude"],
+    "input": "stdin",
+    "launch": ["-p", "--output-format", "json", "--permission-mode", "default", "{model}"],
+    "resume": ["-p", "--output-format", "json", "--permission-mode", "default", "{model}", "--resume", "{session}"],
+    "model_flag": "--model",
+    "output": {
+      "format": "json",
+      "text": "/result",
+      "when": {
+        "/type": "result"
+      },
+      "session": ["/session_id"],
+      "success": {
+        "/is_error": false
+      },
+      "failure": [
+        {
+          "/is_error": true
+        }
+      ]
+    },
+    "tests": [
+      {
+        "status": 0,
+        "stdout": "{\"type\":\"result\",\"is_error\":false,\"session_id\":\"test-42\",\"result\":\"你好，你好。\"}",
+        "expect": "你好，你好。",
+        "session": "test-42"
+      },
+      {
+        "status": 0,
+        "stdout": "{\"type\":\"result\",\"is_error\":true,\"result\":\"failed\"}",
+        "expect": null
+      }
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "api": 2,
+  "id": "local-live-model",
+  "version": "1.0.0",
+  "profile": { "live2d": "my-avatar" }
+}

@@ -1,0 +1,6 @@
+{
+  "api": 2,
+  "id": "local-sprite",
+  "version": "1.0.0",
+  "profile": { "sprite": "my-avatar" }
+}

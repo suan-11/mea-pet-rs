@@ -1,5 +1,11 @@
 //! Serialized native Rust GPT-SoVITS inference with a bounded, isolated worker.
 
+mod mandarin;
+mod reference;
+mod request;
+mod session;
+mod tempo;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,6 +17,7 @@ use std::time::Instant;
 use meapet_audio::parse_wav_info;
 use meapet_protocol::canonical_tts_language;
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 
 /// Deterministic inference seed matching legacy `gsv.py` (`GSV_INFER_SEED = 0`).
 pub const GSV_INFER_SEED: i64 = 0;
@@ -28,11 +35,19 @@ pub struct GsvConfig {
     pub gsv_root: Option<PathBuf>,
     #[serde(default)]
     pub bundled_reference_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub reference_dir: Option<PathBuf>,
     pub timeout_seconds: u64,
     pub top_k: u32,
     pub top_p: f32,
     pub temperature: f32,
+    #[serde(default = "normal_speed")]
+    pub speed: f32,
     pub reference_audios: BTreeMap<String, GsvReferenceAudio>,
+}
+
+fn normal_speed() -> f32 {
+    1.0
 }
 
 impl Default for GsvConfig {
@@ -40,10 +55,12 @@ impl Default for GsvConfig {
         Self {
             gsv_root: None,
             bundled_reference_dir: None,
+            reference_dir: None,
             timeout_seconds: 120,
             top_k: 5,
             top_p: 1.0,
             temperature: 1.0,
+            speed: normal_speed(),
             reference_audios: BTreeMap::new(),
         }
     }
@@ -56,6 +73,8 @@ pub enum GsvStatus {
     Configured {
         model_dir: String,
         reference_languages: Vec<String>,
+        #[serde(default)]
+        mandarin_check: bool,
     },
     MissingWorker {
         path: String,
@@ -91,17 +110,10 @@ pub fn resolve_reference_audio(
     voice_language: &str,
 ) -> Option<(String, String, &'static str)> {
     let target = canonical_tts_language(voice_language);
-    let keys: Vec<&str> = match target.as_str() {
-        "ja" | "jp" => vec!["ja", "jp"],
-        "en" => vec!["en"],
-        _ => vec!["zh", "zh-cn", "cn"],
-    };
-
-    let chosen = keys
-        .iter()
-        .filter_map(|k| refs.get(*k).map(|r| (*k, r)))
-        .chain(refs.iter().map(|(k, r)| (k.as_str(), r)))
-        .find(|(_, r)| Path::new(r.path.trim()).is_file())?;
+    let target = if target.is_empty() { "zh" } else { &target };
+    let chosen = refs.iter().find(|(key, clip)| {
+        canonical_tts_language(key) == target && Path::new(clip.path.trim()).is_file()
+    })?;
 
     let wav_path = chosen.1.path.trim();
     if wav_path.is_empty() {
@@ -121,47 +133,23 @@ pub fn resolve_reference_audio(
     ))
 }
 
-fn reference_for_mood(
-    cfg: &GsvConfig,
-    language: &str,
-    mood: &str,
-) -> Option<(String, String, &'static str)> {
-    let base = resolve_reference_audio(&cfg.reference_audios, language)?;
-    let tone = match mood {
-        "sad" | "melancholy" | "shy" | "embarrassed" | "teary" | "wistful" => "soft",
-        "annoyed" | "angry" => "clam",
-        _ => return Some(base),
-    };
-    // Only select sibling files for the local bundled voice. Explicit user clips stay paired
-    // with their original prompt, including when the filenames happen to match.
-    let Some(dir) = &cfg.bundled_reference_dir else {
-        return Some(base);
-    };
-    let lang = canonical_tts_language(language);
-    let path = dir.join(format!("{lang}_{tone}.wav"));
-    if path.is_file() {
-        if let Ok(prompt) = fs::read_to_string(path.with_extension("txt")) {
-            if !prompt.trim().is_empty() {
-                return Some((
-                    path.display().to_string(),
-                    prompt.trim().to_string(),
-                    gsv_language_label(&lang),
-                ));
-            }
-        }
-    }
-    Some(base)
+fn worker_path() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.join("gpt-sovits");
+    #[cfg(test)]
+    let dir = std::env::var_os("MEAPET_GSV_TEST_BIN")
+        .map(|root| PathBuf::from(root).join("gpt-sovits"))
+        .unwrap_or(dir);
+    let native = dir.join(format!("meapet-gsv{}", std::env::consts::EXE_SUFFIX));
+    let old = dir.join(format!("gpt_sovits_demo{}", std::env::consts::EXE_SUFFIX));
+    Some(if !native.is_file() && old.is_file() {
+        old
+    } else {
+        native
+    })
 }
 
-fn worker_path() -> Option<PathBuf> {
-    let name = format!("gpt_sovits_demo{}", std::env::consts::EXE_SUFFIX);
-    Some(
-        std::env::current_exe()
-            .ok()?
-            .parent()?
-            .join("gpt-sovits")
-            .join(name),
-    )
+fn is_native(path: &Path) -> bool {
+    path.file_stem().is_some_and(|s| s == "meapet-gsv")
 }
 
 pub const GSV_FILES: &[&str] = &[
@@ -194,14 +182,13 @@ pub fn probe_gsv(cfg: &GsvConfig) -> GsvStatus {
             path: worker.display().to_string(),
         };
     }
-    let langs: Vec<_> = cfg
-        .reference_audios
-        .iter()
-        .filter(|(_, v)| {
-            let p = Path::new(v.path.trim());
-            p.is_file() && (!v.text.trim().is_empty() || p.with_extension("txt").is_file())
+    let langs: Vec<String> = ["zh", "jp", "en"]
+        .into_iter()
+        .filter(|lang| {
+            reference::select(cfg, lang, "normal")
+                .is_some_and(|r| !r.prompt.is_empty() && r.label == gsv_language_label(lang))
         })
-        .map(|(k, _)| k.clone())
+        .map(str::to_owned)
         .collect();
     if langs.is_empty() {
         return GsvStatus::MissingReference;
@@ -209,6 +196,8 @@ pub fn probe_gsv(cfg: &GsvConfig) -> GsvStatus {
     GsvStatus::Configured {
         model_dir: root.display().to_string(),
         reference_languages: langs,
+        mandarin_check: is_native(&worker)
+            && mandarin::assets(&worker).is_some_and(|dir| mandarin::missing(&dir).is_none()),
     }
 }
 
@@ -216,6 +205,7 @@ struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_file(self.0.join("speech.wav"));
+        let _ = fs::remove_file(self.0.join("reference.wav"));
         let _ = fs::remove_dir(&self.0);
     }
 }
@@ -226,10 +216,17 @@ pub struct GptSovitsBackend {
 
 // Reloading the configuration can replace a router while a previous inference
 // is still running. Keep a single worker budget across those generations.
-static GSV_WORKER: Mutex<()> = Mutex::new(());
+static GSV_WORKER: Mutex<Option<session::Session>> = Mutex::new(None);
 
-fn reserve_worker(lock: &Mutex<()>, deadline: Instant) -> Result<MutexGuard<'_, ()>, String> {
+fn reserve_worker<'a, T>(
+    lock: &'a Mutex<T>,
+    deadline: Instant,
+    cancel: &CancellationToken,
+) -> Result<MutexGuard<'a, T>, String> {
     loop {
+        if cancel.is_cancelled() {
+            return Err("GPT-SoVITS 已取消".into());
+        }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err("GPT-SoVITS 排队超时".into());
@@ -267,9 +264,22 @@ impl GptSovitsBackend {
         voice_language: &str,
         mood: &str,
     ) -> Result<GsvAudioOutput, String> {
+        self.synthesize_cancellable(text, voice_language, mood, &CancellationToken::new())
+    }
+
+    pub(crate) fn synthesize_cancellable(
+        &self,
+        text: &str,
+        voice_language: &str,
+        mood: &str,
+        cancel: &CancellationToken,
+    ) -> Result<GsvAudioOutput, String> {
         let cfg = &self.config;
+        if !(0.5..=2.0).contains(&cfg.speed) {
+            return Err("GPT-SoVITS 语速应在 0.5 到 2 倍之间".into());
+        }
         let deadline = Instant::now() + Duration::from_secs(cfg.timeout_seconds.clamp(1, 600));
-        let _guard = reserve_worker(&GSV_WORKER, deadline)?;
+        let mut guard = reserve_worker(&GSV_WORKER, deadline, cancel)?;
         let status = probe_gsv(cfg);
         if !matches!(status, GsvStatus::Configured { .. }) {
             return Err(format!("GPT-SoVITS 未就绪 {status:?}"));
@@ -281,8 +291,8 @@ impl GptSovitsBackend {
             .ok_or("缺少模型目录")?
             .canonicalize()
             .map_err(|e| e.to_string())?;
-        let (ref_audio, ref_text, label) =
-            reference_for_mood(cfg, voice_language, mood).ok_or("缺少参考音频")?;
+        let clip = reference::select(cfg, voice_language, mood).ok_or("缺少当前语言的参考音频")?;
+        let (ref_text, label) = (clip.prompt, clip.label);
         if ref_text.trim().is_empty() {
             return Err("缺少参考音频对应文本".into());
         }
@@ -291,7 +301,6 @@ impl GptSovitsBackend {
         {
             return Err("GPT-SoVITS 日语需要模型目录下的 g2p_ja 发音词典".into());
         }
-        let ref_audio = fs::canonicalize(ref_audio).map_err(|e| e.to_string())?;
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -307,6 +316,16 @@ impl GptSovitsBackend {
         }
         builder.create(&dir).map_err(|e| e.to_string())?;
         let scratch = Scratch(dir);
+        let original = clip.path;
+        let native = is_native(&worker);
+        // The packaged worker chooses a clear prompt and can retry with the
+        // original recording. A scratch file would disappear between requests.
+        let ref_audio = if native || clip.packaged.is_none() {
+            original.clone()
+        } else {
+            reference::prepare(cfg, voice_language, &original, &scratch)?
+        };
+        let ref_audio = fs::canonicalize(ref_audio).map_err(|e| e.to_string())?;
         let wav = scratch.0.join("speech.wav");
         let started = Instant::now();
         let mut cmd = Command::new(&worker);
@@ -318,48 +337,100 @@ impl GptSovitsBackend {
         let bin = worker.parent().ok_or("无法定位语音运行库")?;
         #[cfg(windows)]
         cmd.env("ORT_DYLIB_PATH", bin.join("onnxruntime.dll"));
-        let mut child = cmd
-            .current_dir(bin)
-            .arg("--model-path")
-            .arg(model)
-            .arg("--ref-audio")
-            .arg(ref_audio)
-            .arg(format!("--ref-text={ref_text}"))
-            .arg("--ref-lang")
-            .arg(cli_lang(label))
-            .arg(format!("--text={text}"))
-            .arg("--lang")
-            .arg(cli_lang(gsv_language_label(voice_language)))
-            .arg("--seed")
-            .arg(GSV_INFER_SEED.to_string())
-            .arg("--top-k")
-            .arg(cfg.top_k.to_string())
-            .arg("--top-p")
-            .arg(cfg.top_p.to_string())
-            .arg("--temperature")
-            .arg(cfg.temperature.to_string())
-            .arg("--output")
-            .arg(&wav)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("启动原生 GPT-SoVITS 失败 {e}"))?;
-        loop {
-            match child.try_wait() {
-                Ok(Some(exit)) if exit.success() => break,
-                Ok(Some(exit)) => return Err(format!("GPT-SoVITS 推理失败 {exit}")),
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20))
-                }
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("GPT-SoVITS 超时或进程异常".into());
+        cmd.current_dir(bin);
+        if native {
+            let mut reference = request::Reference {
+                audio: ref_audio,
+                prompt: ref_text,
+                language: cli_lang(label).to_string(),
+            };
+            let language = cli_lang(gsv_language_label(voice_language));
+            let check = if language == "zh" {
+                Some(mandarin::prepare(
+                    clip.packaged,
+                    &worker,
+                    &model,
+                    &original,
+                    &mut reference,
+                )?)
+            } else {
+                None
+            };
+            let request = request::Request {
+                model,
+                reference: reference.audio,
+                prompt: reference.prompt,
+                reference_language: reference.language,
+                language: language.to_owned(),
+                top_k: cfg.top_k,
+                top_p: cfg.top_p,
+                temperature: cfg.temperature,
+                seed: GSV_INFER_SEED as u64,
+                check,
+                jobs: vec![request::Job {
+                    text: text.to_string(),
+                    output: wav.clone(),
+                    references: None,
+                }],
+            };
+            // Only a packaged voice has an alternate. Reload explicit user
+            // recordings on every call, even if a file changed in place.
+            let keep = request
+                .check
+                .as_ref()
+                .is_some_and(|c| c.alternate.is_some());
+            session::run(&mut guard, &mut cmd, request, keep, deadline, cancel)?;
+        } else {
+            *guard = None;
+            // A manually installed older bundle can still use its upstream CLI.
+            cmd.arg("--model-path")
+                .arg(model)
+                .arg("--ref-audio")
+                .arg(ref_audio)
+                .arg(format!("--ref-text={ref_text}"))
+                .arg("--ref-lang")
+                .arg(cli_lang(label))
+                .arg(format!("--text={text}"))
+                .arg("--lang")
+                .arg(cli_lang(gsv_language_label(voice_language)))
+                .arg("--seed")
+                .arg(GSV_INFER_SEED.to_string())
+                .arg("--top-k")
+                .arg(cfg.top_k.to_string())
+                .arg("--top-p")
+                .arg(cfg.top_p.to_string())
+                .arg("--temperature")
+                .arg(cfg.temperature.to_string())
+                .arg("--output")
+                .arg(&wav)
+                .stdin(Stdio::null());
+            let mut child = cmd
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("启动原生 GPT-SoVITS 失败 {e}"))?;
+            loop {
+                match child.try_wait() {
+                    Ok(Some(exit)) if exit.success() => break,
+                    Ok(Some(exit)) => return Err(format!("GPT-SoVITS 推理失败 {exit}")),
+                    Ok(None) if cancel.is_cancelled() => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err("GPT-SoVITS 已取消".into());
+                    }
+                    Ok(None) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(20))
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err("GPT-SoVITS 超时或进程异常".into());
+                    }
                 }
             }
         }
         let wav_bytes = fs::read(&wav).map_err(|e| format!("读取语音失败 {e}"))?;
+        let wav_bytes = tempo::apply(wav_bytes, cfg.speed)?;
         let info = parse_wav_info(&wav_bytes).map_err(|e| e.to_string())?;
         if info.duration_ms == 0 {
             return Err("语音为空".into());
@@ -378,14 +449,95 @@ mod tests {
     use super::*;
 
     #[test]
+    fn packaged_mandarin_readback() {
+        // scripts/test-gsv-zh.ps1 provides both paths, reads the saved WAVs
+        // back through the offline recognizer and checks the full transcripts.
+        let Some(root) = std::env::var_os("MEAPET_GSV_TEST_BIN") else {
+            return;
+        };
+        let output = PathBuf::from(std::env::var_os("MEAPET_GSV_TEST_OUT").unwrap());
+        let bin = PathBuf::from(root);
+        let clips = bin.join("models/references");
+        let mut cfg = GsvConfig {
+            gsv_root: Some(bin.join("models/gpt-sovits")),
+            bundled_reference_dir: Some(clips),
+            timeout_seconds: 180,
+            ..Default::default()
+        };
+        let legacy = output.join("legacy.json");
+        if legacy.is_file() {
+            #[derive(Deserialize)]
+            struct Legacy {
+                top_k: u32,
+                top_p: f32,
+                temperature: f32,
+                reference_dir: PathBuf,
+            }
+            let old: Legacy = serde_json::from_slice(&fs::read(legacy).unwrap()).unwrap();
+            cfg.top_k = old.top_k;
+            cfg.top_p = old.top_p;
+            cfg.temperature = old.temperature;
+            cfg.reference_dir = Some(old.reference_dir);
+            for mood in ["neutral", "shy", "angry"] {
+                let clip = reference::select(&cfg, "zh-CN", mood).unwrap();
+                assert!(clip.packaged.is_some(), "changed legacy fixture {mood}");
+            }
+        }
+        let status = probe_gsv(&cfg);
+        assert!(
+            matches!(
+                status,
+                GsvStatus::Configured {
+                    mandarin_check: true,
+                    ..
+                }
+            ),
+            "{status:?}"
+        );
+        let tts = GptSovitsBackend::new(cfg);
+        let inputs: Vec<(String, String)> =
+            serde_json::from_slice(&fs::read(output.join("sentences.json")).unwrap()).unwrap();
+        assert!(!inputs.is_empty());
+        let mut rejected = Vec::new();
+        for (i, (mood, text)) in inputs.iter().enumerate() {
+            let clip = match tts.synthesize_with_mood(text, "zh-CN", mood) {
+                Ok(clip) => clip,
+                Err(e) if e == session::REJECTED => {
+                    eprintln!("rejected {i} {mood}: {text}");
+                    rejected.push(i);
+                    continue;
+                }
+                Err(e) => panic!("{mood} {text}: {e}"),
+            };
+            assert_eq!(clip.sample_rate, 32000);
+            assert!(clip.duration_ms > 300);
+            fs::write(output.join(format!("{i}.wav")), clip.wav_bytes).unwrap();
+            println!(
+                "clip {i} {mood}: {} ms in {} ms",
+                clip.duration_ms, clip.synthesis_ms
+            );
+        }
+        assert!(
+            rejected.is_empty(),
+            "Mandarin readback rejected {rejected:?}"
+        );
+    }
+
+    #[test]
     fn waiting_for_inference_consumes_the_timeout() {
         let lock = Mutex::new(());
         let first = lock.lock().unwrap();
+        let token = CancellationToken::new();
         let deadline = Instant::now() + Duration::from_millis(10);
-        assert!(reserve_worker(&lock, deadline).is_err());
+        assert!(reserve_worker(&lock, deadline, &token).is_err());
         drop(first);
-        assert!(reserve_worker(&lock, deadline).is_err());
-        assert!(reserve_worker(&lock, Instant::now() + Duration::from_secs(1)).is_ok());
+        assert!(reserve_worker(&lock, deadline, &token).is_err());
+        let future = Instant::now() + Duration::from_secs(1);
+        assert!(reserve_worker(&lock, future, &token).is_ok());
+        token.cancel();
+        assert!(reserve_worker(&lock, future, &token)
+            .unwrap_err()
+            .contains("已取消"));
     }
 
     #[test]
@@ -433,10 +585,33 @@ mod tests {
             reference_audios: map,
             ..Default::default()
         };
-        assert_eq!(reference_for_mood(&cfg, "ja", "shy").unwrap().0, p_ja);
+        assert_eq!(reference::select(&cfg, "ja", "shy").unwrap().path, ja_wav);
         cfg.bundled_reference_dir = Some(dir.clone());
-        assert_eq!(reference_for_mood(&cfg, "ja", "shy").unwrap().1, "静かに。");
-        assert_eq!(reference_for_mood(&cfg, "ja", "angry").unwrap().0, p_ja);
+        // Even if an explicit path matches the installation folder, it is
+        // never eligible for a mood override or alternate decoder.
+        let exact = reference::select(&cfg, "ja", "shy").unwrap();
+        assert_eq!(exact.prompt, "こんにちは、テストです。");
+        assert!(exact.packaged.is_none());
+        cfg.reference_audios.remove("jp");
+        assert!(resolve_reference_audio(&cfg.reference_audios, "ja").is_none());
+        fs::write(dir.join("jp_normal.wav"), b"RIFF").unwrap();
+        fs::write(dir.join("jp_normal.txt"), "日本語。").unwrap();
+        assert_eq!(
+            reference::select(&cfg, "ja", "shy").unwrap().prompt,
+            "静かに。"
+        );
+        assert_eq!(
+            reference::select(&cfg, "jp", "angry").unwrap().prompt,
+            "日本語。"
+        );
+        assert_eq!(
+            reference::select(&cfg, "en", "normal").unwrap().label,
+            "日文"
+        );
+        assert_eq!(
+            reference::select(&cfg, "zh", "shy").unwrap().prompt,
+            "中文参考文本"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

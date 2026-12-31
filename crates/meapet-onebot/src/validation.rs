@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::net::IpAddr;
 
-use meapet_config::{is_env_placeholder, resolve_env, OneBotConfig};
+use meapet_config::{is_env_placeholder, resolve_env, OneBotConfig, OneBotReverseWsConfig};
 use url::Url;
 
 /// Resolves a OneBot token field through `meapet_config::resolve_env` in fail-closed mode:
@@ -79,25 +79,26 @@ pub fn normalize_http_path(path: &str) -> String {
     }
 }
 
+// Use one spelling for route conflict checks and actual binding. This also
+// handles IPv6 literals with and without brackets.
+pub(crate) fn bind_host(host: &str) -> String {
+    OneBotReverseWsConfig::bind_ip(host)
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|| host.trim().to_ascii_lowercase())
+}
+
 /// Validates [`OneBotConfig`] and returns human-readable errors for unusable or unsafe settings.
 pub fn validate_onebot_config(cfg: &OneBotConfig) -> Vec<String> {
     let mut issues = Vec::new();
-    if !cfg.enabled {
+    if !cfg.enabled || !cfg.has_transport() {
         return issues;
     }
 
-    let any_transport = cfg.forward_ws.enabled
-        || cfg.reverse_ws.enabled
-        || cfg.http_api.enabled
-        || cfg.http_post.enabled
-        || cfg.hub.enabled;
-    if !any_transport {
-        issues.push("OneBot 已启用，但未启用任何通信方式（forward_ws/reverse_ws/http_api/http_post/hub）。".to_string());
-    }
-
-    if matches!(cfg.reply_mode.as_str(), "pet" | "both") && !cfg.allow.private && !cfg.allow.groups {
-        issues.push("OneBot 私聊与群聊开关同时关闭，桌宠不会处理任何 QQ 消息。".to_string());
-    }
+    // Both conversation switches off means a deliberate passive connection.
+    // Keep validating the actual listeners and authentication, but do not
+    // require a reply transport when no pet reply can be requested.
+    let pet_can_reply = matches!(cfg.reply_mode.as_str(), "pet" | "both")
+        && (cfg.allow.private || cfg.allow.groups);
 
     if cfg.forward_ws.enabled {
         match Url::parse(cfg.forward_ws.url.trim()) {
@@ -113,7 +114,7 @@ pub fn validate_onebot_config(cfg: &OneBotConfig) -> Vec<String> {
         }
     }
 
-    if cfg.http_post.enabled && !cfg.http_api.enabled && !cfg.forward_ws.enabled && !cfg.reverse_ws.enabled {
+    if pet_can_reply && cfg.http_post.enabled && !cfg.http_api.enabled && !cfg.forward_ws.enabled && !cfg.reverse_ws.enabled {
         issues.push("已启用 http_post 接收事件，但未启用 http_api（或 WS），将无法发送回复。".to_string());
     }
 
@@ -161,8 +162,17 @@ pub fn validate_onebot_config(cfg: &OneBotConfig) -> Vec<String> {
 
     // Fail-closed non-loopback checks + mandatory non-empty token when remote access is allowed
     if cfg.reverse_ws.enabled {
-        let remote = !is_loopback_bind(&cfg.reverse_ws.host);
-        if remote && !cfg.reverse_ws.allow_insecure_remote {
+        let ip = OneBotReverseWsConfig::bind_ip(&cfg.reverse_ws.host);
+        let path = normalize_http_path(&cfg.reverse_ws.path);
+        if path.contains(['?', '#', '*', '\\']) || path.chars().any(|c| c.is_control() || c.is_whitespace())
+            || path.contains("://") || path.split('/').any(|s| s.starts_with(':') || matches!(s, "." | ".."))
+        {
+            issues.push("onebot.reverse_ws.path 必须是固定路径。".to_owned());
+        }
+        let remote = ip.is_some_and(|ip| !ip.is_loopback());
+        if ip.is_none() {
+            issues.push("onebot.reverse_ws.host 必须是本机 IP 或 localhost。".to_owned());
+        } else if remote && !cfg.reverse_ws.allow_insecure_remote {
             issues.push("onebot.reverse_ws 监听非回环地址需显式开启 allow_insecure_remote。".to_string());
         } else if (remote || cfg.reverse_ws.allow_insecure_remote) && rev_tok.is_empty() {
             issues.push("onebot.reverse_ws 开启 allow_insecure_remote 或监听非回环地址时必须配置非空 access_token。".to_string());
@@ -202,7 +212,7 @@ pub fn validate_onebot_config(cfg: &OneBotConfig) -> Vec<String> {
     // Duplicate (host, port, path) route collision check
     let mut routes: HashSet<(String, u16, String)> = HashSet::new();
     let mut register_route = |label: &str, host: &str, port: u16, path: &str| {
-        let key = (host.trim().to_ascii_lowercase(), port, normalize_http_path(path));
+        let key = (bind_host(host), port, normalize_http_path(path));
         if !routes.insert(key.clone()) {
             issues.push(format!(
                 "OneBot 接收端点路由冲突（{label} 与已有端点共享 {}:{}{}，会被路由遮蔽）。",

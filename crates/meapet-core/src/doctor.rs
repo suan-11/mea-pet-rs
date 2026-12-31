@@ -72,3 +72,39 @@ pub struct DoctorReport {
     pub onebot: OneBotDoctorStatus,
     pub capabilities: FrontendCapabilities,
 }
+
+impl DoctorReport {
+    pub(super) fn panel_summary(
+        &self,
+        cfg: &meapet_config::ConfigV2,
+        choice: &meapet_config::router::Choice,
+    ) -> serde_json::Value {
+        use BackendDoctorStatus::*;
+        let chat = if cfg.llm.mode == "agent" {
+            match &self.backend {
+                Ready { .. } if super::model_router::preflight_chat(cfg, choice, "", false).is_ok() => "ready",
+                AgentConnecting { .. } => "connecting",
+                MissingApiKey { .. } => "missing",
+                _ => "failed",
+            }
+        } else if cfg.model_router.models.is_empty() {
+            "missing"
+        } else if super::model_router::preflight_chat(cfg, choice, "", false).is_ok() {
+            "configured"
+        } else if cfg.model_router.models.iter().all(|m| {
+            !m.authorized || !m.allows_usage(meapet_config::router::Use::Chat)
+        }) {
+            "missing"
+        } else {
+            "failed"
+        };
+        let memory = if !cfg.memory.enabled || cfg.llm.mode == "agent" {
+            "disabled"
+        } else if self.memory.schema_version == meapet_memory::SCHEMA_VERSION {
+            "ready"
+        } else {
+            "failed"
+        };
+        serde_json::json!({"chat": chat, "memory": memory})
+    }
+}

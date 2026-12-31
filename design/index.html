@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MeaPet UI 重构评审工作台（离线 · 第一轮）</title>
+  <style>
+    :root {
+      --bg: #0B0C10;
+      --surface: #14161D;
+      --surface-2: #1C1F29;
+      --border: rgba(255, 255, 255, 0.10);
+      --text: #F2F3F7;
+      --muted: #9BA0B2;
+      --accent: #F28CAA;
+      --on-accent: #1F0B12;
+      --focus: #C2BAFF;
+      font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5; }
+    .wb-header {
+      position: sticky; top: 0; z-index: 10;
+      padding: 12px 18px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .wb-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .wb-title-row h1 { margin: 0; font-size: 16px; font-weight: 700; }
+    .wb-note { font-size: 12px; color: var(--muted); }
+    .wb-controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+    .ctrl-group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .ctrl-label { font-size: 12px; color: var(--muted); margin-right: 4px; }
+    button.wb-btn {
+      padding: 5px 10px; border-radius: 7px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--text); font: inherit; font-size: 12px;
+      cursor: pointer; white-space: nowrap;
+    }
+    button.wb-btn:hover { border-color: rgba(255, 255, 255, 0.25); }
+    button.wb-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+    button.wb-btn:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    .stage {
+      padding: 18px;
+      display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 18px;
+      min-height: 600px;
+    }
+    .frame-card {
+      display: flex; flex-direction: column; gap: 6px;
+      max-width: 100%;
+    }
+    .frame-label {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 12px; color: var(--muted);
+    }
+    iframe.proto-frame {
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 12px;
+      background: #0F1014;
+      box-shadow: 0 20px 56px rgba(0, 0, 0, 0.55);
+      display: block;
+    }
+    .docs-section {
+      max-width: 1120px; margin: 0 auto 36px; padding: 0 18px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px;
+    }
+    .doc-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .doc-card h2 { margin: 0; font-size: 14px; }
+    .doc-card p { margin: 0; font-size: 12px; color: var(--muted); }
+    .doc-card a { color: var(--accent); text-decoration: none; font-size: 12px; font-weight: 600; }
+    .doc-card a:hover { text-decoration: underline; }
+    .gallery {
+      max-width: 1120px; margin: 0 auto 44px; padding: 0 18px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px;
+    }
+    .shot { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .shot img { width: 100%; height: auto; display: block; background: #0F1014; }
+    .shot figcaption { padding: 8px 10px; font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header class="wb-header">
+    <div class="wb-title-row">
+      <div>
+        <h1>MeaPet 桌面面板全面重构 · 第一轮离线评审工作台</h1>
+        <span class="wb-note">纯本地合成数据 · 无外网 / 无真实模型 / 无 CLI 调用 · 仅中性灰色方块占位</span>
+      </div>
+      <a href="prototype.html" style="color: var(--accent); font-size: 12px; font-weight: 600;">单独打开 prototype.html ↗</a>
+    </div>
+
+    <div class="wb-controls">
+      <div class="ctrl-group" role="group" aria-label="窗口尺寸">
+        <span class="ctrl-label">视口</span>
+        <button type="button" class="wb-btn" data-view="640" aria-pressed="true">640×840 默认</button>
+        <button type="button" class="wb-btn" data-view="460" aria-pressed="false">460×580 最小</button>
+        <button type="button" class="wb-btn" data-view="dual" aria-pressed="false">640 + 460 双窗</button>
+        <button type="button" class="wb-btn" data-view="420" aria-pressed="false">420px 压力</button>
+      </div>
+
+      <div class="ctrl-group" role="group" aria-label="明暗主题">
+        <span class="ctrl-label">主题</span>
+        <button type="button" class="wb-btn" data-theme="dark" aria-pressed="true">暗色 · 静谧墨夜</button>
+        <button type="button" class="wb-btn" data-theme="light" aria-pressed="false">浅色 · 暖纸晴昼</button>
+        <button type="button" class="wb-btn" data-theme="both" aria-pressed="false">明暗双窗对照</button>
+      </div>
+
+      <div class="ctrl-group" role="group" aria-label="缩放与动效">
+        <span class="ctrl-label">辅助</span>
+        <button type="button" class="wb-btn" id="btn-scale" aria-pressed="false">缩放 125%</button>
+        <button type="button" class="wb-btn" id="btn-motion" aria-pressed="false">减少动效</button>
+      </div>
+    </div>
+
+    <div class="wb-controls" role="group" aria-label="快速情景演练">
+      <span class="ctrl-label">情景</span>
+      <button type="button" class="wb-btn" data-scenario="chat" aria-pressed="true">首屏对话</button>
+      <button type="button" class="wb-btn" data-scenario="ime_stream" aria-pressed="false">中文组词与流式</button>
+      <button type="button" class="wb-btn" data-scenario="router" aria-pressed="false">模型路由弹窗</button>
+      <button type="button" class="wb-btn" data-scenario="path_a" aria-pressed="false">路径A 本地复用</button>
+      <button type="button" class="wb-btn" data-scenario="path_b1" aria-pressed="false">路径B1 任务生成</button>
+      <button type="button" class="wb-btn" data-scenario="path_b2" aria-pressed="false">路径B2 工具提议(原型)</button>
+      <button type="button" class="wb-btn" data-scenario="settings_closed" aria-pressed="false">设置 7 项收起</button>
+      <button type="button" class="wb-btn" data-scenario="settings_tools" aria-pressed="false">CLI 工具中心</button>
+      <button type="button" class="wb-btn" data-scenario="settings_error" aria-pressed="false">保存报错定位</button>
+      <button type="button" class="wb-btn" data-scenario="faults" aria-pressed="false">断连保留草稿</button>
+      <button type="button" class="wb-btn" data-scenario="growth" aria-pressed="false">养成统一视觉</button>
+      <button type="button" class="wb-btn" data-scenario="doctor" aria-pressed="false">插件与诊断</button>
+    </div>
+  </header>
+
+  <main class="stage" id="stage"></main>
+
+  <section class="docs-section" aria-label="设计文档索引">
+    <article class="doc-card">
+      <h2>设计规范与重构思路</h2>
+      <p>对照改版前实拍图的问题诊断、明暗双套色板（WCAG 对比度）、浮岛输入区与两档窗口适配策略。</p>
+      <a href="DESIGN_NOTES.md">阅读 DESIGN_NOTES.md →</a>
+    </article>
+    <article class="doc-card">
+      <h2>状态与交互流程图</h2>
+      <p>对话路由、设置 7 大项与保存定位、CLI 八态与授权台账、路径 A / B1 / B2 完整 Mermaid 流程图。</p>
+      <a href="STATE_AND_FLOWS.md">阅读 STATE_AND_FLOWS.md →</a>
+    </article>
+    <article class="doc-card">
+      <h2>待接入清单与回传映射</h2>
+      <p>明确区分已有宿主支撑与「原型 · 待接入」、已验证与未验证项，以及正式 ES Modules 回传映射。</p>
+      <a href="PROTOTYPE_AND_VERIFICATION.md">阅读 PROTOTYPE_AND_VERIFICATION.md →</a>
+    </article>
+  </section>
+
+  <section class="gallery" aria-label="无头浏览器实拍预览图">
+    <figure class="shot"><a href="previews/chat-640x840-dark.png"><img src="previews/chat-640x840-dark.png" alt="对话页 640×840 暗色" /></a><figcaption>对话首屏 · 640×840 · 暗色（静谧墨夜）</figcaption></figure>
+    <figure class="shot"><a href="previews/chat-640x840-light.png"><img src="previews/chat-640x840-light.png" alt="对话页 640×840 浅色" /></a><figcaption>对话首屏 · 640×840 · 浅色（暖纸晴昼）</figcaption></figure>
+    <figure class="shot"><a href="previews/chat-460x580-dark.png"><img src="previews/chat-460x580-dark.png" alt="对话页 460×580 暗色" /></a><figcaption>最小窗口 · 460×580 · 暗色</figcaption></figure>
+    <figure class="shot"><a href="previews/chat-420-stress.png"><img src="previews/chat-420-stress.png" alt="420px 压力测试" /></a><figcaption>窄屏压力测试 · 420×720（无水平溢出）</figcaption></figure>
+    <figure class="shot"><a href="previews/settings-640x840-dark.png"><img src="previews/settings-640x840-dark.png" alt="设置 7 大项暗色" /></a><figcaption>设置 7 大项折叠 · 640×840 · 暗色</figcaption></figure>
+    <figure class="shot"><a href="previews/settings-640x840-light.png"><img src="previews/settings-640x840-light.png" alt="设置 7 大项浅色" /></a><figcaption>设置 7 大项折叠 · 640×840 · 浅色</figcaption></figure>
+    <figure class="shot"><a href="previews/proposal-640x840-dark.png"><img src="previews/proposal-640x840-dark.png" alt="工具提议审批弹窗" /></a><figcaption>路径 B2 主动工具提议审批（原型 · 待接入）</figcaption></figure>
+    <figure class="shot"><a href="previews/tasks-640x840-dark.png"><img src="previews/tasks-640x840-dark.png" alt="任务中心" /></a><figcaption>任务中心（路径 A / B1 生成与验收）</figcaption></figure>
+    <figure class="shot"><a href="previews/growth-640x840-dark.png"><img src="previews/growth-640x840-dark.png" alt="养成手帐统一视觉" /></a><figcaption>养成手帐 · 统一现代视觉</figcaption></figure>
+    <figure class="shot"><a href="previews/doctor-640x840-light.png"><img src="previews/doctor-640x840-light.png" alt="诊断与插件管理浅色" /></a><figcaption>插件与诊断报告 · 浅色</figcaption></figure>
+  </section>
+
+  <script>
+    (function () {
+      "use strict";
+      var cfg = { view: "640", theme: "dark", scale: 1, reducedMotion: false, scenario: "chat" };
+      var stage = document.getElementById("stage");
+
+      function frameUrl(theme) {
+        return "prototype.html?embed=1&theme=" + theme + "&scale=" + cfg.scale
+          + "&reducedMotion=" + (cfg.reducedMotion ? "1" : "0") + "&scenario=" + cfg.scenario;
+      }
+
+      function makeFrame(w, h, theme, label) {
+        var wrap = document.createElement("div");
+        wrap.className = "frame-card";
+        var cap = document.createElement("div");
+        cap.className = "frame-label";
+        var left = document.createElement("span");
+        left.textContent = label;
+        var right = document.createElement("span");
+        right.textContent = w + "×" + h + " · " + (theme === "dark" ? "暗色" : "浅色");
+        cap.appendChild(left);
+        cap.appendChild(right);
+        var iframe = document.createElement("iframe");
+        iframe.className = "proto-frame";
+        iframe.width = String(w);
+        iframe.height = String(h);
+        iframe.title = label;
+        iframe.src = frameUrl(theme);
+        wrap.appendChild(cap);
+        wrap.appendChild(iframe);
+        return wrap;
+      }
+
+      function renderFrames(reload) {
+        if (!reload) {
+          var frames = stage.querySelectorAll("iframe");
+          frames.forEach(function (f) {
+            if (f.contentWindow) {
+              f.contentWindow.postMessage({
+                source: "meapet-review",
+                theme: f.dataset.theme || cfg.theme,
+                scale: cfg.scale,
+                reducedMotion: cfg.reducedMotion,
+                scenario: cfg.scenario
+              }, "*");
+            }
+          });
+          return;
+        }
+        while (stage.firstChild) stage.removeChild(stage.firstChild);
+        if (cfg.theme === "both") {
+          var bw = cfg.view === "460" ? 460 : (cfg.view === "420" ? 420 : 520);
+          var bh = cfg.view === "460" ? 580 : 760;
+          var d = makeFrame(bw, bh, "dark", "静谧墨夜（暗色）");
+          d.querySelector("iframe").dataset.theme = "dark";
+          var l = makeFrame(bw, bh, "light", "暖纸晴昼（浅色）");
+          l.querySelector("iframe").dataset.theme = "light";
+          stage.appendChild(d);
+          stage.appendChild(l);
+        } else if (cfg.view === "dual") {
+          var f1 = makeFrame(640, 840, cfg.theme, "默认窗口");
+          f1.querySelector("iframe").dataset.theme = cfg.theme;
+          var f2 = makeFrame(460, 580, cfg.theme, "最小窗口");
+          f2.querySelector("iframe").dataset.theme = cfg.theme;
+          stage.appendChild(f1);
+          stage.appendChild(f2);
+        } else {
+          var dims = cfg.view === "460" ? [460, 580, "最小窗口"]
+            : cfg.view === "420" ? [420, 720, "420px 压力测试"]
+            : [640, 840, "默认窗口"];
+          var single = makeFrame(dims[0], dims[1], cfg.theme, dims[2]);
+          single.querySelector("iframe").dataset.theme = cfg.theme;
+          stage.appendChild(single);
+        }
+      }
+
+      document.querySelectorAll("[data-view]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          cfg.view = b.dataset.view;
+          document.querySelectorAll("[data-view]").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+          renderFrames(true);
+        });
+      });
+      document.querySelectorAll("[data-theme]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var needReload = cfg.theme === "both" || b.dataset.theme === "both";
+          cfg.theme = b.dataset.theme;
+          document.querySelectorAll("[data-theme]").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+          if (needReload) renderFrames(true);
+          else {
+            stage.querySelectorAll("iframe").forEach(function (f) { f.dataset.theme = cfg.theme; });
+            renderFrames(false);
+          }
+        });
+      });
+      document.querySelectorAll("[data-scenario]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          cfg.scenario = b.dataset.scenario;
+          document.querySelectorAll("[data-scenario]").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+          renderFrames(false);
+        });
+      });
+      document.getElementById("btn-scale").addEventListener("click", function () {
+        cfg.scale = cfg.scale === 1 ? 1.25 : 1;
+        this.setAttribute("aria-pressed", String(cfg.scale === 1.25));
+        renderFrames(false);
+      });
+      document.getElementById("btn-motion").addEventListener("click", function () {
+        cfg.reducedMotion = !cfg.reducedMotion;
+        this.setAttribute("aria-pressed", String(cfg.reducedMotion));
+        renderFrames(false);
+      });
+
+      renderFrames(true);
+    })();
+  </script>
+</body>
+</html>

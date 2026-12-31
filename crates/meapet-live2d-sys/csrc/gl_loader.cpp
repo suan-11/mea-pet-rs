@@ -56,6 +56,19 @@ unsigned char __meapet_has_texture_barrier = 0;
 
 namespace {
 
+// Cubism's additive/multiplicative shader sets can alias the same program.
+// Their release loop visits every slot. Delete each live GL object just once
+// without consuming GL errors from the driver or modifying the SDK.
+using IsProgramProc = GLboolean (APIENTRY *)(GLuint);
+IsProgramProc is_program = nullptr;
+MEAPET_PFNGLDELETEPROGRAMPROC delete_program = nullptr;
+
+void APIENTRY delete_live_program(GLuint program) {
+    if (program && is_program(program) == GL_TRUE) {
+        delete_program(program);
+    }
+}
+
 void* resolve_gl_proc(const char* name) {
 #ifdef _WIN32
     PROC p = wglGetProcAddress(name);
@@ -140,7 +153,11 @@ extern "C" int meapet_gl_load_functions(char* err_buf, size_t err_buf_len) {
     LOAD_REQ(glCreateProgram);
     LOAD_REQ(glCreateShader);
     LOAD_REQ(glDeleteFramebuffers);
-    LOAD_REQ(glDeleteProgram);
+    if (!load_required(is_program, "glIsProgram", err_buf, err_buf_len) ||
+        !load_required(delete_program, "glDeleteProgram", err_buf, err_buf_len)) {
+        return -2;
+    }
+    __meapet_glDeleteProgram = delete_live_program;
     LOAD_REQ(glDeleteRenderbuffers);
     LOAD_REQ(glDeleteShader);
     LOAD_REQ(glDetachShader);

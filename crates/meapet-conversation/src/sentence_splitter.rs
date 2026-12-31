@@ -10,6 +10,25 @@ pub fn is_sentence_boundary(ch: char) -> bool {
     matches!(ch, '。' | '！' | '？' | '…' | '；' | '!' | '?' | ';' | '\n')
 }
 
+/// Select a prefix of confirmed speech without discarding the punctuation
+/// that controls GPT-SoVITS prosody. Preserve repeated clauses and merge
+/// a short greeting into the sentence following it.
+pub(crate) fn first_utterance(text: &str) -> &str {
+    let mut spoken = 0;
+    let mut after_stop = false;
+    for (i, c) in text.char_indices() {
+        if is_sentence_boundary(c) {
+            after_stop = spoken >= DEFAULT_MIN_CHARS;
+        } else if !c.is_whitespace() && !"\u{201d}\u{2019}」』\"".contains(c) {
+            if after_stop {
+                return &text[..i];
+            }
+            spoken += usize::from(c.is_alphanumeric());
+        }
+    }
+    text
+}
+
 /// Incremental sentence buffer for low-latency sentence-level TTS streaming.
 #[derive(Clone, Debug)]
 pub struct SentenceBuffer {
@@ -88,6 +107,22 @@ pub fn normalize_for_voice_match(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verified_utterances_keep_punctuation_decimals_and_intended_repeats() {
+        let text = "你好！今天气温是 23.5 度。快看，快看，窗外下雪了？！";
+        let head = first_utterance(text);
+        assert_eq!(head, "你好！今天气温是 23.5 度。");
+        assert_eq!(
+            first_utterance(&text[head.len()..]),
+            "快看，快看，窗外下雪了？！"
+        );
+        assert_eq!(
+            first_utterance("快看，快看，下雪啦！  \u{201d}明天见。"),
+            "快看，快看，下雪啦！  \u{201d}"
+        );
+        assert_eq!(first_utterance("等等，我在这里。"), "等等，我在这里。");
+    }
 
     #[test]
     fn splits_chinese_sentences_preserves_decimals_and_merges_short_fragments() {

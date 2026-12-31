@@ -6,7 +6,7 @@ pub mod security;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, State};
@@ -65,7 +65,7 @@ struct McpState {
     listen_ip: IpAddr,
     port: u16,
     allowed_ip: IpAddr,
-    auth_token: Vec<u8>,
+    auth_token: Arc<RwLock<Vec<u8>>>,
     use_tls: bool,
     max_body_bytes: usize,
     limiter: SlidingRateLimiter,
@@ -77,7 +77,9 @@ struct McpState {
 pub struct CompanionMcpServer {
     local_addr: SocketAddr,
     use_tls: bool,
+    auth_token: Arc<RwLock<Vec<u8>>>,
     shutdown: CancellationToken,
+    stopped: CancellationToken,
 }
 
 impl CompanionMcpServer {
@@ -95,11 +97,12 @@ impl CompanionMcpServer {
             .local_addr()
             .map_err(|e| format!("读取本地监听地址失败: {e}"))?;
 
+        let auth_token = Arc::new(RwLock::new(validated.auth_token));
         let state = Arc::new(McpState {
             listen_ip: local_addr.ip(),
             port: local_addr.port(),
             allowed_ip: validated.allowed_ip,
-            auth_token: validated.auth_token,
+            auth_token: Arc::clone(&auth_token),
             use_tls: validated.use_tls,
             max_body_bytes: validated.max_body_bytes,
             limiter: SlidingRateLimiter::new(validated.rate_limit_per_minute),
@@ -117,6 +120,8 @@ impl CompanionMcpServer {
 
         let shutdown = CancellationToken::new();
         let task_shutdown = shutdown.clone();
+        let stopped = CancellationToken::new();
+        let listener_done = stopped.clone();
         let tls_acceptor = validated.tls_config.map(TlsAcceptor::from);
 
         tokio::spawn(async move {
@@ -131,6 +136,7 @@ impl CompanionMcpServer {
 
                 let app = router.clone();
                 let acceptor = tls_acceptor.clone();
+                let stop_connection = task_shutdown.clone();
                 tokio::spawn(async move {
                     let svc = hyper::service::service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
                         req.extensions_mut().insert(ConnectInfo(peer_addr));
@@ -141,22 +147,35 @@ impl CompanionMcpServer {
                         }
                     });
 
-                    let conn_builder = AutoConnBuilder::new(TokioExecutor::new());
-                    if let Some(tls) = acceptor {
-                        if let Ok(tls_stream) = tls.accept(tcp_stream).await {
-                            let _ = conn_builder.serve_connection(TokioIo::new(tls_stream), svc).await;
+                    let serve = async {
+                        let builder = AutoConnBuilder::new(TokioExecutor::new());
+                        if let Some(tls) = acceptor {
+                            if let Ok(stream) = tls.accept(tcp_stream).await {
+                                let _ = builder.serve_connection(TokioIo::new(stream), svc).await;
+                            }
+                        } else {
+                            let _ = builder.serve_connection(TokioIo::new(tcp_stream), svc).await;
                         }
-                    } else {
-                        let _ = conn_builder.serve_connection(TokioIo::new(tcp_stream), svc).await;
+                    };
+                    // Stop keep-alive connections and pending TLS handshakes
+                    // when control is disabled or the listener is replaced.
+                    tokio::select! {
+                        biased;
+                        _ = stop_connection.cancelled() => {}
+                        _ = serve => {}
                     }
                 });
             }
+            drop(listener);
+            listener_done.cancel();
         });
 
         Ok(Self {
             local_addr,
             use_tls: validated.use_tls,
+            auth_token,
             shutdown,
+            stopped,
         })
     }
 
@@ -169,8 +188,27 @@ impl CompanionMcpServer {
         format!("{scheme}://{}/mcp", self.local_addr)
     }
 
+    /// Reuse the validated listener, including its TLS and rate limits.
+    /// Every request, including keep-alive, checks the current credential.
+    pub fn replace_auth_token(&self, token: &str) -> Result<(), String> {
+        let token = token.trim();
+        if token.len() < MIN_AUTH_TOKEN_LEN {
+            return Err(format!("控制令牌至少需要 {MIN_AUTH_TOKEN_LEN} 字节"));
+        }
+        let mut active = self.auth_token.write().unwrap_or_else(|e| e.into_inner());
+        *active = token.as_bytes().to_vec();
+        Ok(())
+    }
+
     pub fn shutdown(&self) {
         self.shutdown.cancel();
+    }
+
+    /// Wait for the old socket to be released before rebinding the same
+    /// configured address. Cancellation alone does not release a TcpListener.
+    pub async fn stop(self) {
+        self.shutdown();
+        self.stopped.cancelled().await;
     }
 }
 
@@ -222,7 +260,11 @@ async fn handle_mcp_request(
     let auth_hdr = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
-    if !verify_bearer_token(auth_hdr, &state.auth_token) {
+    let authorized = {
+        let current = state.auth_token.read().unwrap_or_else(|e| e.into_inner());
+        verify_bearer_token(auth_hdr, &current)
+    };
+    if !authorized {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({"error": "invalid_bearer_token"})),
@@ -429,6 +471,38 @@ mod tests {
             .unwrap();
         }
         reg
+    }
+
+    #[tokio::test]
+    async fn rotation_revokes_the_previous_token_and_listener_can_be_rebound() {
+        let first = "first-test-control-token-local-00001";
+        let next = "second-test-control-token-local-0002";
+        let mut cfg = McpServerConfig {
+            auth_token: first.into(),
+            port: 0,
+            ..Default::default()
+        };
+        let registry = test_registry(Arc::new(AtomicUsize::new(0)));
+        let server = CompanionMcpServer::start(cfg.clone(), registry.clone()).await.unwrap();
+        let url = server.endpoint_url();
+        cfg.port = server.local_addr().port();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let post = |token: &str| client.post(&url)
+            .bearer_auth(token)
+            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+        assert_eq!(post(first).send().await.unwrap().status(), StatusCode::OK);
+        assert!(server.replace_auth_token("too-short").is_err());
+        assert_eq!(post(first).send().await.unwrap().status(), StatusCode::OK);
+        server.replace_auth_token(next).unwrap();
+        assert_eq!(post(first).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(post(next).send().await.unwrap().status(), StatusCode::OK);
+        server.stop().await;
+        assert!(post(next).send().await.is_err());
+        let rebound = CompanionMcpServer::start(cfg, registry).await.unwrap();
+        assert_eq!(rebound.endpoint_url(), url);
+        assert_eq!(post(next).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(post(first).send().await.unwrap().status(), StatusCode::OK);
+        rebound.stop().await;
     }
 
     #[tokio::test]

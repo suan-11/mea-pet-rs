@@ -11,6 +11,7 @@ pub mod mimo;
 pub mod router;
 pub mod sherpa;
 pub mod translation;
+mod vits;
 pub mod voice_packs;
 
 use serde::{Deserialize, Serialize};

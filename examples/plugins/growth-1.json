@@ -1,0 +1,11 @@
+{
+  "api": 2,
+  "id": "affection",
+  "version": "1.0.0",
+  "profile": {
+    "growth": {
+      "chat": 3,
+      "pet": 1
+    }
+  }
+}

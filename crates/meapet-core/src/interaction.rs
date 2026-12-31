@@ -70,33 +70,17 @@ pub struct InteractionOutcome {
     pub motion_index: i32,
     pub wav_bytes: Option<Vec<u8>>,
     pub bubble_duration_ms: u64,
-    pub award_affection: bool,
 }
 
-const UPPER_FALLBACKS: &[(&str, &str)] = &[
-    ("……别摸我头发。", "annoyed"),
-    ("……有事吗？", "curious"),
-    ("哼。", "melancholy"),
-    ("……", "shy"),
-    ("别摸了……", "annoyed"),
-];
-
-const LOWER_LEFT_FALLBACKS: &[(&str, &str)] = &[
-    ("喂，戳左边干嘛？", "annoyed"),
-    ("……手拿开一点啦。", "shy"),
-    ("唔，有点痒……", "curious"),
-];
-
-const LOWER_RIGHT_FALLBACKS: &[(&str, &str)] = &[
-    ("别乱碰啦！", "annoyed"),
-    ("再戳我就要生气了哦。", "angry"),
-    ("……你想聊点什么吗？", "curious"),
-];
+// A tap can animate immediately. Dialogue is generated separately by
+// the host; an unavailable model must never substitute a recorded line.
+const UPPER_MOODS: &[&str] = &["annoyed","curious","melancholy","shy"];
+const LOWER_LEFT_MOODS: &[&str] = &["annoyed","shy","curious"];
+const LOWER_RIGHT_MOODS: &[&str] = &["annoyed","angry","curious"];
 
 /// Stateful cooldown-protected body-zone interaction engine.
 pub struct PetInteractionEngine {
     last_trigger: Mutex<Option<Instant>>,
-    last_affection: Mutex<Option<Instant>>,
     counter: AtomicU64,
 }
 
@@ -110,7 +94,6 @@ impl PetInteractionEngine {
     pub fn new() -> Self {
         Self {
             last_trigger: Mutex::new(None),
-            last_affection: Mutex::new(None),
             counter: AtomicU64::new(0),
         }
     }
@@ -149,25 +132,13 @@ impl PetInteractionEngine {
             *last = Some(now);
         }
 
-        // Affection awards at most once every 30 seconds from pats (in addition to daily cap 15).
-        let award_affection = {
-            let mut last_aff = self
-                .last_affection
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let allow = last_aff
-                .map(|prev| now.saturating_duration_since(prev) >= Duration::from_secs(30))
-                .unwrap_or(true);
-            if allow {
-                *last_aff = Some(now);
-            }
-            allow
-        };
-
         let seq = self.counter.fetch_add(1, Ordering::Relaxed) as usize;
         let min_bubble = interaction_bubble_ms.max(1500);
 
-        if let Some((clip_path, text)) = pick_zone_audio_clip(zone, cfg, base_dir, seq) {
+        let reaction = base_dir.and_then(|dir| meapet_addons::matching_reaction(dir, zone.dir_name(), seq));
+        let preferred = matches!(reaction, Some((_, true)));
+        let clip = if preferred { None } else { pick_zone_audio_clip(zone, cfg, base_dir, seq) };
+        if let Some((clip_path, text)) = clip {
             if let Ok(wav_bytes) = fs::read(&clip_path) {
                 let audio_ms = parse_wav_duration_ms(&wav_bytes).unwrap_or(0);
                 let bubble_duration_ms = bubble_duration_ms(audio_ms, min_bubble);
@@ -179,22 +150,20 @@ impl PetInteractionEngine {
                     motion_index: 0,
                     wav_bytes: Some(wav_bytes),
                     bubble_duration_ms,
-                    award_affection,
                 });
             }
         }
 
         let pool = match zone {
-            BodyZone::Upper => UPPER_FALLBACKS,
-            BodyZone::LowerLeft => LOWER_LEFT_FALLBACKS,
-            BodyZone::LowerRight => LOWER_RIGHT_FALLBACKS,
+            BodyZone::Upper => UPPER_MOODS,
+            BodyZone::LowerLeft => LOWER_LEFT_MOODS,
+            BodyZone::LowerRight => LOWER_RIGHT_MOODS,
         };
-        let (text, mood) = pool[seq % pool.len()];
-        // Keep recorded captions paired with their audio. Only replace text-only fallbacks.
-        let reaction = base_dir.and_then(|dir| meapet_addons::reaction(dir, zone.dir_name(), seq));
+        let mood = pool[seq % pool.len()];
+        // Never pair a plugin line with the recording of a different caption.
         let (display_text, mood) = match reaction {
-            Some(r) => (r.text, r.mood),
-            None => (text.to_string(), mood.to_string()),
+            Some((r, _)) => (r.text, r.mood),
+            None => (String::new(), mood.to_string()),
         };
         Some(InteractionOutcome {
             zone,
@@ -204,7 +173,6 @@ impl PetInteractionEngine {
             motion_index: 0,
             wav_bytes: None,
             bubble_duration_ms: min_bubble,
-            award_affection,
         })
     }
 }
@@ -344,7 +312,7 @@ pub async fn precache(mut cfg: meapet_config::ConfigV2, base: &Path) -> Result<u
     use std::io::Write;
     cfg.tts.translation.prefer_model_target_lang = false;
     cfg.tts.translation.translate_when_unsupported = false;
-    let router = super::build_tts_router(&cfg);
+    let router = super::build_tts_router(&cfg, Some(base));
     let lang = canonical_tts_language(&cfg.tts.voice_lang);
     if !matches!(
         router.active_engine(),
@@ -461,7 +429,6 @@ mod tests {
         assert_eq!(first.display_text, "自定义摸头");
         assert!(first.wav_bytes.is_some());
         assert!(first.bubble_duration_ms >= 3000);
-        assert!(first.award_affection);
 
         // Within cooldown -> suppressed
         assert!(engine
@@ -485,8 +452,19 @@ mod tests {
             )
             .expect("second trigger after cooldown");
         assert!(second.wav_bytes.is_none());
-        assert!(!second.display_text.is_empty());
-        assert!(!second.award_affection); // within 30s affection throttle
+        assert!(second.display_text.is_empty()); // no canned fallback
+
+        let mut reg = meapet_addons::Registry::open(&root).unwrap();
+        reg.apply(include_bytes!("../../../examples/plugins/greeting-1.json"), None, None).unwrap();
+        let click = |s| engine.trigger_at(BodyZone::Upper, &cfg, Some(&root), 3000, t0 + Duration::from_secs(s)).unwrap();
+        assert_eq!(click(4).display_text, "自定义摸头");
+        reg.set_preferred("greeting", true).unwrap();
+        let line = click(6);
+        assert_eq!(line.display_text, "欢迎回来！");
+        assert!(line.wav_bytes.is_none());
+        reg.set_enabled("greeting", false).unwrap();
+        assert_eq!(click(8).display_text, "自定义摸头");
+        drop(reg);
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -1,0 +1,34 @@
+{
+  "skill": 1,
+  "id": "double-rhai",
+  "version": "1.0.0",
+  "name": "两倍计算",
+  "description": "对一个整数计算两倍，使用受限整数表达式。",
+  "aliases": [
+    "翻倍"
+  ],
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "workflow": {
+    "input": "integer",
+    "output": "integer",
+    "steps": [
+      {
+        "id": "s1",
+        "op": "rhai.integer.v1",
+        "from": [
+          "input"
+        ]
+      }
+    ],
+    "rhai": "x * 2"
+  },
+  "tests": [
+    {
+      "input": 7,
+      "expect": 14
+    }
+  ]
+}

@@ -9,7 +9,9 @@ extern "C" {
 // Opaque handle representing a loaded Live2D Cubism model and its OpenGL renderer.
 typedef struct MeapetLive2dModel MeapetLive2dModel;
 
-// 15-function thin C ABI boundary (no C++ objects exposed across FFI).
+// Thread-local callback for the duration of one synchronous model load.
+typedef void (*MeapetLoadTrace)(const char* stage);
+void meapet_live2d_set_load_trace(MeapetLoadTrace listener);
 int32_t meapet_live2d_init(void);
 void meapet_live2d_dispose(void);
 int32_t meapet_live2d_gl_init(void);
@@ -17,6 +19,8 @@ int32_t meapet_live2d_gl_init(void);
 MeapetLive2dModel* meapet_live2d_load(const char* model3_json_path);
 void meapet_live2d_destroy(MeapetLive2dModel* model);
 
+/* Four floats in model units: left, bottom, right, top. */
+int32_t meapet_live2d_get_framing(const MeapetLive2dModel* model, float* out_bounds);
 int32_t meapet_live2d_get_canvas_pixels(
     const MeapetLive2dModel* model,
     float* out_width,

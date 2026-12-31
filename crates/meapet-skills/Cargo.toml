@@ -1,0 +1,30 @@
+[package]
+name = "meapet-skills"
+description = "Local Skill v1 workflows, independent verification and short-lived Rust worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "meapet-skill-worker"
+path = "src/worker_main.rs"
+
+[dependencies]
+meapet-memory = { path = "../meapet-memory" }
+rhai = { version = "=1.28.0", default-features = false, features = ["std", "only_i64", "no_float", "no_module", "no_time", "no_function", "no_custom_syntax", "no_object", "no_closure", "no_optimize"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+semver = "1"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+getrandom = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization",
+    "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_JobObjects",
+    "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Memory",
+    "Win32_System_IO", "Win32_System_WindowsProgramming"
+] }

@@ -9,6 +9,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayAction {
     ShowPanel,
+    TogglePet,
     ToggleStandbyClickThrough,
     ToggleVoiceInput,
     WatchScreenNow,
@@ -173,6 +174,7 @@ mod win32_tray {
     const CMD_TOGGLE_VOICE: usize = 1005;
     const CMD_WATCH_NOW: usize = 1006;
     const CMD_CHECK_UPDATES: usize = 1007;
+    const CMD_TOGGLE_PET: usize = 1008;
 
     struct TrayShared {
         cb: Arc<dyn Fn(TrayAction) + Send + Sync>,
@@ -258,6 +260,7 @@ mod win32_tray {
                     let menu = CreatePopupMenu();
                     if !menu.is_null() {
                         AppendMenuW(menu, MF_STRING, CMD_SHOW_PANEL, to_wide("打开 MeaPet 交互面板").as_ptr());
+                        AppendMenuW(menu, MF_STRING, CMD_TOGGLE_PET, to_wide("显示 / 隐藏桌宠").as_ptr());
                         AppendMenuW(menu, MF_STRING, CMD_TOGGLE_VOICE, to_wide("语音输入开始 / 停止").as_ptr());
                         AppendMenuW(menu, MF_STRING, CMD_WATCH_NOW, to_wide("立即看屏观察").as_ptr());
                         AppendMenuW(menu, MF_STRING, CMD_TOGGLE_STANDBY, to_wide("切换待机点击穿透").as_ptr());
@@ -310,6 +313,7 @@ mod win32_tray {
                     let cb = &shared.cb;
                     match cmd_id {
                         CMD_SHOW_PANEL => cb(TrayAction::ShowPanel),
+                        CMD_TOGGLE_PET => cb(TrayAction::TogglePet),
                         CMD_TOGGLE_STANDBY => cb(TrayAction::ToggleStandbyClickThrough),
                         CMD_TOGGLE_VOICE => cb(TrayAction::ToggleVoiceInput),
                         CMD_WATCH_NOW => cb(TrayAction::WatchScreenNow),
@@ -392,7 +396,13 @@ mod win32_tray {
             let copy_len = wide_tip.len().min(nid.szTip.len() - 1);
             nid.szTip[..copy_len].copy_from_slice(&wide_tip[..copy_len]);
 
-            Shell_NotifyIconW(NIM_ADD, &nid);
+            if Shell_NotifyIconW(NIM_ADD, &nid) == 0 {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                DestroyWindow(hwnd);
+                drop(Box::from_raw(boxed));
+                let _ = ready_tx.send(Err("Windows tray registration failed".into()));
+                return;
+            }
             let _ = ready_tx.send(Ok(hwnd as isize));
 
             let mut msg: MSG = std::mem::zeroed();

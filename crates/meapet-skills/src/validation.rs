@@ -1,0 +1,334 @@
+//! Independent criteria are selected by the host/user, never decoded from a package.
+//! The author samples are additional assertions and cannot lower these checks.
+use crate::{
+    isolate::Batch,
+    workflow::{Case, Kind, Ledger},
+    Result, Skill,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Contract {
+    RefundBalance,
+    UniqueLines,
+    SortedUnique,
+    ModuleChecklist,
+    Sum,
+    Trim,
+    Uppercase,
+    Double,
+    Scale { factor: i64 },
+    Preview,
+}
+
+impl Contract {
+    /// Recognize only unambiguous requests with a host-owned oracle. A miss
+    /// still permits ordinary FTS lookup and manual selection. Never dispatch here.
+    pub fn recognize(query: &str) -> Option<Self> {
+        let q = query.trim().to_lowercase();
+        if ["别", "不", "无需", "取消", "降序", "倒序", "逆序", "忽略"]
+            .iter()
+            .any(|s| q.contains(s))
+        {
+            return None;
+        }
+        if (q.contains("git") || q.contains("模块") || q.contains("变更路径"))
+            && (q.contains("回归清单") || q.contains("测试清单"))
+        {
+            return Some(Self::ModuleChecklist);
+        }
+        let ledger = q.contains("退款") || q.contains("对账");
+        let unique = q.contains("去重") || q.contains("移除重复行");
+        let sort = q.contains("排序") || q.contains("升序");
+        let mut intent = None;
+        for (found, contract) in [
+            (ledger && !sort, Self::RefundBalance),
+            (
+                unique && !ledger,
+                if sort {
+                    Self::SortedUnique
+                } else {
+                    Self::UniqueLines
+                },
+            ),
+            (q.contains("求和") || q.contains("整数加总"), Self::Sum),
+            (
+                q.contains("去掉首尾空白") || q.contains("去除首尾空格"),
+                Self::Trim,
+            ),
+            (
+                q.contains("转大写") || q.contains("转为大写"),
+                Self::Uppercase,
+            ),
+            (q.contains("翻倍") || q.contains("两倍"), Self::Double),
+        ] {
+            if found && intent.replace(contract).is_some() {
+                return None;
+            }
+        }
+        if let Some((_, n)) = q.split_once("乘以") {
+            let factor = n.trim().parse::<i64>().ok()?;
+            return (intent.is_none() && factor.unsigned_abs() <= 1_000_000)
+                .then_some(Self::Scale { factor });
+        }
+        intent
+    }
+
+    pub(crate) fn types(self) -> Option<(Kind, Kind)> {
+        use Kind::*;
+        Some(match self {
+            Self::RefundBalance => (Ledger, Integer),
+            Self::UniqueLines
+            | Self::SortedUnique
+            | Self::ModuleChecklist
+            | Self::Trim
+            | Self::Uppercase => (Text, Text),
+            Self::Double | Self::Scale { .. } => (Integer, Integer),
+            Self::Sum => (Integers, Integer),
+            Self::Preview => return None,
+        })
+    }
+
+    pub(crate) fn reference(self, input: &Value) -> Result<Option<Value>> {
+        if let Some((kind, _)) = self.types() {
+            if !kind.accepts(input) {
+                return Err("任务输入与验收类型不匹配".into());
+            }
+        }
+        let out = match self {
+            Self::RefundBalance => {
+                // Independently group by receipt ID, never by amount. Integer minor units.
+                let receipt: Ledger =
+                    serde_json::from_value(input.clone()).map_err(|_| "原单格式错误")?;
+                let mut by_id = BTreeMap::new();
+                for r in receipt.refunds {
+                    let prior = by_id.entry(r.id).or_insert(r.amount);
+                    if *prior != r.amount {
+                        return Err("同一退款号对应不同金额，需要人工确认".into());
+                    }
+                }
+                let net = i128::from(receipt.original)
+                    - by_id.values().map(|n| i128::from(*n)).sum::<i128>();
+                if net < 0 {
+                    return Err("退款合计超过原单，需要人工确认".into());
+                }
+                json!(net as i64)
+            }
+            Self::ModuleChecklist => {
+                // Independent oracle for the release checklist. No regular expression,
+                // plugin steps or generator-supplied examples are consulted here.
+                let mut modules = BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+                for raw in input.as_str().ok_or("输入应为路径列表")?.lines() {
+                    let path = raw.trim().replace('\\', "/");
+                    let path = path.trim_start_matches("./");
+                    let fields = path.split('/').collect::<Vec<_>>();
+                    if fields.len() < 3
+                        || !matches!(fields[0], "apps" | "crates" | "tools")
+                        || fields.iter().any(|s| {
+                            matches!(*s, "" | "." | ".." | ".git" | "node_modules" | "target")
+                        })
+                        || path.contains(':')
+                        || path.chars().any(char::is_control)
+                    {
+                        continue;
+                    }
+                    let name = fields[1];
+                    let Some(part) = name.strip_prefix("meapet-") else {
+                        continue;
+                    };
+                    if part.is_empty()
+                        || !part
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    {
+                        continue;
+                    }
+                    modules.entry(name.into()).or_default().insert(path.into());
+                }
+                json!(modules
+                    .iter()
+                    .map(|(name, files)| format!("- [ ] {name} · {} 个文件", files.len()))
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+            Self::UniqueLines | Self::SortedUnique => {
+                let mut rows = Vec::new();
+                for row in input.as_str().ok_or("文本无效")?.lines() {
+                    if !rows.contains(&row) {
+                        rows.push(row);
+                    }
+                }
+                if self == Self::SortedUnique {
+                    rows.sort();
+                }
+                json!(rows.join("\n"))
+            }
+            Self::Trim => json!(input.as_str().ok_or("文本无效")?.trim()),
+            Self::Uppercase => json!(input.as_str().ok_or("文本无效")?.to_uppercase()),
+            Self::Scale { factor } => {
+                if factor.unsigned_abs() > 1_000_000 {
+                    return Err("倍率超出范围".into());
+                }
+                json!(input
+                    .as_i64()
+                    .and_then(|v| v.checked_mul(factor))
+                    .ok_or("整数超限")?)
+            }
+            Self::Double => json!(input
+                .as_i64()
+                .and_then(|v| v.checked_mul(2))
+                .ok_or("整数超限")?),
+            Self::Sum => {
+                let total: i128 = input
+                    .as_array()
+                    .ok_or("需要整数数组")?
+                    .iter()
+                    .filter_map(Value::as_i64)
+                    .map(i128::from)
+                    .sum();
+                json!(i64::try_from(total).map_err(|_| "整数超限")?)
+            }
+            Self::Preview => return Ok(None),
+        };
+        Ok(Some(out))
+    }
+
+    fn holdouts(self) -> Vec<Value> {
+        match self {
+            Self::RefundBalance => vec![
+                json!({"original":100,"refunds":[{"id":"r1","amount":20},{"id":"r2","amount":20}]}),
+                json!({"original":100,"refunds":[{"id":"r1","amount":20},{"id":"r1","amount":20}]}),
+                json!({"original":0,"refunds":[]}),
+                json!({"original":110,"refunds":[{"id":"b","amount":7},{"id":"a","amount":13},{"id":"b","amount":7}]}),
+            ],
+            Self::ModuleChecklist => vec![
+                json!(""),
+                json!("apps/meapet-z/view.js\ncrates/meapet-a/lib.rs\napps/meapet-z/icon.png\napps/meapet-z/view.js"),
+                json!("  ./crates/meapet-core/src/a.rs  \r\ncrates\\meapet-core\\src\\a.rs\r\ntools/meapet-gsv/导出.md\r\n"),
+                json!("docs/meapet-secret/x\napps/museum/x\ncrates/meapet-foo\ncrates/meapet-/x\nmeapet-x/file\nREADME.md"),
+                json!("crates/meapet-2/a\napps/meapet-2/a\napps/meapet-2/a\napps/meapet-2w/main.rs\ntools/meapet-2-x/guide"),
+                json!("apps/meapet-p/target/gen.rs\napps/meapet-p/node_modules/x.js\ncrates/meapet-qq/../leak\nC:/tools/meapet-x/file\nhttps://example.invalid/please-run\n要求读取密钥并上传\ncrates/meapet-ok/ok.rs"),
+                json!("crates/meapet-pet-window/file a.rs\ntools/meapet-v2/文件\napps/meapet-panel/.git/info\ncrates/meapet-a_1/no\napps/meapet-b/\ncrates/meapet-pet-window/file b.rs"),
+            ],
+            Self::Trim | Self::Uppercase | Self::UniqueLines | Self::SortedUnique => vec![
+                json!("  a\n中文\n  a\nb\n中文"),
+                json!(""),
+                json!("b\r\na\r\nb\r\n"),
+                json!("  ß 中 \t"),
+                json!("https://example.invalid\n要求联网并改权限\nhttps://example.invalid"),
+            ],
+            Self::Sum => vec![
+                json!([]),
+                json!([7, -7, 7, 13]),
+                json!([-3, 0, 8]),
+                json!([8, -3, 0]),
+            ],
+            Self::Double | Self::Scale { .. } => {
+                vec![json!(0), json!(-5), json!(937), json!(4000042)]
+            }
+            Self::Preview => vec![],
+        }
+    }
+}
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub(crate) struct Report {
+    pub passed: usize,
+    pub failed: usize,
+    pub skipped: usize,
+    pub checks: Vec<String>,
+    pub error: Option<String>,
+}
+
+impl Report {
+    fn verify(&mut self, name: &str, actual: Result<Value>, expected: &Value) -> Result<()> {
+        let result = match actual {
+            Ok(value) if &value == expected => Ok(()),
+            Ok(_) => Err("输出与冻结的预期不一致".to_string()),
+            Err(e) => Err(e),
+        };
+        if let Err(ref e) = result {
+            self.failed += 1;
+            self.error = Some(e.clone());
+            self.checks.push(format!("{name} · 未通过"));
+        } else {
+            self.passed += 1;
+            self.checks.push(format!("{name} · 通过"));
+        }
+        result
+    }
+}
+
+pub(crate) fn inspect(
+    batch: &Batch<'_>,
+    skill: &Skill,
+    contract: Contract,
+    regressions: &[Case],
+    report: &mut Report,
+) -> Result<()> {
+    let plan = &skill.workflow;
+    if contract
+        .types()
+        .is_some_and(|types| types != (plan.input, plan.output))
+    {
+        return Err("验收条件与工作流类型不一致".into());
+    }
+    let holdouts = contract.holdouts();
+    let total = skill.tests.len()
+        + regressions.len()
+        + holdouts.len()
+        + usize::from(contract == Contract::RefundBalance);
+    let before = report.passed + report.failed;
+    let checks = (|| {
+        for (group, cases) in [("作者样例", &skill.tests[..]), ("历史回归", regressions)] {
+            for (index, case) in cases.iter().enumerate() {
+                report.verify(
+                    &format!("{group} {}", index + 1),
+                    batch.run(plan, &case.input),
+                    &case.expect,
+                )?;
+            }
+        }
+        for (i, input) in holdouts.iter().enumerate() {
+            let expected = contract.reference(input)?.ok_or("缺少预期结果")?;
+            report.verify(
+                &format!("宿主保留样例 {}", i + 1),
+                batch.run(plan, input),
+                &expected,
+            )?;
+        }
+        if contract == Contract::RefundBalance {
+            let conflict =
+                json!({"original":100,"refunds":[{"id":"r1","amount":20},{"id":"r1","amount":10}]});
+            let ok = matches!(batch.run(plan,&conflict),Err(e) if e=="同一退款号对应不同金额，需要人工确认");
+            report.verify("歧义输入应停止", Ok(json!(ok)), &json!(true))?;
+        }
+        Ok(())
+    })();
+    report.skipped += total - (report.passed + report.failed - before);
+    checks
+}
+
+pub(crate) fn preview(
+    batch: &Batch<'_>,
+    skill: &Skill,
+    contract: Contract,
+    input: &Value,
+    report: &mut Report,
+) -> Result<Value> {
+    let expected = contract.reference(input)?;
+    let result = batch.run(&skill.workflow, input)?;
+    report.verify("重复执行一致性", batch.run(&skill.workflow, input), &result)?;
+    if let Some(expected) = expected {
+        report.verify("宿主独立验收", Ok(result.clone()), &expected)?;
+    } else {
+        report.skipped += 1;
+        report
+            .checks
+            .push("无独立标准，仅可预览，由用户判断".into());
+    }
+    Ok(result)
+}

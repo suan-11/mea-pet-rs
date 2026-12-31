@@ -247,7 +247,7 @@ impl Default for UpdateConfig {
 pub const PET_WINDOW_STATE_FILENAME: &str = "pet_window_state.json";
 pub const WIZARD_WINDOW_STATE_FILENAME: &str = "wizard_window_state.json";
 
-const COORD_LIMIT: i32 = 1_000_000;
+const COORD_LIMIT: u32 = 1_000_000;
 const DIM_LIMIT: u32 = 32_768;
 
 /// Axis-aligned screen rectangle (monitor work area or window bounds).
@@ -298,7 +298,7 @@ fn default_size_factor() -> f32 {
 
 impl PetWindowState {
     pub fn sanitized(self) -> Option<Self> {
-        if self.x.abs() > COORD_LIMIT || self.y.abs() > COORD_LIMIT {
+        if self.x.unsigned_abs() > COORD_LIMIT || self.y.unsigned_abs() > COORD_LIMIT {
             return None;
         }
         let sf = if self.size_factor.is_finite() {
@@ -329,8 +329,8 @@ pub struct WizardWindowState {
 
 impl WizardWindowState {
     pub fn sanitized(self) -> Option<Self> {
-        if self.x.abs() > COORD_LIMIT
-            || self.y.abs() > COORD_LIMIT
+        if self.x.unsigned_abs() > COORD_LIMIT
+            || self.y.unsigned_abs() > COORD_LIMIT
             || self.width == 0
             || self.height == 0
             || self.width > DIM_LIMIT
@@ -545,23 +545,16 @@ pub fn clamp_position_to_work_areas(
         return (x, y);
     }
 
-    // Pick monitor with largest intersection, or closest center distance when completely offscreen.
-    let cx = (x as i64) + (width as i64) / 2;
-    let cy = (y as i64) + (height as i64) / 2;
-    let target = work_areas
-        .iter()
-        .copied()
-        .max_by(|a, b| {
-            let ia = win.intersection_area(*a);
-            let ib = win.intersection_area(*b);
-            ia.cmp(&ib).then_with(|| {
-                let da = dist2_to_center(cx, cy, *a);
-                let db = dist2_to_center(cx, cy, *b);
-                db.cmp(&da) // smaller distance wins
-            })
-        })
-        .unwrap_or(work_areas[0]);
+    fit_resized_window(win, work_areas)
+}
 
+/// Fit newly selected art on screen. A sprite may be much larger than the
+/// previous selection, so retaining a half-visible position can hide its face.
+pub fn fit_resized_window(win: ScreenRect, work_areas: &[ScreenRect]) -> (i32, i32) {
+    let ScreenRect { x, y, width, height } = win;
+    let Some(target) = work_area_for_window(win, work_areas) else {
+        return (x, y);
+    };
     let clamped_x = if width >= target.width {
         target.x
     } else {
@@ -573,6 +566,27 @@ pub fn clamp_position_to_work_areas(
         y.clamp(target.y, target.bottom().saturating_sub(height as i32))
     };
     (clamped_x, clamped_y)
+}
+
+/// Select the same work area for sizing the surface and fitting its position.
+pub fn work_area_for_window(win: ScreenRect, work_areas: &[ScreenRect]) -> Option<ScreenRect> {
+    let ScreenRect { x, y, width, height } = win;
+    // Pick monitor with largest intersection, or closest center distance when completely offscreen.
+    let cx = (x as i64) + (width as i64) / 2;
+    let cy = (y as i64) + (height as i64) / 2;
+    work_areas
+        .iter()
+        .copied()
+        .filter(|a| a.width > 0 && a.height > 0)
+        .max_by(|a, b| {
+            let ia = win.intersection_area(*a);
+            let ib = win.intersection_area(*b);
+            ia.cmp(&ib).then_with(|| {
+                let da = dist2_to_center(cx, cy, *a);
+                let db = dist2_to_center(cx, cy, *b);
+                db.cmp(&da) // smaller distance wins
+            })
+        })
 }
 
 fn dist2_to_center(cx: i64, cy: i64, rect: ScreenRect) -> i128 {
@@ -828,6 +842,15 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_saved_coordinates_are_ignored_without_signed_overflow() {
+        let state = serde_json::json!({"x": i32::MIN, "y": 0, "width": 640, "height": 740});
+        let panel: WizardWindowState = serde_json::from_value(state.clone()).unwrap();
+        let pet: PetWindowState = serde_json::from_value(state).unwrap();
+        assert!(panel.sanitized().is_none());
+        assert!(pet.sanitized().is_none());
+    }
 
     #[test]
     fn clamp_position_keeps_mostly_visible_and_clamps_offscreen_multi_monitor() {

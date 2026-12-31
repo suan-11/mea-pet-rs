@@ -1,0 +1,51 @@
+{
+  "skill": 1,
+  "id": "refund-balance",
+  "version": "1.0.0",
+  "name": "退款余额",
+  "description": "同一笔原单按退款编号去重，金额使用整数最小货币单位。",
+  "aliases": [
+    "对账",
+    "退款去重",
+    "退款核算"
+  ],
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "workflow": {
+    "input": "ledger",
+    "output": "integer",
+    "steps": [
+      {
+        "id": "s1",
+        "op": "ledger.balance.v1",
+        "from": [
+          "input"
+        ]
+      }
+    ]
+  },
+  "tests": [
+    {
+      "input": {
+        "original": 130,
+        "refunds": [
+          {
+            "id": "a",
+            "amount": 15
+          },
+          {
+            "id": "b",
+            "amount": 15
+          },
+          {
+            "id": "a",
+            "amount": 15
+          }
+        ]
+      },
+      "expect": 100
+    }
+  ]
+}

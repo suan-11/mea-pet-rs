@@ -243,7 +243,7 @@ impl std::fmt::Debug for OpenClawConfig {
         f.debug_struct("OpenClawConfig")
             .field("base_url", &self.base_url)
             .field("auth_token", &if self.auth_token.is_empty() { "" } else { "***" })
-            .field("session_key", &self.session_key)
+            .field("session_key", &if self.session_key.is_empty() { "" } else { "***" })
             .field("session_id", &self.session_id)
             .field("identity_path", &self.identity_path)
             .field("client_version", &self.client_version)

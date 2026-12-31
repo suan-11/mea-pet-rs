@@ -1,0 +1,11 @@
+{
+  "api": 2,
+  "id": "mea-voice",
+  "version": "1.0.0",
+  "profile": {
+    "voice": {
+      "engine": "gpt_sovits",
+      "speed": 1.05
+    }
+  }
+}

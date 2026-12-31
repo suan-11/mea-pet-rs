@@ -1,0 +1,20 @@
+# The native backend is an optional, separately built worker. Keep its external
+# checkout and bindgen dependency out of ordinary workspace builds and tests.
+[workspace]
+
+[package]
+name = "meapet-gsv"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+gpt-sovits-onnx-rs = { path = "../../../.dev/gsv-rs" }
+hound = "3.5"
+meapet-config = { path = "../../crates/meapet-config" }
+meapet-voice = { path = "../../crates/meapet-voice" }
+ort = { version = "=2.0.0-rc.13", features = ["load-dynamic"] }
+pinyin = { version = "0.10", default-features = false, features = ["plain"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

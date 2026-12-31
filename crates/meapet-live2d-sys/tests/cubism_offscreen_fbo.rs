@@ -2,21 +2,15 @@
 
 //! Real Win32 WGL offscreen FBO integration test for `meapet-live2d-sys`.
 //!
-//! Verifies end-to-end Cubism Native 5-r.5 FFI:
-//! 1. `init` -> `gl_init` -> `load(<MEAPET_LIVE2D_MODEL_PATH>)`
-//! 2. `canvas_pixels()` returns exact `(5000.0, 7000.0)`
-//! 3. `resize`, `set_auto_blink`, `set_auto_breath`, `set_param`, `start_motion`, `update_and_draw`
-//! 4. Transparent RGBA8 FBO readback confirms:
-//!    - Transparent corners (`alpha == 0`)
-//!    - Substantial opaque character pixels in center
-//!    - Premultiplied alpha invariant (`r <= a && g <= a && b <= a`) across 100% of pixels
-//!    - Parameter/motion change produces measurable pixel diff across frames
+//! No-model gate: real hidden WGL context, Cubism initialization, FBO pixel
+//! roundtrip, teardown and fresh context. Does not look for any artwork.
+//! The separate opt-in test accepts a model the caller is authorized to use.
 
 use std::ffi::{c_void, CString};
 use std::path::Path;
 use std::ptr;
 
-use meapet_live2d_sys::{Live2dRuntime, MotionPriority};
+use meapet_live2d_sys::Live2dRuntime;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC, HDC};
 use windows_sys::Win32::Graphics::OpenGL::{
@@ -76,7 +70,11 @@ fn load_gl_proc(name: &str) -> *const c_void {
     let c = CString::new(name).unwrap();
     let p = unsafe { wglGetProcAddress(c.as_ptr().cast()) };
     let ptr = p.map(|f| f as *const c_void).unwrap_or(ptr::null());
-    assert!(!ptr.is_null(), "wglGetProcAddress failed for {name}");
+    let address = ptr as usize;
+    assert!(
+        address > 3 && address != usize::MAX,
+        "missing WGL procedure {name}"
+    );
     ptr
 }
 
@@ -193,18 +191,29 @@ impl Drop for OffscreenWglContext {
     }
 }
 
-#[test]
-fn offscreen_fbo_loads_mea_model_and_renders_valid_premultiplied_alpha() {
-    let Ok(raw_model_path) = std::env::var("MEAPET_LIVE2D_MODEL_PATH") else {
-        return;
-    };
-    let model_path = Path::new(&raw_model_path);
-    assert!(
-        model_path.exists(),
-        "Expected local test model at {}",
-        model_path.display()
-    );
+static GL_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+#[test]
+fn offscreen_wgl_initializes_without_model() {
+    let _guard = GL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    for _ in 0..2 {
+        exercise_fbo(None);
+    }
+    println!("Cubism WGL and FBO readback OK (two complete lifetimes, no model)");
+}
+
+#[test]
+#[ignore = "requires an authorized local model in MEAPET_LIVE2D_MODEL_PATH"]
+fn offscreen_fbo_renders_authorized_model() {
+    let _guard = GL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let file = std::env::var_os("MEAPET_LIVE2D_MODEL_PATH")
+        .expect("explicitly set MEAPET_LIVE2D_MODEL_PATH for this test");
+    let path = Path::new(&file);
+    assert!(path.is_file(), "authorized model descriptor unavailable");
+    exercise_fbo(Some(path));
+}
+
+fn exercise_fbo(model_path: Option<&Path>) {
     const W: u32 = 500;
     const H: u32 = 700;
     let _gl_ctx = OffscreenWglContext::new(W as i32, H as i32);
@@ -240,155 +249,142 @@ fn offscreen_fbo_loads_mea_model_and_renders_valid_premultiplied_alpha() {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
         gl_gen_framebuffers(1, &mut fbo);
+        assert!(
+            color_tex != 0 && fbo != 0,
+            "failed to allocate offscreen target"
+        );
         gl_bind_framebuffer(GL_FRAMEBUFFER, fbo);
-        gl_framebuffer_texture_2d(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color_tex, 0);
+        gl_framebuffer_texture_2d(
+            GL_FRAMEBUFFER,
+            GL_COLOR_ATTACHMENT0,
+            GL_TEXTURE_2D,
+            color_tex,
+            0,
+        );
         let status = gl_check_framebuffer_status(GL_FRAMEBUFFER);
-        assert_eq!(status, GL_FRAMEBUFFER_COMPLETE, "FBO incomplete: 0x{status:x}");
+        assert_eq!(
+            status, GL_FRAMEBUFFER_COMPLETE,
+            "FBO incomplete: 0x{status:x}"
+        );
     }
 
     let runtime = Live2dRuntime::init().expect("Live2dRuntime::init");
     runtime.gl_init().expect("Live2dRuntime::gl_init");
 
-    // Verify nonexistent path returns a clean error rather than crashing.
-    let bad = runtime.load_model(r"d:\mea-pet-rs\nonexistent\missing.model3.json");
-    assert!(bad.is_err(), "missing model3.json must fail cleanly");
-
-    {
-        let mut model = runtime
-            .load_model(model_path)
-            .expect("load mea.model3.json");
-
-        let (cw, ch) = model.canvas_pixels().expect("canvas_pixels");
-        assert!(
-            (cw - 5000.0).abs() < 0.5 && (ch - 7000.0).abs() < 0.5,
-            "expected 5000x7000 canvas pixels, got ({cw}, {ch})"
+    assert!(
+        runtime.load_model("").is_err(),
+        "an empty path must fail cleanly"
+    );
+    let mut probe = [0u8; 4];
+    unsafe {
+        gl_bind_framebuffer(GL_FRAMEBUFFER, fbo);
+        glClearColor(0.0, 1.0, 0.0, 1.0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glReadPixels(
+            0,
+            0,
+            1,
+            1,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            probe.as_mut_ptr().cast(),
         );
+        assert_eq!(glGetError(), 0, "FBO readback failed");
+    }
+    assert_eq!(probe, [0, 255, 0, 255]);
 
-        model.resize(W, H).expect("resize");
+    if let Some(path) = model_path {
+        let mut model = runtime.load_model(path).expect("load authorized model");
+        let (cw, ch) = model.canvas_pixels().expect("canvas_pixels");
+        let bounds = model.framing().expect("unclipped model bounds");
+        assert!(cw.is_finite() && cw > 0.0 && ch.is_finite() && ch > 0.0);
         model.set_auto_blink(true).expect("set_auto_blink");
         model.set_auto_breath(true).expect("set_auto_breath");
-        model
-            .start_motion("Idle", Some(0), MotionPriority::Force)
-            .expect("start_motion Idle");
-        model
-            .set_param("ParamAngleX", 20.0, 1.0)
-            .expect("set_param ParamAngleX");
-        model.set_dragging(0.4, 0.2).expect("set_dragging");
-
-        // Render frame 1 into transparent RGBA8 FBO.
-        let mut frame1 = vec![0u8; (W * H * 4) as usize];
-        unsafe {
-            gl_bind_framebuffer(GL_FRAMEBUFFER, fbo);
-            glViewport(0, 0, W as i32, H as i32);
-            glClearColor(0.0, 0.0, 0.0, 0.0);
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        }
-        model.update_and_draw(0.016).expect("update_and_draw frame1");
-        unsafe {
-            glFinish();
-            glReadPixels(
-                0,
-                0,
-                W as i32,
-                H as i32,
-                GL_RGBA,
-                GL_UNSIGNED_BYTE,
-                frame1.as_mut_ptr().cast(),
-            );
-            let gl_err = glGetError();
-            assert_eq!(gl_err, 0, "OpenGL error after frame1: 0x{gl_err:x}");
-        }
-
-        // Verify corners are transparent (alpha == 0).
-        let pixel_at = |buf: &[u8], x: u32, y: u32| -> [u8; 4] {
-            let idx = ((y * W + x) * 4) as usize;
-            [buf[idx], buf[idx + 1], buf[idx + 2], buf[idx + 3]]
-        };
-        for (cx, cy) in [(0, 0), (W - 1, 0), (0, H - 1), (W - 1, H - 1)] {
-            let px = pixel_at(&frame1, cx, cy);
-            assert_eq!(
-                px[3], 0,
-                "expected transparent corner ({cx},{cy}), got RGBA={px:?}"
-            );
-        }
-
-        // Verify opaque character content AND strict premultiplied alpha across all pixels.
-        let mut opaque_count = 0usize;
-        let mut center_opaque = 0usize;
-        let mut pma_violations = 0usize;
-        for y in 0..H {
-            for x in 0..W {
-                let [r, g, b, a] = pixel_at(&frame1, x, y);
-                if r > a || g > a || b > a {
-                    pma_violations += 1;
-                }
-                if a >= 200 {
-                    opaque_count += 1;
-                    if (W / 4..(3 * W) / 4).contains(&x) && (H / 4..(3 * H) / 4).contains(&y) {
-                        center_opaque += 1;
-                    }
-                }
+        // Change the viewport rather than assuming a particular motion group,
+        // face parameter, canvas size, opaque center or active animation.
+        let mut draw = |width: u32, height: u32| {
+            model.resize(width, height).expect("resize");
+            assert_eq!(model.framing().unwrap(), bounds, "resize changed the camera subject");
+            let mut frame = vec![0u8; (W * H * 4) as usize];
+            unsafe {
+                gl_bind_framebuffer(GL_FRAMEBUFFER, fbo);
+                glViewport(
+                    ((W - width) / 2) as i32,
+                    ((H - height) / 2) as i32,
+                    width as i32,
+                    height as i32,
+                );
+                glClearColor(0.0, 0.0, 0.0, 0.0);
+                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             }
-        }
-        assert_eq!(
-            pma_violations, 0,
-            "premultiplied alpha violation: {pma_violations} pixels had RGB > A"
-        );
-        assert!(
-            opaque_count > 20_000,
-            "expected substantial opaque character pixels, got only {opaque_count}"
-        );
-        assert!(
-            center_opaque > 10_000,
-            "expected opaque character in center region, got only {center_opaque}"
-        );
-
-        // Render frame 2 with distinct head angle & motion tick to verify animation updates pixels.
-        model
-            .set_param("ParamAngleX", -25.0, 1.0)
-            .expect("set_param ParamAngleX -25");
-        model.set_dragging(-0.6, -0.3).expect("set_dragging -0.6");
-
-        let mut frame2 = vec![0u8; (W * H * 4) as usize];
-        unsafe {
-            gl_bind_framebuffer(GL_FRAMEBUFFER, fbo);
-            glViewport(0, 0, W as i32, H as i32);
-            glClearColor(0.0, 0.0, 0.0, 0.0);
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        }
-        model.update_and_draw(0.05).expect("update_and_draw frame2");
-        unsafe {
-            glFinish();
-            glReadPixels(
-                0,
-                0,
-                W as i32,
-                H as i32,
-                GL_RGBA,
-                GL_UNSIGNED_BYTE,
-                frame2.as_mut_ptr().cast(),
+            model.update_and_draw(0.016).expect("update_and_draw");
+            unsafe {
+                glFinish();
+                glReadPixels(
+                    0,
+                    0,
+                    W as i32,
+                    H as i32,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    frame.as_mut_ptr().cast(),
+                );
+                assert_eq!(glGetError(), 0, "OpenGL model readback failed");
+            }
+            assert!(
+                frame.chunks_exact(4).any(|p| p[3] != 0),
+                "empty rendered frame"
             );
-        }
-
-        let diff_pixels = frame1
+            assert!(
+                frame
+                    .chunks_exact(4)
+                    .all(|p| p[..3].iter().all(|&c| c <= p[3])),
+                "premultiplied-alpha violation"
+            );
+            frame
+        };
+        let full = draw(W, H);
+        let inset = draw(W / 2, H / 2);
+        assert_eq!(inset[3], 0, "inset must leave a transparent border");
+        let diff = full
             .chunks_exact(4)
-            .zip(frame2.chunks_exact(4))
+            .zip(inset.chunks_exact(4))
             .filter(|(a, b)| a != b)
             .count();
-        assert!(
-            diff_pixels > 5_000,
-            "expected parameter/motion update to change rendered pixels, got diff={diff_pixels}"
-        );
-        println!(
-            "[meapet-live2d-sys] FBO self-test OK: canvas=({cw}x{ch}), fbo={W}x{H}, opaque={opaque_count}, center_opaque={center_opaque}, pma_violations={pma_violations}, frame_diff_pixels={diff_pixels}"
-        );
+        assert!(diff > 0, "viewport change had no effect");
+        // Opt-in test: read the guard band *outside* each inset viewport too.
+        // A cropped frame can't pass merely by having some nontransparent pixels.
+        if std::env::var_os("MEAPET_VERIFY_FRAMING").is_some() {
+            println!("Unprojected bounds {bounds:.5?}");
+            for (w,h) in [(192,219), (214,300), (458,162), (148,620), (390,390)] {
+                let mut margins = [i32::MAX; 4];
+                let mut frames = 0;
+                for _ in 0..8 {
+                    let frame = draw(w,h);
+                    let (x0,y0) = (((W-w)/2) as i32, ((H-h)/2) as i32);
+                    for (i,_) in frame.chunks_exact(4).enumerate().filter(|(_,p)| p[3] != 0) {
+                        let (x,y) = ((i as u32%W) as i32-x0, (i as u32/W) as i32-y0);
+                        let edges = [x,h as i32-1-y,w as i32-1-x,y];
+                        for (m,d) in margins.iter_mut().zip(edges) {
+                            *m = (*m).min(d);
+                        }
+                    }
+                    frames += 1;
+                }
+                println!("fit {w}x{h} frames={frames} min_clear_LTRB={margins:?}");
+                assert!(margins.iter().all(|&m| m > 0 && m != i32::MAX), "alpha at or past edge");
+            }
+        }
+        println!("Cubism model FBO OK: {cw}x{ch}, viewport_diff_pixels={diff}");
     }
 
-    drop(runtime);
-
+    assert_eq!(unsafe { glGetError() }, 0, "GL error releasing model");
     unsafe {
         gl_bind_framebuffer(GL_FRAMEBUFFER, 0);
         gl_delete_framebuffers(1, &fbo);
         glDeleteTextures(1, &color_tex);
     }
+    assert_eq!(unsafe { glGetError() }, 0, "GL error releasing test FBO");
+    drop(runtime);
+    assert_eq!(unsafe { glGetError() }, 0, "GL error at teardown");
 }

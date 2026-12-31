@@ -86,14 +86,45 @@ impl Default for PetSnapshot {
     }
 }
 
+/// Never place an ephemeral test recipient in debug output.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TestRecipient(i64);
+
+impl TestRecipient {
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if !(5..=12).contains(&text.len()) || text.starts_with('0') || !text.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        text.parse().ok().map(Self)
+    }
+    pub fn number(&self) -> Option<i64> {
+        (10_000..=999_999_999_999).contains(&self.0).then_some(self.0)
+    }
+}
+
+impl std::fmt::Debug for TestRecipient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TestRecipient([redacted])")
+    }
+}
+
 /// Command payload sent from `meapet-panel` to `meapet-pet-window` / `meapet-desktop`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum PanelCommand {
     Ping,
+    /// Opt in to receiving desktop navigation requests on this IPC connection.
+    RegisterPanel,
+    /// Fixed, single-use test. No message, group or arbitrary action is accepted.
+    TestOnebotPrivate { recipient: TestRecipient },
     GetState,
+    GetLive2dPreview,
     SubmitChat {
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        route: Option<serde_json::Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         motion_group: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,8 +176,15 @@ pub enum PanelCommand {
         target: String,
     },
     CheckUpdates,
+    /// Requests a native confirmation dialog. Never transports the current token.
+    ManageControlToken { action: String },
     ListProviderPresets,
     ListVoicePacks,
+    /// Device names only. No recording stream is opened.
+    ListInputDevices,
+    /// Host-owned tasks. Only the authenticated local panel can use this endpoint.
+    SkillTask { request: serde_json::Value },
+    ModelRoute { request: serde_json::Value },
     ManagePlugin {
         action: String,
         plugin_id: String,
@@ -156,6 +194,10 @@ pub enum PanelCommand {
     GetConfig,
     SaveConfig {
         config_json: String,
+    },
+    GetGrowth,
+    CarePet {
+        action: String,
     },
     GetTimeline {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -193,6 +235,7 @@ pub enum PanelCommand {
         locked: bool,
     },
     UpdateMemory {
+        #[serde(rename = "record_id")]
         id: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         content: Option<String>,
@@ -212,9 +255,11 @@ pub enum PanelCommand {
         locked: Option<bool>,
     },
     DeleteMemory {
+        #[serde(rename = "record_id")]
         id: i64,
     },
     RestoreSupersededMemory {
+        #[serde(rename = "record_id")]
         id: i64,
     },
     GetMemoryOverview {
@@ -243,6 +288,7 @@ pub enum PanelCommand {
         highlights: Vec<String>,
     },
     DeleteDiary {
+        #[serde(rename = "record_id")]
         id: i64,
     },
     ListLorebook {
@@ -251,6 +297,7 @@ pub enum PanelCommand {
     },
     UpsertLorebookEntry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(rename = "record_id")]
         id: Option<i64>,
         scope: String,
         title: String,
@@ -260,6 +307,7 @@ pub enum PanelCommand {
         enabled: bool,
     },
     DeleteLorebookEntry {
+        #[serde(rename = "record_id")]
         id: i64,
     },
     ListForesights {
@@ -270,6 +318,7 @@ pub enum PanelCommand {
     },
     UpsertForesight {
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(rename = "record_id")]
         id: Option<i64>,
         scope: String,
         content: String,
@@ -279,10 +328,12 @@ pub enum PanelCommand {
         expires_at: Option<f64>,
     },
     SetForesightStatus {
+        #[serde(rename = "record_id")]
         id: i64,
         status: String,
     },
     DeleteForesight {
+        #[serde(rename = "record_id")]
         id: i64,
     },
     TriggerConsolidationNow {
@@ -301,6 +352,9 @@ pub enum PanelCommand {
 /// Envelope for commands sent from `meapet-panel` to `meapet-pet-window`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PanelToPet {
+    /// Local transport metadata. Neither a frame nor RegisterPanel can set this.
+    #[serde(skip)]
+    pub verified_panel: bool,
     pub id: u64,
     pub sent_unix_nanos: u64,
     #[serde(flatten)]
@@ -311,6 +365,7 @@ impl PanelToPet {
     /// Creates a command envelope stamped with `unix_nanos_now()`.
     pub fn new(id: u64, command: PanelCommand) -> Self {
         Self {
+            verified_panel: false,
             id,
             sent_unix_nanos: unix_nanos_now(),
             command,
@@ -501,6 +556,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn panel_identity_is_never_accepted_from_the_wire() {
+        let raw = serde_json::json!({"cmd":"submit_chat","id":7,
+            "sent_unix_nanos":123,"text":"检查 CLI","verified_panel":true});
+        let mut decoded: PanelToPet = serde_json::from_value(raw).unwrap();
+        assert!(!decoded.verified_panel);
+        decoded.verified_panel = true;
+        assert!(serde_json::to_value(decoded).unwrap().get("verified_panel").is_none());
+    }
+
+    #[test]
+    fn record_ids_are_distinct_from_ipc_request_ids() {
+        for command in [
+            PanelCommand::DeleteMemory { id: 27 },
+            PanelCommand::RestoreSupersededMemory { id: 27 },
+            PanelCommand::DeleteDiary { id: 27 },
+            PanelCommand::DeleteLorebookEntry { id: 27 },
+            PanelCommand::DeleteForesight { id: 27 },
+        ] {
+            let request = PanelToPet::new(501, command);
+            let encoded = encode_frame(&request).unwrap();
+            let decoded: PanelToPet = decode_frame(&encoded).unwrap();
+            assert_eq!(decoded.id, 501);
+            assert_eq!(serde_json::to_value(&decoded).unwrap()["record_id"], 27);
+        }
+    }
+
+    #[test]
     fn serde_roundtrip_all_panel_to_pet_and_chinese_utf8() {
         let chinese = "你好，Mea！测试中文输入法 🎀";
         let samples = vec![
@@ -509,6 +591,7 @@ mod tests {
             PanelToPet::new(
                 3,
                 PanelCommand::SubmitChat {
+                    route: None,
                     text: chinese.to_string(),
                     motion_group: Some("Idle".to_string()),
                     motion_index: Some(0),
@@ -587,6 +670,7 @@ mod tests {
         let huge = PanelToPet::new(
             99,
             PanelCommand::SubmitChat {
+                route: None,
                 text: "a".repeat(MAX_IPC_FRAME_BYTES + 128),
                 motion_group: None,
                 motion_index: None,

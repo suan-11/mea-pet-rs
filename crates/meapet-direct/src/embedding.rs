@@ -96,10 +96,14 @@ pub struct EmbeddingClient {
 impl EmbeddingClient {
     pub fn new(config: EmbeddingClientConfig) -> Result<Self, DirectError> {
         let mut builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(config.timeout_seconds.max(5)))
             .user_agent("MeaPet-Rust/0.1");
 
+        if crate::is_loopback(&config.base_url) {
+            builder = builder.no_proxy();
+        }
         if !config.verify_tls {
             builder = builder.danger_accept_invalid_certs(true);
         }

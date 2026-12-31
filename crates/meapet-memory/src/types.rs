@@ -83,23 +83,17 @@ impl MemoryScope {
     }
 }
 
-/// Standard profile slot keys for the frozen core profile snapshot.
-pub const CORE_PROFILE_SLOT_KEYS: &[(&str, &str)] = &[
-    ("identity", "主人画像"),
-    ("nicknames", "称呼与昵称"),
-    ("preferences", "长期喜好与雷区"),
-    ("relationships", "重要人际与宠物"),
-    ("current_focus", "近期生活与关注"),
-    ("boundaries", "沟通习惯与边界"),
-];
-
+/// Display names for legacy databases only. New fields carry their own labels.
 pub fn slot_label(slot_key: &str) -> &str {
-    for &(k, label) in CORE_PROFILE_SLOT_KEYS {
-        if k == slot_key {
-            return label;
-        }
+    match slot_key {
+        "identity" => "主人画像",
+        "nicknames" => "称呼与昵称",
+        "preferences" => "长期喜好与雷区",
+        "relationships" => "重要人际与宠物",
+        "current_focus" => "近期生活与关注",
+        "boundaries" => "沟通习惯与边界",
+        _ => slot_key,
     }
-    slot_key
 }
 
 fn default_scope() -> String {
@@ -314,7 +308,6 @@ pub struct MemoryDiagnostics {
     pub memory_count: i64,
     pub turn_count: i64,
     pub affection: i64,
-    pub affection_tier: String,
     pub backup_created: Option<String>,
     // --- Schema v7 diagnostics ---
     #[serde(default)]
@@ -375,6 +368,9 @@ pub struct DirectPromptBundle {
     pub stable_prefix: String,
     /// Real multi-turn sliding history `[(role, content)]` where role is `"user"` or `"assistant"`.
     pub recent_messages: Vec<(String, String)>,
+    /// Local correlation only. Never include database identifiers in prompts or IPC.
+    #[serde(skip)]
+    pub latest_exchange_ids: Option<(i64, i64)>,
     /// Turn-specific dynamic recall (Lorebook + Foresights + Recent Diaries + Hybrid Memories + FTS fallback).
     /// Placed immediately before the current user turn so `system` prefix cache stays warm.
     pub dynamic_context: String,

@@ -126,11 +126,15 @@ impl ConsentPrompter for AlwaysDenyPrompter {
 type BlockingWaitCell = Arc<(Mutex<Option<ConsentOutcome>>, std::sync::Condvar)>;
 
 /// Coalescing per-shot consent broker with hard timeout -> denial invariant.
+/// Also holds an optional session approval scoped strictly to the user-enabled Watcher.
 pub struct ConsentBroker {
     prompter: Arc<dyn ConsentPrompter>,
     timeout: Duration,
     in_flight: Mutex<HashMap<String, broadcast::Sender<ConsentOutcome>>>,
     in_flight_blocking: Mutex<HashMap<String, BlockingWaitCell>>,
+    /// `(cloud_target, approved_scope)` cached ONLY for explicit user-enabled Watcher ticks.
+    /// External agent/MCP `request_consent` calls NEVER read or populate this slot.
+    watcher_session: Mutex<Option<(bool, CaptureScope)>>,
 }
 
 impl ConsentBroker {
@@ -140,11 +144,42 @@ impl ConsentBroker {
             timeout: timeout.max(Duration::from_millis(50)),
             in_flight: Mutex::new(HashMap::new()),
             in_flight_blocking: Mutex::new(HashMap::new()),
+            watcher_session: Mutex::new(None),
         }
     }
 
     pub fn headless_deny() -> Self {
         Self::new(Arc::new(AlwaysDenyPrompter), Duration::from_secs(30))
+    }
+
+    /// Requests session-level consent for the user-enabled Watcher.
+    /// Prompts once per session for a given `(scope, cloud_target)` level, re-prompts if
+    /// scope changes or target escalates from local to cloud, and is cleared when Watcher
+    /// or Vision is disabled. Never shared with external agent/MCP `request_consent`.
+    pub async fn request_watcher_consent(self: &Arc<Self>, req: ConsentRequest) -> ConsentOutcome {
+        if req.requested_scope.validate().is_err() {
+            return ConsentOutcome::Denied;
+        }
+        {
+            let guard = self.watcher_session.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((cached_cloud, cached_scope)) = guard.as_ref() {
+                if *cached_scope == req.requested_scope && (!req.cloud_target || *cached_cloud) {
+                    return ConsentOutcome::Approved(cached_scope.clone());
+                }
+            }
+        }
+        let cloud_target = req.cloud_target;
+        let outcome = self.request_consent(req).await;
+        if let ConsentOutcome::Approved(ref approved_scope) = outcome {
+            *self.watcher_session.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((cloud_target, approved_scope.clone()));
+        }
+        outcome
+    }
+
+    /// Revokes any cached Watcher session approval (called when Watcher or Vision is turned off).
+    pub fn clear_watcher_session(&self) {
+        *self.watcher_session.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Requests one-shot user consent.

@@ -6,7 +6,15 @@
 /// Actions selectable from the desktop pet right-click context menu.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ContextMenuAction {
-    OpenPanel,
+    OpenPanel(&'static str),
+    ControlToken(&'static str),
+    ToggleRenderer,
+    ChooseSprite,
+    ChooseLive2d,
+    UseSprite,
+    UseLive2d,
+    UseDefaultAppearance,
+    AutoFitLive2d,
     PatHead,
     ToggleVoiceInput,
     WatchScreenNow,
@@ -22,7 +30,12 @@ pub enum ContextMenuAction {
 pub struct ContextMenuState {
     pub standby_click_through: bool,
     pub voice_listening: bool,
+    pub live2d: bool,
+    pub can_switch_renderer: bool,
+    pub has_sprite: bool,
+    pub has_model: bool,
     pub watcher_enabled: bool,
+    pub control_enabled: bool,
     pub size_factor: f32,
 }
 
@@ -43,7 +56,7 @@ pub fn show_pet_context_menu<F>(
     {
         let _ = (screen_x, screen_y, state);
         // On Linux without GTK, right-click opens the Tauri interactive panel directly.
-        on_action(ContextMenuAction::OpenPanel);
+        on_action(ContextMenuAction::OpenPanel("context_menu"));
     }
 }
 
@@ -59,8 +72,9 @@ mod win32_menu {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-        RegisterClassW, SetForegroundWindow, TrackPopupMenuEx, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
-        MF_STRING, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, WNDCLASSW, WS_OVERLAPPED,
+        RegisterClassW, SetForegroundWindow, TrackPopupMenuEx, MF_CHECKED, MF_GRAYED, MF_POPUP,
+        MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, WNDCLASSW,
+        WS_OVERLAPPED,
     };
 
     use super::{ContextMenuAction, ContextMenuState};
@@ -71,6 +85,10 @@ mod win32_menu {
     const CMD_PAT_HEAD: usize = 2002;
     const CMD_TOGGLE_VOICE: usize = 2003;
     const CMD_WATCH_NOW: usize = 2004;
+    const CMD_SETTINGS: usize = 2005;
+    const CMD_TIMELINE: usize = 2006;
+    const CMD_STATUS: usize = 2007;
+    const CMD_GROWTH: usize = 2008;
     const CMD_SIZE_75: usize = 2010;
     const CMD_SIZE_100: usize = 2011;
     const CMD_SIZE_125: usize = 2012;
@@ -78,7 +96,30 @@ mod win32_menu {
     const CMD_TOGGLE_STANDBY: usize = 2020;
     const CMD_CHECK_UPDATES: usize = 2021;
     const CMD_CANCEL_TURN: usize = 2022;
+    const CMD_TOKEN_SHOW: usize = 2030;
+    const CMD_TOKEN_COPY: usize = 2031;
+    const CMD_TOKEN_ROTATE: usize = 2032;
+    const CMD_CHOOSE_SPRITE: usize = 2040;
+    const CMD_CHOOSE_LIVE2D: usize = 2041;
+    const CMD_USE_SPRITE: usize = 2042;
+    const CMD_USE_LIVE2D: usize = 2043;
+    const CMD_DEFAULT_APPEARANCE: usize = 2044;
+    const CMD_AUTO_FIT: usize = 2045;
     const CMD_QUIT: usize = 2099;
+
+    // Keep the native disabled state and dispatch checks in sync. A stale
+    // selection must not switch the pet to a file that was never selected.
+    fn appearance_action(id: usize, state: ContextMenuState) -> Option<ContextMenuAction> {
+        match id {
+            CMD_CHOOSE_SPRITE => Some(ContextMenuAction::ChooseSprite),
+            CMD_CHOOSE_LIVE2D => Some(ContextMenuAction::ChooseLive2d),
+            CMD_USE_SPRITE if state.has_sprite => Some(ContextMenuAction::UseSprite),
+            CMD_USE_LIVE2D if state.has_model => Some(ContextMenuAction::UseLive2d),
+            CMD_DEFAULT_APPEARANCE => Some(ContextMenuAction::UseDefaultAppearance),
+            CMD_AUTO_FIT if state.live2d => Some(ContextMenuAction::AutoFitLive2d),
+            _ => None,
+        }
+    }
 
     fn to_wide(s: &str) -> Vec<u16> {
         OsStr::new(s).encode_wide().chain(Some(0)).collect()
@@ -94,7 +135,7 @@ mod win32_menu {
         {
             return;
         }
-        let _ = thread::Builder::new()
+        if thread::Builder::new()
             .name("meapet-context-menu".to_string())
             .spawn(move || {
                 let picked = show_blocking(x, y, state);
@@ -102,7 +143,11 @@ mod win32_menu {
                 if let Some(action) = picked {
                     on_action(action);
                 }
-            });
+            })
+            .is_err()
+        {
+            MENU_OPEN.store(false, Ordering::Release);
+        }
     }
 
     fn show_blocking(x: i32, y: i32, state: ContextMenuState) -> Option<ContextMenuAction> {
@@ -147,7 +192,16 @@ mod win32_menu {
                 return None;
             }
 
-            AppendMenuW(menu, MF_STRING, CMD_OPEN_PANEL, to_wide("打开交互与配置面板").as_ptr());
+            for (id, label) in [
+                (CMD_OPEN_PANEL, "聊天"),
+                (CMD_TIMELINE, "对话时间线"),
+                (CMD_GROWTH, "养成"),
+                (CMD_SETTINGS, "设置"),
+                (CMD_STATUS, "运行状态"),
+            ] {
+                AppendMenuW(menu, MF_STRING, id, to_wide(label).as_ptr());
+            }
+            AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
             AppendMenuW(menu, MF_STRING, CMD_PAT_HEAD, to_wide("摸摸头互动").as_ptr());
             let voice_label = if state.voice_listening {
                 "停止语音收音"
@@ -156,7 +210,45 @@ mod win32_menu {
             };
             AppendMenuW(menu, MF_STRING, CMD_TOGGLE_VOICE, to_wide(voice_label).as_ptr());
             AppendMenuW(menu, MF_STRING, CMD_WATCH_NOW, to_wide("立即看屏观察（需单次确认）").as_ptr());
+            let appearance = CreatePopupMenu();
+            if !appearance.is_null() {
+                for (id, label) in [
+                    (CMD_CHOOSE_SPRITE, "选择立绘文件（PNG / WebP）…"),
+                    (CMD_CHOOSE_LIVE2D, "选择 Live2D 模型…"),
+                    (CMD_AUTO_FIT, "恢复自动适配（居中 · 100%）"),
+                    (CMD_USE_SPRITE, "使用记住的立绘"),
+                    (CMD_USE_LIVE2D, "使用记住的 Live2D"),
+                    (CMD_DEFAULT_APPEARANCE, "恢复插件默认外观"),
+                ] {
+                    if id == CMD_USE_SPRITE {
+                        AppendMenuW(appearance, MF_SEPARATOR, 0, ptr::null());
+                    }
+                    let flags = if appearance_action(id, state).is_some() {
+                        MF_STRING
+                    } else {
+                        MF_STRING | MF_GRAYED
+                    };
+                    AppendMenuW(appearance, flags, id, to_wide(label).as_ptr());
+                }
+                if AppendMenuW(menu, MF_POPUP, appearance as usize, to_wide("形象").as_ptr()) == 0 {
+                    DestroyMenu(appearance);
+                }
+            }
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+
+            if state.control_enabled {
+                let tokens = CreatePopupMenu();
+                if !tokens.is_null() {
+                    for (id, label) in [
+                        (CMD_TOKEN_SHOW, "查看令牌…"),
+                        (CMD_TOKEN_COPY, "复制令牌…"),
+                        (CMD_TOKEN_ROTATE, "重新生成令牌…"),
+                    ] {
+                        AppendMenuW(tokens, MF_STRING, id, to_wide(label).as_ptr());
+                    }
+                    AppendMenuW(menu, MF_POPUP, tokens as usize, to_wide("Agent 控制令牌").as_ptr());
+                }
+            }
 
             // Window size preset submenu (`display.size_factor`)
             let size_menu = CreatePopupMenu();
@@ -213,7 +305,14 @@ mod win32_menu {
             DestroyWindow(hwnd);
 
             match cmd {
-                CMD_OPEN_PANEL => Some(ContextMenuAction::OpenPanel),
+                CMD_OPEN_PANEL => Some(ContextMenuAction::OpenPanel("context_menu")),
+                CMD_SETTINGS => Some(ContextMenuAction::OpenPanel("open_settings")),
+                CMD_TIMELINE => Some(ContextMenuAction::OpenPanel("open_timeline")),
+                CMD_STATUS => Some(ContextMenuAction::OpenPanel("open_status")),
+                CMD_GROWTH => Some(ContextMenuAction::OpenPanel("open_growth")),
+                CMD_TOKEN_SHOW => Some(ContextMenuAction::ControlToken("reveal")),
+                CMD_TOKEN_COPY => Some(ContextMenuAction::ControlToken("copy")),
+                CMD_TOKEN_ROTATE => Some(ContextMenuAction::ControlToken("rotate")),
                 CMD_PAT_HEAD => Some(ContextMenuAction::PatHead),
                 CMD_TOGGLE_VOICE => Some(ContextMenuAction::ToggleVoiceInput),
                 CMD_WATCH_NOW => Some(ContextMenuAction::WatchScreenNow),
@@ -225,8 +324,24 @@ mod win32_menu {
                 CMD_CHECK_UPDATES => Some(ContextMenuAction::CheckUpdates),
                 CMD_CANCEL_TURN => Some(ContextMenuAction::CancelTurn),
                 CMD_QUIT => Some(ContextMenuAction::Quit),
-                _ => None,
+                _ => appearance_action(cmd, state),
             }
+        }
+    }
+
+    #[test]
+    fn appearance_menu_exposes_only_remembered_sources() {
+        use super::ContextMenuAction::*;
+        for (has_sprite, has_model) in [(false, false), (true, false), (false, true), (true, true)] {
+            let state = ContextMenuState { has_sprite, has_model, ..Default::default() };
+            assert_eq!(appearance_action(2040, state), Some(ChooseSprite));
+            assert_eq!(appearance_action(2041, state), Some(ChooseLive2d));
+            assert_eq!(appearance_action(2042, state), has_sprite.then_some(UseSprite));
+            assert_eq!(appearance_action(2043, state), has_model.then_some(UseLive2d));
+            assert_eq!(appearance_action(2044, state), Some(UseDefaultAppearance));
+            assert_eq!(appearance_action(2045, state), state.live2d.then_some(AutoFitLive2d));
+            assert_eq!(appearance_action(2045, ContextMenuState {live2d:true, ..state}), Some(AutoFitLive2d));
+            assert_eq!(appearance_action(0, state), None);
         }
     }
 }

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use meapet_config::ConfigV2;
+use meapet_config::{ConfigV2, router::{Choice, Model, Use}};
 use meapet_direct::{
     CanonicalChatRequest, CanonicalMessage, DirectClient, DirectClientConfig, DirectProtocol,
     EmbeddingClient, EmbeddingClientConfig, EmbeddingProtocol,
@@ -24,36 +24,6 @@ struct AtomicFlagGuard<'a>(&'a AtomicBool);
 impl Drop for AtomicFlagGuard<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
-    }
-}
-
-/// Builds the Direct LLM client used for background Sleep-time Consolidation.
-/// Uses `cfg.memory.sleep_consolidation.model_override` when enabled and configured,
-/// otherwise cleanly reuses `cfg.llm.direct`.
-pub fn build_consolidation_client(cfg: &ConfigV2) -> Result<(DirectClient, String), String> {
-    let ov = &cfg.memory.sleep_consolidation.model_override;
-    if ov.enabled && !ov.api_base.trim().is_empty() && !ov.model.trim().is_empty() {
-        let protocol =
-            DirectProtocol::parse(&ov.protocol).map_err(|e| e.safe_message)?;
-        let mut c = DirectClientConfig::new(protocol, &ov.api_base, ov.resolved_api_key())
-            .map_err(|e| e.safe_message)?;
-        c.timeout_seconds = ov.timeout_seconds.max(10);
-        c.verify_tls = ov.verify_tls;
-        c.ca_file = ov.ca_file.clone();
-        let client = DirectClient::new(c).map_err(|e| e.safe_message)?;
-        Ok((client, ov.model.trim().to_string()))
-    } else {
-        let d = &cfg.llm.direct;
-        let protocol =
-            DirectProtocol::parse(&d.protocol).map_err(|e| e.safe_message)?;
-        let mut c = DirectClientConfig::new(protocol, &d.api_base, d.resolved_api_key())
-            .map_err(|e| e.safe_message)?;
-        c.timeout_seconds = d.timeout_seconds.max(15);
-        c.verify_tls = d.verify_tls;
-        c.ca_file = d.ca_file.clone();
-        c.extra_headers = d.extra_headers.clone();
-        let client = DirectClient::new(c).map_err(|e| e.safe_message)?;
-        Ok((client, d.model.trim().to_string()))
     }
 }
 
@@ -85,9 +55,15 @@ fn resolve_embedding_endpoint(cfg: &ConfigV2) -> Option<(String, String, Embeddi
 }
 
 /// Builds an optional Embedding client when `cfg.memory.embedding.enabled` is true.
+/// Enforces global `local_only` without requiring duplicate model-pool registration.
 pub fn build_embedding_client(cfg: &ConfigV2) -> Option<(EmbeddingClient, String)> {
     let emb = &cfg.memory.embedding;
     let (base, key, protocol) = resolve_embedding_endpoint(cfg)?;
+    if (cfg.model_router.local_only || cfg.model_router.default_choice.local_only)
+        && !meapet_config::router::loopback(&base)
+    {
+        return None;
+    }
     let mut c = EmbeddingClientConfig::new(protocol, &base, key, emb.model.trim()).ok()?;
     c.timeout_seconds = emb.timeout_seconds.max(5);
     c.verify_tls = emb.verify_tls;
@@ -169,6 +145,129 @@ pub async fn backfill_embeddings_best_effort(
     stored
 }
 
+/// Any authorized chat model (local or cloud) may handle enabled sleep consolidation,
+/// still honoring `local_only`, `free_mode`, and capability disablement via `model_router.rank`.
+pub(super) fn consolidation_rank(cfg: &ConfigV2, m: &Model, choice: &Choice) -> Option<u8> {
+    let sc = &cfg.memory.sleep_consolidation;
+    let ov = &sc.model_override;
+    if !cfg.memory.enabled
+        || cfg.llm.mode != "direct"
+        || (ov.enabled && !m.matches(&ov.protocol, &ov.api_base, &ov.model))
+    {
+        return None;
+    }
+    let r = &cfg.model_router;
+    r.rank(m, Use::Memory, choice)
+        .or_else(|| if sc.enabled { r.rank(m, Use::Chat, choice) } else { None })
+}
+
+fn direct_override_client(cfg: &ConfigV2) -> Result<Option<(DirectClient, String)>, String> {
+    let ov = &cfg.memory.sleep_consolidation.model_override;
+    if !ov.enabled {
+        return Ok(None);
+    }
+    if !cfg.memory.enabled {
+        return Err("记忆整理未执行，本地记忆已关闭。未发送记忆。".into());
+    }
+    if cfg.llm.mode != "direct" {
+        return Err("记忆整理未执行，请先切换至直连模式。未发送记忆。".into());
+    }
+    // If a matching entry exists in the model pool, let model_router::select apply its
+    // explicit enablement, billing, and context policies.
+    if cfg
+        .model_router
+        .models
+        .iter()
+        .any(|m| m.matches(&ov.protocol, &ov.api_base, &ov.model))
+    {
+        return Ok(None);
+    }
+    let base = ov.api_base.trim();
+    let model = ov.model.trim();
+    if base.is_empty() || model.is_empty() {
+        return Err("专用记忆模型未填写服务地址或模型名称。未发送记忆。".into());
+    }
+    let is_local = meapet_config::router::loopback(base);
+    if (cfg.model_router.local_only || cfg.model_router.default_choice.local_only) && !is_local {
+        return Err("专用记忆模型未执行，仅本机模式已阻止外部服务。未发送记忆。".into());
+    }
+    if !ov.verify_tls && !is_local {
+        return Err("专用记忆模型的云端地址必须启用 TLS 校验。未发送记忆。".into());
+    }
+    let proto = DirectProtocol::parse(&ov.protocol)
+        .map_err(|_| "专用记忆模型协议无效。未发送记忆。".to_string())?;
+    let mut c = DirectClientConfig::new(proto, base, ov.resolved_api_key())
+        .map_err(|e| format!("专用记忆模型配置无效：{}未发送记忆。", e.safe_message))?;
+    c.timeout_seconds = ov.timeout_seconds.max(5);
+    c.verify_tls = ov.verify_tls;
+    c.ca_file = ov.ca_file.clone();
+    let client = DirectClient::new(c)
+        .map_err(|e| format!("专用记忆模型客户端初始化失败：{}未发送记忆。", e.safe_message))?
+        .single_attempt();
+    Ok(Some((client, model.to_string())))
+}
+
+fn consolidation_choice(cfg: &ConfigV2) -> Result<Choice, String> {
+    let r = &cfg.model_router;
+    // Keep all cost and privacy restrictions, but a chat-only model lock
+    // cannot replace the dedicated memory service.
+    let mut choice = Choice {
+        local_only: r.default_choice.local_only,
+        free_mode: r.default_choice.free_mode,
+        ..Choice::default()
+    };
+    let ov = &cfg.memory.sleep_consolidation.model_override;
+    if ov.enabled {
+        if let Some(model) = r
+            .models
+            .iter()
+            .filter(|m| m.matches(&ov.protocol, &ov.api_base, &ov.model))
+            .min_by_key(|m| !m.uses.contains(&Use::Memory))
+        {
+            choice.model = model.id.clone();
+        }
+    }
+    Ok(choice)
+}
+
+pub(super) fn consolidation_refusal(cfg: &ConfigV2, choice: &Choice, tokens: usize) -> String {
+    let selected = || {
+        cfg.model_router
+            .models
+            .iter()
+            .filter(|m| choice.model.is_empty() || m.id == choice.model)
+    };
+    let label = if choice.model.is_empty() {
+        "记忆整理"
+    } else {
+        "专用记忆模型"
+    };
+    let reason = if !cfg.memory.enabled {
+        "本地记忆已关闭。"
+    } else if cfg.llm.mode != "direct" {
+        "请先切换至直连模式。"
+    } else if selected().any(|m| {
+        consolidation_rank(cfg, m, choice).is_some() && tokens > m.context_ceiling() as usize
+    }) {
+        return format!("{label}的上下文不足，本批至少需要 {tokens} 个词元。请减少单批整理条数或增加上下文。未发送记忆。");
+    } else if selected().any(|m| m.authorized && (m.allows_usage(Use::Memory) || m.allows_usage(Use::Chat))) {
+        if !cfg.memory.sleep_consolidation.enabled
+            && !selected().any(|m| m.authorized && m.allows_usage(Use::Memory))
+        {
+            "请先开启记忆整理，才能复用文字模型。"
+        } else {
+            "费用或隐私限制阻止了当前模型用于记忆整理。"
+        }
+    } else if selected().any(|m| m.authorized) {
+        "模型的「文字」已关闭，请在模型池中打开。"
+    } else if selected().any(|_| true) {
+        "模型已停用，请在模型池中启用模型和「文字」。"
+    } else {
+        "没有可用的文字模型，请先添加并启用模型。"
+    };
+    format!("{label}未执行，{reason}未发送记忆。")
+}
+
 /// Runs a single consolidation batch for `scope`.
 pub async fn run_consolidation_for_scope(
     memory: &Arc<MemoryStore>,
@@ -182,17 +281,32 @@ pub async fn run_consolidation_for_scope(
     };
 
     let started_at = unix_now_f64();
-    let (client, model_name) = build_consolidation_client(cfg)?;
     let (system_prompt, user_prompt) =
         memory.build_consolidation_prompts(&batch, &cfg.character.name)?;
-
-    let mut req = CanonicalChatRequest::new(
-        model_name.clone(),
-        vec![
-            CanonicalMessage::text("system", system_prompt),
-            CanonicalMessage::text("user", user_prompt),
-        ],
-    );
+    let messages=vec![
+        CanonicalMessage::text("system", system_prompt),
+        CanonicalMessage::text("user", user_prompt),
+    ];
+    let (client, model_name) = if let Some(direct) = direct_override_client(cfg)? {
+        direct
+    } else {
+        let choice = consolidation_choice(cfg)?;
+        let need = super::model_router::Need {
+            usage: Use::Memory,
+            text: "",
+            choice: &choice,
+            tokens: super::model_router::budget(&messages) + 2048,
+            previous: None,
+        };
+        let selected = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err("已取消记忆整理。".into()),
+            result = tokio::time::timeout(Duration::from_secs(10), super::model_router::select(cfg, need)) =>
+                result.map_err(|_| "记忆模型状态检查超时")??,
+        };
+        (selected.client, selected.entry.model)
+    };
+    let mut req=CanonicalChatRequest::new(model_name.clone(),messages);
     req.stream = false;
     req.temperature = 0.2;
     req.max_tokens = 2048;
@@ -325,6 +439,56 @@ pub async fn trigger_consolidation_now(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preferences_memory_dedicated_target_never_falls_back_or_inherits_remote_chat() {
+        use meapet_config::router::{Billing, Capability};
+        let mut cfg = ConfigV2::default();
+        cfg.llm.mode = "direct".into();
+        cfg.memory.enabled = true;
+        cfg.memory.sleep_consolidation.enabled = true;
+        let mut target = cfg.model_router.models[1].clone();
+        target.id = "dedicated".into();
+        target.billing = Billing::Free;
+        target.api_base = "https://example.invalid/v1".into();
+        target.uses = vec![Use::Chat];
+        let ov = &mut cfg.memory.sleep_consolidation.model_override;
+        ov.enabled = true;
+        ov.protocol = target.protocol.clone();
+        ov.api_base = target.api_base.clone();
+        ov.model = target.model.clone();
+        // Standalone override works directly without requiring duplicate pool registration,
+        // while still enforcing global `local_only`.
+        assert!(direct_override_client(&cfg).unwrap().is_some());
+        cfg.model_router.local_only = true;
+        assert!(direct_override_client(&cfg).is_err());
+        cfg.model_router.local_only = false;
+
+        // When present in the pool, the dedicated target never falls back to other models
+        // and honors capability disablement, local_only, and free_mode.
+        cfg.model_router.models.push(target.clone());
+        assert!(direct_override_client(&cfg).unwrap().is_none());
+        let choice = consolidation_choice(&cfg).unwrap();
+        assert_eq!(choice.model, target.id);
+        assert_eq!(
+            consolidation_rank(&cfg, &cfg.model_router.models[0], &choice),
+            None
+        );
+        // Enabled sleep_consolidation can use the authorized Chat target directly.
+        assert_eq!(consolidation_rank(&cfg, &target, &choice), Some(1));
+        target.disabled_capabilities.push(Capability::Chat);
+        assert_eq!(consolidation_rank(&cfg, &target, &choice), None);
+        target.disabled_capabilities.clear();
+        cfg.model_router.default_choice.local_only = true;
+        let local = consolidation_choice(&cfg).unwrap();
+        assert_eq!(consolidation_rank(&cfg, &target, &local), None);
+        cfg.model_router.default_choice.local_only = false;
+        cfg.model_router.default_choice.free_mode = true;
+        cfg.model_router.free_mode = false;
+        target.billing = Billing::PayAsYouGo;
+        let free = consolidation_choice(&cfg).unwrap();
+        assert_eq!(consolidation_rank(&cfg, &target, &free), None);
+    }
 
     #[test]
     fn embedding_key_does_not_leak_main_llm_key_to_distinct_host_or_ollama() {

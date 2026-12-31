@@ -15,7 +15,7 @@ use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use meapet_audio::EchoGate;
 use meapet_config::{VoiceInputConfig, WakeWordConfig};
 use serde::{Deserialize, Serialize};
@@ -291,6 +291,8 @@ type DestroyKwsResultFn = unsafe extern "C" fn(*const SherpaOnnxKeywordResult);
 pub struct SherpaKwsDetector {
     spotter: *const SherpaOnnxKeywordSpotter,
     stream: *const SherpaOnnxOnlineStream,
+    create_stream: CreateKwsStreamFn,
+    quiet_samples: usize,
     destroy_spotter: DestroyKwsFn,
     destroy_stream: DestroyOnlineStreamFn,
     accept_waveform: OnlineAcceptWaveformFn,
@@ -420,6 +422,8 @@ impl SherpaKwsDetector {
         Ok(Self {
             spotter,
             stream,
+            create_stream,
+            quiet_samples: 0,
             destroy_spotter,
             destroy_stream,
             accept_waveform,
@@ -440,10 +444,29 @@ impl SherpaKwsDetector {
     /// Feeds 16 kHz mono PCM samples (`[-1.0, 1.0]`) and returns any detected keywords.
     /// Immediately resets the stream after each detection to prevent duplicate re-triggers.
     pub fn feed_samples(&mut self, samples_16k: &[f32]) -> Vec<String> {
-        if samples_16k.is_empty() {
-            return Vec::new();
-        }
+        // Keep decoding through the trailing context. After a long pause don't
+        // let the previous utterance's encoder history leak into the next one.
+        const PAUSE: usize = KWS_SAMPLE_RATE as usize;
         let mut hits = Vec::new();
+        for block in samples_16k.chunks(320) {
+            if block.iter().all(|x| x.abs() < 0.0005) {
+                if self.quiet_samples >= PAUSE {
+                    continue;
+                }
+                self.quiet_samples += block.len();
+            } else {
+                if self.quiet_samples >= PAUSE {
+                    self.reset();
+                    self.decode(&[0.0; 3200], &mut hits);
+                }
+                self.quiet_samples = 0;
+            }
+            self.decode(block, &mut hits);
+        }
+        hits
+    }
+
+    fn decode(&mut self, samples_16k: &[f32], hits: &mut Vec<String>) {
         unsafe {
             (self.accept_waveform)(
                 self.stream,
@@ -469,13 +492,19 @@ impl SherpaKwsDetector {
                 }
             }
         }
-        hits
     }
 
     /// Resets the streaming keyword decoder state (used on EchoGate activation).
     pub fn reset(&mut self) {
+        self.quiet_samples = 0;
         unsafe {
-            (self.reset_stream)(self.spotter, self.stream);
+            let fresh = (self.create_stream)(self.spotter);
+            if fresh.is_null() {
+                (self.reset_stream)(self.spotter, self.stream);
+            } else {
+                (self.destroy_stream)(self.stream);
+                self.stream = fresh;
+            }
         }
     }
 }
@@ -508,23 +537,7 @@ impl LiveKwsListener {
     {
         let mut detector = SherpaKwsDetector::load(sherpa_lib, &cfg.wake_word)?;
 
-        let host = cpal::default_host();
-        let device = if !cfg.input_device_name.trim().is_empty() {
-            let needle = cfg.input_device_name.trim().to_ascii_lowercase();
-            host.input_devices()
-                .ok()
-                .and_then(|mut it| {
-                    it.find(|d| {
-                        d.name()
-                            .map(|n| n.to_ascii_lowercase().contains(&needle))
-                            .unwrap_or(false)
-                    })
-                })
-                .or_else(|| host.default_input_device())
-        } else {
-            host.default_input_device()
-        }
-        .ok_or_else(|| "KWS 唤醒未检测到可用的麦克风输入设备。".to_string())?;
+        let device = crate::devices::input_device(cfg)?;
 
         let supported = device
             .default_input_config()

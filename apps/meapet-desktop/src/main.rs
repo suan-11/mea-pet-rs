@@ -70,16 +70,18 @@ fn main() -> ExitCode {
             print_usage();
             ExitCode::SUCCESS
         }
-        Ok(Some(cfg)) => match run_desktop(cfg) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(err) => {
-                eprintln!("[meapet-desktop] error: {err}");
-                if !has_console {
-                    show_error_dialog(&err);
+        Ok(Some(cfg)) => {
+            match run_desktop(cfg) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("[meapet-desktop] error: {err}");
+                    if !has_console {
+                        show_error_dialog(&err);
+                    }
+                    ExitCode::FAILURE
                 }
-                ExitCode::FAILURE
             }
-        },
+        }
         Err(msg) => {
             eprintln!("[meapet-desktop] {msg}");
             print_usage();

@@ -3,11 +3,14 @@
 #include <GL/glew.h>
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <memory>
+#include <new>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -52,6 +55,11 @@ using namespace Live2D::Cubism::Framework::DefaultParameterId;
 namespace {
 
 std::mutex g_error_mutex;
+thread_local MeapetLoadTrace load_trace = nullptr;
+thread_local unsigned shader_pairs = 0;
+void load_stage(const char* label) {
+    if (load_trace) load_trace(label);
+}
 char g_last_error[512] = "";
 
 void set_last_error(const char* msg) {
@@ -105,19 +113,21 @@ public:
 
 std::FILE* open_utf8_rb(const std::string& path) {
 #ifdef _WIN32
-    if (path.empty()) {
+    if (path.empty() || path.size() > INT_MAX || path.find('\0') != std::string::npos) {
         return nullptr;
     }
     int wlen = MultiByteToWideChar(
-        CP_UTF8, 0, path.c_str(), static_cast<int>(path.size()), nullptr, 0
+        CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), static_cast<int>(path.size()), nullptr, 0
     );
     if (wlen <= 0) {
         return nullptr;
     }
     std::wstring wpath(static_cast<size_t>(wlen), L'\0');
-    MultiByteToWideChar(
-        CP_UTF8, 0, path.c_str(), static_cast<int>(path.size()), &wpath[0], wlen
-    );
+    if (MultiByteToWideChar(
+        CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), static_cast<int>(path.size()), &wpath[0], wlen
+    ) != wlen) {
+        return nullptr;
+    }
     return _wfopen(wpath.c_str(), L"rb");
 #else
     return std::fopen(path.c_str(), "rb");
@@ -132,6 +142,10 @@ csmByte* load_file_bytes(const std::string filePath, csmSizeInt* outSize) {
     // Serve Cubism Framework GLSL shaders directly from compile-time embedded bytes.
     for (std::size_t i = 0; i < kMeapetEmbeddedShaderCount; ++i) {
         if (filePath == kMeapetEmbeddedShaders[i].virtual_path) {
+            // Each program loads one vertex shader but advanced blends also
+            // read two supporting fragment files. Count only vertex requests.
+            if (load_trace && filePath.find(".vert") != std::string::npos && ++shader_pairs == 1)
+                load_stage("shaders.begin");
             const std::size_t len = kMeapetEmbeddedShaders[i].size;
             auto* buf = new csmByte[len];
             std::memcpy(buf, kMeapetEmbeddedShaders[i].data, len);
@@ -152,14 +166,18 @@ csmByte* load_file_bytes(const std::string filePath, csmSizeInt* outSize) {
         return nullptr;
     }
     const long fsize = std::ftell(fp);
-    if (fsize < 0) {
+    if (fsize <= 0 || fsize > 256L * 1024 * 1024) {
         std::fclose(fp);
         return nullptr;
     }
     std::rewind(fp);
 
     const std::size_t len = static_cast<std::size_t>(fsize);
-    auto* buf = new csmByte[len > 0 ? len : 1];
+    auto* buf = new (std::nothrow) csmByte[len];
+    if (!buf) {
+        std::fclose(fp);
+        return nullptr;
+    }
     if (len > 0) {
         const std::size_t read_n = std::fread(buf, 1, len, fp);
         if (read_n != len) {
@@ -215,6 +233,38 @@ struct MeapetLive2dModel : public CubismUserModel {
 
     uint32_t viewport_w = 512;
     uint32_t viewport_h = 512;
+    // Rest-pose bounds in Core coordinates (positive y is up). Independent of
+    // the framebuffer, the desktop position, gaze and subsequent idle frames.
+    float framing[4] = {};
+
+    void measure_framing() {
+        _model->Update();
+        float l = INFINITY, b = INFINITY, r = -INFINITY, t = -INFINITY;
+        for (int i = 0; i < _model->GetDrawableCount(); ++i) {
+            if (!_model->GetDrawableDynamicFlagIsVisible(i) || !(_model->GetDrawableOpacity(i) > 0)) continue;
+            const auto* vertices = _model->GetDrawableVertexPositions(i);
+            if (!vertices) continue;
+            const int count = _model->GetDrawableVertexCount(i);
+            for (int j = 0; j < count; ++j) {
+                const float x = vertices[j].X, y = vertices[j].Y;
+                if (!std::isfinite(x) || !std::isfinite(y)) continue;
+                l = std::min(l, x); b = std::min(b, y);
+                r = std::max(r, x); t = std::max(t, y);
+            }
+        }
+        // A model can start invisible and fade in. Its origin is not
+        // necessarily the centre of the authoring canvas.
+        if (!(r - l > 1e-7f && t - b > 1e-7f) ||
+            !std::isfinite(r - l) || !std::isfinite(t - b)) {
+            Live2D::Cubism::Core::csmVector2 size{}, origin{};
+            float unit = 0;
+            Live2D::Cubism::Core::csmReadCanvasInfo(_model->GetModel(), &size, &origin, &unit);
+            if (!(unit > 0 && std::isfinite(unit))) unit = 1;
+            l = -origin.X / unit; r = (size.X - origin.X) / unit;
+            b = (origin.Y - size.Y) / unit; t = origin.Y / unit;
+        }
+        framing[0] = l; framing[1] = b; framing[2] = r; framing[3] = t;
+    }
     bool auto_blink = true;
     bool auto_breath = true;
     bool dragging_active = false;
@@ -239,6 +289,10 @@ struct MeapetLive2dModel : public CubismUserModel {
     }
 
     ~MeapetLive2dModel() override {
+        // Queue entries borrow the cached motions below. Stop them first.
+        if (_motionManager) _motionManager->StopAllMotions();
+        if (_expressionManager) _expressionManager->StopAllMotions();
+        DeleteRenderer();
         if (!gl_textures.empty()) {
             glDeleteTextures(static_cast<GLsizei>(gl_textures.size()), gl_textures.data());
             gl_textures.clear();
@@ -256,8 +310,6 @@ struct MeapetLive2dModel : public CubismUserModel {
         }
         expressions.clear();
 
-        DeleteRenderer();
-
         if (model_setting != nullptr) {
             delete model_setting;
             model_setting = nullptr;
@@ -268,13 +320,18 @@ struct MeapetLive2dModel : public CubismUserModel {
         home_dir = parent_dir_with_sep(model3_path);
 
         csmSizeInt json_size = 0;
-        csmByte* json_buf = load_file_bytes(model3_path, &json_size);
-        if (json_buf == nullptr || json_size == 0) {
-            err = "failed to read model3.json: " + model3_path;
+        std::unique_ptr<csmByte[]> json_buf(load_file_bytes(model3_path, &json_size));
+        if (!json_buf || json_size > 1024 * 1024) {
+            err = "failed to read model3.json";
             return false;
         }
-        model_setting = new CubismModelSettingJson(json_buf, json_size);
-        release_file_bytes(json_buf);
+        const int bom = json_size >= 3 && std::memcmp(json_buf.get(), "\xEF\xBB\xBF", 3) == 0 ? 3 : 0;
+        if (json_size <= bom) {
+            err = "empty model3.json";
+            return false;
+        }
+        model_setting = new CubismModelSettingJson(json_buf.get() + bom, json_size - bom);
+        json_buf.reset();
 
         const csmChar* moc_rel = model_setting->GetModelFileName();
         if (moc_rel == nullptr || moc_rel[0] == '\0') {
@@ -284,16 +341,25 @@ struct MeapetLive2dModel : public CubismUserModel {
 
         const std::string moc_path = home_dir + moc_rel;
         csmSizeInt moc_size = 0;
-        csmByte* moc_buf = load_file_bytes(moc_path, &moc_size);
-        if (moc_buf == nullptr || moc_size == 0) {
-            err = "failed to read moc3 file: " + moc_path;
+        std::unique_ptr<csmByte[]> moc_buf(load_file_bytes(moc_path, &moc_size));
+        if (!moc_buf || moc_size < 64 || std::memcmp(moc_buf.get(), "MOC3", 4) != 0) {
+            err = "missing or invalid moc3 data";
             return false;
         }
-        LoadModel(moc_buf, moc_size, false);
-        release_file_bytes(moc_buf);
+        // Require the SDK's own MOC consistency check before constructing a model.
+        load_stage("cubism.descriptor_and_read");
+        LoadModel(moc_buf.get(), moc_size, true);
+        load_stage("cubism.moc");
+        moc_buf.reset();
 
-        if (_model == nullptr) {
-            err = "CubismUserModel::LoadModel failed for: " + moc_path;
+        if (!_model || !_modelMatrix || _model->GetDrawableCount() <= 0) {
+            err = "Cubism failed to load usable moc3 data";
+            return false;
+        }
+        const float cw = _model->GetCanvasWidthPixel();
+        const float ch = _model->GetCanvasHeightPixel();
+        if (!std::isfinite(cw) || !std::isfinite(ch) || cw <= 0.0f || ch <= 0.0f) {
+            err = "invalid Cubism canvas dimensions";
             return false;
         }
 
@@ -394,11 +460,14 @@ struct MeapetLive2dModel : public CubismUserModel {
             _breath->SetParameters(breath_params);
         }
 
-        // Layout
-        if (_modelMatrix != nullptr) {
-            csmMap<csmString, csmFloat32> layout;
-            model_setting->GetLayoutMap(layout);
-            _modelMatrix->SetupFromLayout(layout);
+        // Fit the model itself, before any clipping. The SDK's model matrix
+        // would re-apply canvas normalization and scene layout a second time.
+        load_stage("cubism.effects");
+        measure_framing();
+        load_stage("cubism.framing");
+        if (!(framing[2] > framing[0] && framing[3] > framing[1])) {
+            err = "no usable model bounds";
+            return false;
         }
 
         _model->SaveParameters();
@@ -438,9 +507,7 @@ struct MeapetLive2dModel : public CubismUserModel {
         _motionManager->StopAllMotions();
 
         // Determine initial render target dimensions from canvas aspect (clamped to <= 1024).
-        const float cw = _model->GetCanvasWidthPixel();
-        const float ch = _model->GetCanvasHeightPixel();
-        if (cw > 0.0f && ch > 0.0f) {
+        {
             const float max_edge = (cw > ch) ? cw : ch;
             const float scale = (max_edge > 1024.0f) ? (1024.0f / max_edge) : 1.0f;
             viewport_w = static_cast<uint32_t>(std::max(1.0f, std::round(cw * scale)));
@@ -448,7 +515,13 @@ struct MeapetLive2dModel : public CubismUserModel {
         }
 
         // Create OpenGL renderer & upload premultiplied textures.
+        load_stage("cubism.motions");
         CreateRenderer(viewport_w, viewport_h);
+        if (load_trace) {
+            char label[64];
+            std::snprintf(label, sizeof(label), "cubism.renderer.programs_%u", shader_pairs);
+            load_stage(label);
+        }
         auto* renderer = GetRenderer<Rendering::CubismRenderer_OpenGLES2>();
         if (renderer == nullptr) {
             err = "failed to create CubismRenderer_OpenGLES2";
@@ -456,29 +529,56 @@ struct MeapetLive2dModel : public CubismUserModel {
         }
 
         const csmInt32 tex_count = model_setting->GetTextureCount();
+        GLint max_edge = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_edge);
+        if (tex_count <= 0 || max_edge <= 0) {
+            err = "missing textures or OpenGL texture support";
+            return false;
+        }
+        for (csmInt32 i = 0; i < _model->GetDrawableCount(); ++i) {
+            const csmInt32 slot = _model->GetDrawableTextureIndex(i);
+            if (slot < 0 || slot >= tex_count) {
+                err = "moc3 references an absent texture";
+                return false;
+            }
+        }
+        uint64_t total_pixels = 0;
         for (csmInt32 i = 0; i < tex_count; ++i) {
             const csmChar* tfile = model_setting->GetTextureFileName(i);
             if (!tfile || tfile[0] == '\0') {
-                continue;
+                err = "empty texture reference";
+                return false;
             }
             const std::string tpath = home_dir + tfile;
             csmSizeInt sz = 0;
             csmByte* raw = load_file_bytes(tpath, &sz);
             if (raw == nullptr || sz == 0) {
-                err = "failed to read texture file: " + tpath;
+                err = "failed to read texture file";
                 return false;
             }
 
             int tw = 0, th = 0, tc = 0;
+            // Read PNG dimensions before allocating the decoded RGBA image.
+            if (!stbi_info_from_memory(raw, static_cast<int>(sz), &tw, &th, &tc)
+                || tw <= 0 || th <= 0 || tw > max_edge || th > max_edge
+                || static_cast<uint64_t>(tw) * th > 8192ULL * 8192
+                || (total_pixels += static_cast<uint64_t>(tw) * th) > 256ULL * 1024 * 1024) {
+                release_file_bytes(raw);
+                err = "invalid or oversized Cubism texture";
+                return false;
+            }
+            load_stage("texture.read");
             unsigned char* pixels = stbi_load_from_memory(
                 raw, static_cast<int>(sz), &tw, &th, &tc, STBI_rgb_alpha
             );
             release_file_bytes(raw);
             if (pixels == nullptr || tw <= 0 || th <= 0) {
-                err = "stb_image failed to decode PNG texture: " + tpath;
+                stbi_image_free(pixels);
+                err = "stb_image failed to decode PNG texture";
                 return false;
             }
 
+            load_stage("texture.decode");
             // Premultiply RGB by alpha before GPU upload so Cubism's PMA shader +
             // glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, ...) produces zero fringe.
             const std::size_t pixel_count = static_cast<std::size_t>(tw) * static_cast<std::size_t>(th);
@@ -490,6 +590,7 @@ struct MeapetLive2dModel : public CubismUserModel {
                 px[2] = static_cast<unsigned char>((static_cast<unsigned int>(px[2]) * (a + 1)) >> 8);
             }
 
+            load_stage("texture.premultiply");
             GLuint tex_id = 0;
             glGenTextures(1, &tex_id);
             glBindTexture(GL_TEXTURE_2D, tex_id);
@@ -504,7 +605,12 @@ struct MeapetLive2dModel : public CubismUserModel {
             stbi_image_free(pixels);
 
             gl_textures.push_back(tex_id);
+            if (tex_id == 0 || glGetError() != GL_NO_ERROR) {
+                err = "OpenGL texture upload failed";
+                return false;
+            }
             renderer->BindTexture(static_cast<csmUint32>(i), tex_id);
+            load_stage("texture.upload_mips");
         }
 
         renderer->IsPremultipliedAlpha(true);
@@ -623,23 +729,14 @@ struct MeapetLive2dModel : public CubismUserModel {
 
         _model->Update();
 
-        // Aspect-preserving projection fitting model canvas inside current viewport.
-        const float canvas_w = _model->GetCanvasWidth();
-        const float canvas_h = _model->GetCanvasHeight();
-        const float canvas_aspect = (canvas_h > 0.0f) ? (canvas_w / canvas_h) : 1.0f;
-        const float view_aspect = (viewport_h > 0)
-            ? (static_cast<float>(viewport_w) / static_cast<float>(viewport_h))
-            : 1.0f;
-
+        // Uniform pixels per model unit with room for head tracking and
+        // breathing. Resizing changes only the projection, never its subject.
+        const float w = framing[2] - framing[0], h = framing[3] - framing[1];
+        const float pixels = 0.88f * std::min(viewport_w / w, viewport_h / h);
+        const float sx = 2 * pixels / viewport_w, sy = 2 * pixels / viewport_h;
         CubismMatrix44 projection;
-        if (view_aspect >= canvas_aspect) {
-            projection.Scale(1.0f / view_aspect, 1.0f);
-        } else {
-            projection.Scale(1.0f / canvas_aspect, view_aspect / canvas_aspect);
-        }
-        if (_modelMatrix != nullptr) {
-            projection.MultiplyByMatrix(_modelMatrix);
-        }
+        projection.Scale(sx, sy);
+        projection.Translate(-(framing[0] + 0.5f*w) * sx, -(framing[1] + 0.5f*h) * sy);
 
         auto* renderer = GetRenderer<Rendering::CubismRenderer_OpenGLES2>();
         if (renderer != nullptr) {
@@ -700,6 +797,11 @@ void meapet_live2d_dispose(void) {
     }
 }
 
+void meapet_live2d_set_load_trace(MeapetLoadTrace listener) {
+    shader_pairs = 0;
+    load_trace = listener;
+}
+
 int32_t meapet_live2d_gl_init(void) {
     try {
         clear_last_error();
@@ -736,14 +838,13 @@ MeapetLive2dModel* meapet_live2d_load(const char* model3_json_path) {
             return nullptr;
         }
 
-        auto* model = new MeapetLive2dModel();
+        std::unique_ptr<MeapetLive2dModel> model(new MeapetLive2dModel());
         std::string err;
         if (!model->load_from_json_path(model3_json_path, err)) {
-            delete model;
             set_last_error(err);
             return nullptr;
         }
-        return model;
+        return model.release();
     } catch (const std::exception& e) {
         set_last_error(std::string("meapet_live2d_load exception: ") + e.what());
         return nullptr;
@@ -759,6 +860,12 @@ void meapet_live2d_destroy(MeapetLive2dModel* model) {
     } catch (...) {
         // Never unwind across C ABI.
     }
+}
+
+int32_t meapet_live2d_get_framing(const MeapetLive2dModel* model, float* out_bounds) {
+    if (!model || !out_bounds) return -1;
+    std::copy_n(model->framing, 4, out_bounds);
+    return 0;
 }
 
 int32_t meapet_live2d_get_canvas_pixels(

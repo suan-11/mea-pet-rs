@@ -50,6 +50,8 @@ pub enum PetEvent {
         screen: ScreenPoint,
         zone: InteractionZone,
     },
+    /// A single horizontal stroke per drag that began in the head region.
+    HeadPat,
     DragStart {
         window_origin: ScreenPoint,
         grab_screen: ScreenPoint,
@@ -91,11 +93,13 @@ enum LeftGestureState {
         press_client: ClientPoint,
         window_origin: ScreenPoint,
         zone: InteractionZone,
+        head: bool,
     },
     Dragging {
         press_screen: ScreenPoint,
         window_origin: ScreenPoint,
         last_origin: ScreenPoint,
+        head_pat_pending: bool,
     },
 }
 
@@ -142,9 +146,34 @@ impl InteractionStateMachine {
         is_opaque: bool,
         zone: InteractionZone,
     ) -> Vec<PetEvent> {
-        if !is_opaque {
-            return Vec::new();
-        }
+        self.begin_press(button, client, screen, window_origin, is_opaque.then_some(zone), zone == InteractionZone::Upper)
+    }
+
+    /// The original stroke gesture uses the visible window height. The click
+    /// zones instead follow the current opaque part of the animated model.
+    pub(crate) fn on_window_button_down(
+        &mut self,
+        button: PointerButton,
+        client: ClientPoint,
+        screen: ScreenPoint,
+        window_origin: ScreenPoint,
+        window_height: u32,
+        hit: Option<InteractionZone>,
+    ) -> Vec<PetEvent> {
+        let head = client.y >= 0 && client.y < (window_height as f64 * 0.35) as i32;
+        self.begin_press(button, client, screen, window_origin, hit, head)
+    }
+
+    fn begin_press(
+        &mut self,
+        button: PointerButton,
+        client: ClientPoint,
+        screen: ScreenPoint,
+        window_origin: ScreenPoint,
+        hit: Option<InteractionZone>,
+        head: bool,
+    ) -> Vec<PetEvent> {
+        let Some(zone) = hit else { return Vec::new() };
         match button {
             PointerButton::Left => {
                 self.left = LeftGestureState::Pressed {
@@ -152,6 +181,7 @@ impl InteractionStateMachine {
                     press_client: client,
                     window_origin,
                     zone,
+                    head,
                 };
             }
             PointerButton::Right => {
@@ -167,61 +197,50 @@ impl InteractionStateMachine {
 
     /// Handles global cursor motion while buttons may be held.
     pub fn on_pointer_move(&mut self, screen: ScreenPoint) -> Vec<PetEvent> {
-        match self.left {
-            LeftGestureState::Idle => Vec::new(),
-            LeftGestureState::Pressed {
-                press_screen,
-                window_origin,
-                ..
-            } => {
-                let dx = (screen.x - press_screen.x) as f32;
-                let dy = (screen.y - press_screen.y) as f32;
-                let dist = (dx * dx + dy * dy).sqrt();
-                if dist < self.config.drag_threshold_px {
+        const HEAD_STROKE_PX: u32 = 40;
+        let (press_screen, window_origin, mut head_pat_pending, start) = match self.left {
+            LeftGestureState::Idle => return Vec::new(),
+            LeftGestureState::Pressed { press_screen, window_origin, head, .. } => {
+                let dx = screen.x.abs_diff(press_screen.x) as f32;
+                let dy = screen.y.abs_diff(press_screen.y) as f32;
+                if dx.hypot(dy) < self.config.drag_threshold_px {
                     return Vec::new();
                 }
-
-                let new_origin = ScreenPoint {
-                    x: window_origin.x + (screen.x - press_screen.x),
-                    y: window_origin.y + (screen.y - press_screen.y),
-                };
-                self.left = LeftGestureState::Dragging {
-                    press_screen,
-                    window_origin,
-                    last_origin: new_origin,
-                };
-                vec![
-                    PetEvent::DragStart {
-                        window_origin,
-                        grab_screen: press_screen,
-                    },
-                    PetEvent::DragMove {
-                        new_window_origin: new_origin,
-                    },
-                ]
+                (press_screen, window_origin, head, true)
             }
             LeftGestureState::Dragging {
-                press_screen,
-                window_origin,
-                last_origin,
+                press_screen, window_origin, last_origin, head_pat_pending,
             } => {
-                let new_origin = ScreenPoint {
-                    x: window_origin.x + (screen.x - press_screen.x),
-                    y: window_origin.y + (screen.y - press_screen.y),
-                };
-                if new_origin == last_origin {
+                if last_origin.x - window_origin.x == screen.x - press_screen.x
+                    && last_origin.y - window_origin.y == screen.y - press_screen.y
+                {
                     return Vec::new();
                 }
-                self.left = LeftGestureState::Dragging {
-                    press_screen,
-                    window_origin,
-                    last_origin: new_origin,
-                };
-                vec![PetEvent::DragMove {
-                    new_window_origin: new_origin,
-                }]
+                (press_screen, window_origin, head_pat_pending, false)
             }
+        };
+        let mut events = Vec::with_capacity(if start { 3 } else { 1 });
+        if start {
+            events.push(PetEvent::DragStart { window_origin, grab_screen: press_screen });
         }
+        // The window moves under the cursor. Measure total horizontal travel
+        // in screen coordinates, independent of frame rate and move coalescing.
+        if head_pat_pending && screen.x.abs_diff(press_screen.x) > HEAD_STROKE_PX {
+            head_pat_pending = false;
+            events.push(PetEvent::HeadPat);
+        }
+        let new_origin = ScreenPoint {
+            x: window_origin.x + (screen.x - press_screen.x),
+            y: window_origin.y + (screen.y - press_screen.y),
+        };
+        self.left = LeftGestureState::Dragging {
+            press_screen,
+            window_origin,
+            last_origin: new_origin,
+            head_pat_pending,
+        };
+        events.push(PetEvent::DragMove { new_window_origin: new_origin });
+        events
     }
 
     /// Handles mouse button release, emitting Click / DoubleClick / DragEnd / RightClick.
@@ -402,6 +421,52 @@ mod tests {
                 final_window_origin: ScreenPoint { x: 350, y: 420 },
             }]
         );
+    }
+
+    #[test]
+    fn stroke_uses_visible_window_height_independently_of_click_zone() {
+        for (y, zone, expect) in [
+            (69, Some(InteractionZone::LowerRight), true),
+            (70, Some(InteractionZone::Upper), false),
+            (85, Some(InteractionZone::Upper), false),
+            (15, None, false),
+        ] {
+            let mut sm = InteractionStateMachine::new(InteractionConfig::default());
+            sm.on_window_button_down(
+                PointerButton::Left,
+                ClientPoint { x: 8, y },
+                ScreenPoint { x: 100, y: 100 },
+                ScreenPoint { x: 92, y: 100-y },
+                200, zone,
+            );
+            let events = sm.on_pointer_move(ScreenPoint { x: 141, y: 100 });
+            assert_eq!(events.contains(&PetEvent::HeadPat), expect);
+            assert_eq!(sm.is_dragging(), zone.is_some());
+        }
+    }
+
+    #[test]
+    fn horizontal_head_stroke_fires_once_without_losing_the_drag() {
+        for zone in [InteractionZone::Upper, InteractionZone::LowerRight] {
+            let mut sm = InteractionStateMachine::new(InteractionConfig::default());
+            for delta in [41, -60] {
+                sm.on_button_down(
+                    PointerButton::Left, ClientPoint { x: 10, y: 10 },
+                    ScreenPoint { x: 150, y: 150 }, ScreenPoint { x: 140, y: 140 }, true, zone,
+                );
+                if delta > 0 {
+                    let events = sm.on_pointer_move(ScreenPoint { x: 190, y: 240 });
+                    assert!(!events.contains(&PetEvent::HeadPat));
+                }
+                let events = sm.on_pointer_move(ScreenPoint { x: 150 + delta, y: 150 });
+                assert_eq!(events.contains(&PetEvent::HeadPat), zone == InteractionZone::Upper);
+                assert!(matches!(events.last(), Some(PetEvent::DragMove { .. })));
+                let next = sm.on_pointer_move(ScreenPoint { x: 250, y: 150 });
+                assert_eq!(next.len(), 1);
+                assert!(matches!(next[0], PetEvent::DragMove { .. }));
+                assert!(matches!(sm.on_capture_lost().as_slice(), [PetEvent::DragEnd { .. }]));
+            }
+        }
     }
 
     #[test]

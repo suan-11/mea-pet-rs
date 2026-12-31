@@ -168,6 +168,10 @@ pub struct VoiceInputConfig {
     pub ptt_hotkey: String,
     #[serde(default)]
     pub input_device_name: String,
+    /// PortAudio indexes cannot be assumed to identify the same device in CPAL.
+    /// Keep the old selection pending until a native device or the default is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_device_index: Option<u32>,
     #[serde(default)]
     pub sherpa_library_path: String,
     #[serde(default)]
@@ -189,6 +193,7 @@ impl Default for VoiceInputConfig {
             mode: default_voice_mode(),
             ptt_hotkey: String::new(),
             input_device_name: String::new(),
+            input_device_index: None,
             sherpa_library_path: String::new(),
             vad: VoiceVadConfig::default(),
             wake_word: WakeWordConfig::default(),
@@ -325,6 +330,24 @@ impl Default for OneBotReverseWsConfig {
             access_token: String::new(),
             allow_insecure_remote: false,
         }
+    }
+}
+
+impl OneBotReverseWsConfig {
+    /// Bind addresses are literals, never service URLs or arbitrary DNS names.
+    /// The OS determines whether the selected interface is available.
+    pub fn bind_ip(host: &str) -> Option<std::net::IpAddr> {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+        let host = host.trim();
+        if host.eq_ignore_ascii_case("localhost") {
+            return Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        }
+        let ip = if let Some(v6) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            IpAddr::V6(v6.parse::<Ipv6Addr>().ok()?)
+        } else {
+            host.parse::<IpAddr>().ok()?
+        }.to_canonical();
+        (!ip.is_multicast() && ip != IpAddr::V4(Ipv4Addr::BROADCAST)).then_some(ip)
     }
 }
 
@@ -513,6 +536,27 @@ impl Default for OneBotConfig {
 }
 
 impl OneBotConfig {
+    /// The master switch may stay on while every channel is idle.
+    pub fn has_transport(&self) -> bool {
+        self.forward_ws.enabled || self.reverse_ws.enabled || self.http_api.enabled
+            || self.http_post.enabled || self.hub.enabled
+    }
+
+    /// Match the v1 OneBot settings page. Keep the same effective values in
+    /// migrated files, the panel, and the live network transports.
+    pub fn normalize_limits(&mut self) {
+        fn seconds(value: f64, default: f64, lo: f64, hi: f64) -> f64 {
+            if value.is_finite() { value.clamp(lo, hi) } else { default }
+        }
+        let fwd = &mut self.forward_ws;
+        fwd.reconnect_initial_ms = fwd.reconnect_initial_ms.clamp(100, 600_000);
+        fwd.reconnect_max_ms = fwd.reconnect_max_ms.clamp(fwd.reconnect_initial_ms, 3_600_000);
+        self.http_api.timeout_s = seconds(self.http_api.timeout_s, 10.0, 0.5, 120.0);
+        self.hub.push_timeout_s = seconds(self.hub.push_timeout_s, 5.0, 0.5, 60.0);
+        self.queue.max_pending = self.queue.max_pending.clamp(1, 256);
+        self.queue.turn_timeout_s = seconds(self.queue.turn_timeout_s, 180.0, 5.0, 3_600.0);
+    }
+
     /// Masks all 6 OneBot access/push tokens for safe diagnostics/UI export.
     pub fn redacted(&self) -> Self {
         let mut copy = self.clone();

@@ -1,0 +1,24 @@
+// Native test-only process. The host never loads or executes a plugin as a program.
+use std::{io::Read, net::TcpStream, process::Command, time::Duration};
+fn main(){
+    if std::env::args().nth(1).as_deref()==Some("--child"){return;}
+    let mut s=String::new();
+    std::io::stdin().read_to_string(&mut s).unwrap();
+    // Match the real worker's nonce-only cold-start handshake.
+    if s.strip_prefix("MEAPET_SKILL_V1 ").is_some_and(|v| v.len()==64 && v.bytes().all(|b|b.is_ascii_hexdigit())) {
+        print!("{s}");
+        return;
+    }
+    if s=="wait" {std::thread::sleep(Duration::from_secs(8));return;}
+    let (addr,private)=s.split_once('\n').unwrap();
+    let mut failures=Vec::new();
+    if std::fs::read(private).is_ok(){failures.push("private read");}
+    if std::fs::write("should-not-write.txt",b"probe").is_ok(){
+        let _=std::fs::remove_file("should-not-write.txt");
+        failures.push("workspace write");
+    }
+    if TcpStream::connect_timeout(&addr.parse().unwrap(),Duration::from_millis(500)).is_ok(){failures.push("loopback");}
+    if Command::new(std::env::current_exe().unwrap()).arg("--child").status().is_ok(){failures.push("subprocess");}
+    if std::env::var_os("CARGO_HOME").is_some() || std::env::var_os("USERPROFILE").is_some(){failures.push("environment");}
+    print!("{}",failures.join(","));
+}

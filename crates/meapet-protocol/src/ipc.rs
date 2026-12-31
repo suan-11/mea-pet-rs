@@ -180,6 +180,7 @@ type RuntimeEventCallback = Arc<dyn Fn(String, serde_json::Value) + Send + Sync>
 
 struct ClientWriterSlot {
     id: u64,
+    is_panel: bool,
     writer: Arc<Mutex<platform::TransportWriter>>,
 }
 
@@ -232,6 +233,7 @@ impl IpcServer {
                                     accept_clients.lock().unwrap_or_else(|e| e.into_inner());
                                 guard.push(ClientWriterSlot {
                                     id: client_id,
+                                    is_panel: false,
                                     writer: Arc::clone(&writer_arc),
                                 });
                             }
@@ -294,7 +296,7 @@ impl IpcServer {
         self.clients.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
-    /// Sends a [`PetToPanel::ShowPanel`] notification to every connected client.
+    /// Sends a [`PetToPanel::ShowPanel`] notification to registered GUI panels only.
     ///
     /// Returns the number of clients that successfully received the notification.
     pub fn broadcast_show_panel(&self, reason: impl Into<String>) -> usize {
@@ -327,6 +329,7 @@ impl IpcServer {
             let guard = self.clients.lock().unwrap_or_else(|e| e.into_inner());
             guard
                 .iter()
+                .filter(|slot| slot.is_panel || !matches!(msg, PetToPanel::ShowPanel { .. }))
                 .map(|slot| (slot.id, Arc::clone(&slot.writer)))
                 .collect()
         };
@@ -392,6 +395,7 @@ fn run_server_client_loop(
     handler: Arc<dyn Fn(PanelToPet) -> PetToPanel + Send + Sync>,
     stop: Arc<platform::StopSignal>,
 ) {
+    let mut interactive = false;
     let mut line_reader = BoundedLineReader::new();
     while !stop.is_stopped() {
         let line = match line_reader.read_line(|buf| reader.read_chunk(buf, &stop)) {
@@ -399,11 +403,43 @@ fn run_server_client_loop(
             Ok(None) => break,
             Err(_) => break,
         };
-        let req: PanelToPet = match decode_frame(&line) {
+        let mut req: PanelToPet = match decode_frame(&line) {
             Ok(msg) => msg,
             Err(_) => continue,
         };
-        let reply = handler(req);
+        let privileged = matches!(&req.command, PanelCommand::SkillTask { .. }
+            | PanelCommand::TestOnebotPrivate { .. }
+            | PanelCommand::ModelRoute { .. } | PanelCommand::SaveConfig { .. }
+            | PanelCommand::SubmitChat { route: Some(_), .. })
+            || matches!(&req.command, PanelCommand::ManagePlugin { action, .. }
+                if matches!(action.as_str(), "approve_cli" | "install_cli_template"
+                    | "bridge_enable" | "bridge_disable"));
+        // RegisterPanel is only a UI visibility hint. Neither that message nor a
+        // caller-supplied "source" grants access to the task/approval surface.
+        // Plugin inventories are public to existing local readers, but only
+        // authenticated interactive panels get the owner's bridge state.
+        let can_include_owner = matches!(&req.command,
+            PanelCommand::SubmitChat { .. } | PanelCommand::ManagePlugin { .. });
+        let panel = (privileged || (can_include_owner && interactive)) && reader.is_panel_process();
+        // The panel's command-line smoke tester uses the same executable, but
+        // never registers an interactive connection. It cannot spend grants.
+        req.verified_panel = panel && interactive;
+        let reply = if privileged && !panel {
+            PetToPanel::JsonResponse {
+                id: req.id, ok: false, detail: "此操作需要本机控制面板确认。".into(),
+                payload: serde_json::json!({}),
+            }
+        } else if matches!(req.command, PanelCommand::RegisterPanel) {
+            interactive = true;
+            // A CLI probe is not a window and must not prevent the first GUI launch.
+            let mut guard = clients.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(slot) = guard.iter_mut().find(|slot| slot.id == client_id) {
+                slot.is_panel = true;
+            }
+            make_pong(&req)
+        } else {
+            handler(req)
+        };
         let encoded = match encode_frame(&reply) {
             Ok(bytes) => bytes,
             Err(_) => continue,
@@ -857,6 +893,34 @@ mod platform {
     }
 
     impl TransportReader {
+        pub(super) fn is_panel_process(&self) -> bool {
+            use std::os::windows::ffi::OsStringExt;
+            use windows_sys::Win32::System::{
+                Pipes::GetNamedPipeClientProcessId,
+                Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION},
+            };
+            let Ok(me) = std::env::current_exe() else { return false };
+            let native = me.with_file_name("meapet-native-panel.exe");
+            // Trust a single canonical sibling. A side-by-side legacy build
+            // cannot claim the native panel's privileges.
+            let expected = if native.is_file() { native } else { me.with_file_name("meapet-panel.exe") };
+            let mut pid = 0;
+            let mut name = vec![0u16; 32768];
+            let mut len = name.len() as u32;
+            // SAFETY: the transport owns this pipe handle. The process handle
+            // is released immediately after the bounded image name query.
+            unsafe {
+                if GetNamedPipeClientProcessId(self.handle.raw, &mut pid) == 0 { return false; }
+                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if process.is_null() { return false; }
+                let ok = QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut len);
+                CloseHandle(process);
+                if ok == 0 { return false; }
+            }
+            let actual = std::path::PathBuf::from(std::ffi::OsString::from_wide(&name[..len as usize]));
+            matches!((expected.canonicalize(),actual.canonicalize()), (Ok(a),Ok(b)) if a==b)
+        }
+
         pub(super) fn read_chunk(
             &mut self,
             buf: &mut [u8],
@@ -1313,6 +1377,23 @@ mod platform {
     }
 
     impl TransportReader {
+        pub(super) fn is_panel_process(&self) -> bool {
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::fd::AsRawFd;
+                let Ok(me) = std::env::current_exe() else { return false };
+                let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+                let mut len = std::mem::size_of_val(&cred) as libc::socklen_t;
+                // SAFETY: credential output has exactly the requested ucred layout.
+                if unsafe { libc::getsockopt(self.stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED,
+                    (&mut cred as *mut libc::ucred).cast(), &mut len) } != 0 { return false; }
+                std::fs::read_link(format!("/proc/{}/exe", cred.pid))
+                    .is_ok_and(|p|p == me.with_file_name("meapet-panel"))
+            }
+            #[cfg(not(target_os = "linux"))]
+            { false }
+        }
+
         pub(super) fn read_chunk(
             &mut self,
             buf: &mut [u8],
@@ -1648,6 +1729,7 @@ mod tests {
         let ack = client
             .send_command_and_wait_reply(
                 PanelCommand::SubmitChat {
+                    route: None,
                     text: chinese_msg.to_string(),
                     motion_group: Some("Idle".to_string()),
                     motion_index: Some(0),
@@ -1666,6 +1748,10 @@ mod tests {
             other => panic!("expected CommandAck, got {other:?}"),
         }
 
+        // A monitoring client must not consume a GUI launch request.
+        assert_eq!(server.broadcast_show_panel("open_chat"), 0);
+        client.send_command_and_wait_reply(PanelCommand::RegisterPanel, Duration::from_secs(2))
+            .expect("register GUI");
         // 3. Unsolicited ShowPanel push notification from server -> client
         let delivered = server.broadcast_show_panel("pet_double_click");
         assert_eq!(delivered, 1, "expected 1 client to receive ShowPanel");
@@ -1682,6 +1768,7 @@ mod tests {
             .expect("GetState after reconnect");
         assert_eq!(state.chat_count, 1);
         assert_eq!(state.last_chat_text.as_deref(), Some(chinese_msg));
+        assert_eq!(server.broadcast_show_panel("open_chat"), 0);
 
         drop(client2);
         drop(server);

@@ -1,0 +1,49 @@
+{
+  "skill": 1,
+  "id": "unique-lines",
+  "version": "1.0.0",
+  "name": "逐行去重",
+  "description": "按首次出现的顺序保留不重复的行。",
+  "aliases": [
+    "去重",
+    "移除重复行",
+    "重复文本"
+  ],
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "steps": [
+      {
+        "id": "s1",
+        "op": "lines.split.v1",
+        "from": [
+          "input"
+        ]
+      },
+      {
+        "id": "s2",
+        "op": "lines.unique.v1",
+        "from": [
+          "s1"
+        ]
+      },
+      {
+        "id": "s3",
+        "op": "lines.join.v1",
+        "from": [
+          "s2"
+        ]
+      }
+    ]
+  },
+  "tests": [
+    {
+      "input": "蓝\n红\n蓝",
+      "expect": "蓝\n红"
+    }
+  ]
+}

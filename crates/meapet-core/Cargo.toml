@@ -6,9 +6,13 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+vits-japanese = ["meapet-tts/vits-japanese"]
+
 [dependencies]
 meapet-addons = { path = "../meapet-addons" }
 base64 = "0.22"
+encoding_rs = "0.8"
 meapet-agent = { path = "../meapet-agent" }
 meapet-audio = { path = "../meapet-audio" }
 meapet-config = { path = "../meapet-config" }
@@ -21,6 +25,7 @@ meapet-protocol = { path = "../meapet-protocol" }
 meapet-tts = { path = "../meapet-tts" }
 meapet-vision = { path = "../meapet-vision" }
 meapet-voice = { path = "../meapet-voice" }
+regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

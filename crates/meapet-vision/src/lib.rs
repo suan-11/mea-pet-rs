@@ -120,6 +120,40 @@ impl VisionService {
         requested_scope: CaptureScope,
         reason: String,
     ) -> Result<VisionCaptureResult, String> {
+        self.request_capture_inner(vision, llm, request_id, requested_scope, reason, false)
+            .await
+    }
+
+    /// Executes a policy-checked capture for the user-enabled Watcher, reusing session-level
+    /// approval once granted so Watcher does not spam OS dialogs every few minutes.
+    /// Still enforces `resolve_vision_route` and `vision.allow_cloud`, and never relaxes
+    /// per-shot consent on external agent/MCP `request_capture` / `request_capture_blocking`.
+    pub async fn request_watcher_capture(
+        &self,
+        vision: &VisionConfig,
+        llm: &LlmConfig,
+        request_id: String,
+        requested_scope: CaptureScope,
+        reason: String,
+    ) -> Result<VisionCaptureResult, String> {
+        self.request_capture_inner(vision, llm, request_id, requested_scope, reason, true)
+            .await
+    }
+
+    /// Revokes cached Watcher session approval.
+    pub fn clear_watcher_consent(&self) {
+        self.consent.clear_watcher_session();
+    }
+
+    async fn request_capture_inner(
+        &self,
+        vision: &VisionConfig,
+        llm: &LlmConfig,
+        request_id: String,
+        requested_scope: CaptureScope,
+        reason: String,
+        watcher_session: bool,
+    ) -> Result<VisionCaptureResult, String> {
         let route = resolve_vision_route(vision, llm);
         if route.mode == VisionMode::Disabled {
             return Ok(VisionCaptureResult::Denied {
@@ -153,15 +187,17 @@ impl VisionService {
             });
         }
 
-        let outcome = self
-            .consent
-            .request_consent(ConsentRequest {
-                request_id,
-                requested_scope,
-                reason,
-                cloud_target,
-            })
-            .await;
+        let req = ConsentRequest {
+            request_id,
+            requested_scope,
+            reason,
+            cloud_target,
+        };
+        let outcome = if watcher_session {
+            self.consent.request_watcher_consent(req).await
+        } else {
+            self.consent.request_consent(req).await
+        };
 
         let approved_scope = match outcome {
             ConsentOutcome::Approved(scope) => scope,
@@ -481,6 +517,88 @@ mod tests {
         assert_eq!(obs.summary, "正在编辑 Rust 代码");
         assert_eq!(obs.application, "VSCode");
         assert!(!obs.sensitive);
+    }
+
+    #[tokio::test]
+    async fn watcher_session_consent_reuses_within_session_without_weakening_per_shot_mcp_capture() {
+        let prompter = Arc::new(CountingPrompter {
+            calls: AtomicUsize::new(0),
+            delay: Duration::ZERO,
+            approve: true,
+        });
+        let service = VisionService::new(
+            Arc::clone(&prompter) as Arc<dyn ConsentPrompter>,
+            Arc::new(FakeCapturer),
+            Duration::from_secs(2),
+            true,
+        );
+        let mut llm = LlmConfig::default();
+        llm.direct.api_base = "http://127.0.0.1:11434".to_string();
+        llm.direct.protocol = "ollama_chat".to_string();
+        llm.direct.model = "qwen2.5-vl:7b".to_string();
+        let mut vis = VisionConfig {
+            enabled: true,
+            mode: "inherit".to_string(),
+            main_model_supports_images: true,
+            ..VisionConfig::default()
+        };
+
+        // First watcher tick prompts once; second watcher tick reuses session approval.
+        assert!(matches!(
+            service
+                .request_watcher_capture(&vis, &llm, "w-1".into(), CaptureScope::FullScreen, "watch".into())
+                .await
+                .unwrap(),
+            VisionCaptureResult::Captured { .. }
+        ));
+        assert!(matches!(
+            service
+                .request_watcher_capture(&vis, &llm, "w-2".into(), CaptureScope::FullScreen, "watch".into())
+                .await
+                .unwrap(),
+            VisionCaptureResult::Captured { .. }
+        ));
+        assert_eq!(prompter.calls.load(Ordering::SeqCst), 1);
+
+        // External/MCP per-shot capture NEVER reuses watcher session approval.
+        assert!(matches!(
+            service
+                .request_capture(&vis, &llm, "mcp-1".into(), CaptureScope::FullScreen, "mcp".into())
+                .await
+                .unwrap(),
+            VisionCaptureResult::Captured { .. }
+        ));
+        assert_eq!(prompter.calls.load(Ordering::SeqCst), 2);
+
+        // Escalating watcher to cloud target requires fresh consent (and still enforces allow_cloud).
+        llm.direct.api_base = "https://api.openai.com/v1".to_string();
+        assert!(matches!(
+            service
+                .request_watcher_capture(&vis, &llm, "w-3".into(), CaptureScope::FullScreen, "watch".into())
+                .await
+                .unwrap(),
+            VisionCaptureResult::Denied { status: "blocked", .. }
+        ));
+        vis.allow_cloud = true;
+        assert!(matches!(
+            service
+                .request_watcher_capture(&vis, &llm, "w-4".into(), CaptureScope::FullScreen, "watch".into())
+                .await
+                .unwrap(),
+            VisionCaptureResult::Captured { .. }
+        ));
+        assert_eq!(prompter.calls.load(Ordering::SeqCst), 3);
+
+        // Revoking session approval forces re-prompt on next watcher tick.
+        service.clear_watcher_consent();
+        assert!(matches!(
+            service
+                .request_watcher_capture(&vis, &llm, "w-5".into(), CaptureScope::FullScreen, "watch".into())
+                .await
+                .unwrap(),
+            VisionCaptureResult::Captured { .. }
+        ));
+        assert_eq!(prompter.calls.load(Ordering::SeqCst), 4);
     }
 
     #[test]

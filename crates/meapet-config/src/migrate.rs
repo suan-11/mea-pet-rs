@@ -94,6 +94,24 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
     if schema_version >= SCHEMA_VERSION_V2 as u64 {
         let mut config: ConfigV2 = serde_json::from_value(Value::Object(root.clone()))
             .map_err(|e| format!("failed to parse ConfigV2: {e}"))?;
+        let direct = &mut config.llm.direct;
+        if !direct.reply_limit_v2 && direct.max_tokens == 2048 {
+            direct.max_tokens = crate::MODEL_REPLY_MAX_TOKENS;
+        }
+        direct.reply_limit_v2 = true;
+        for model in &mut config.model_router.models {
+            model.refresh_auto_context();
+            if model.billing == crate::router::Billing::Unknown {
+                model.billing = if crate::router::loopback(&model.api_base)
+                    && !model.model.to_ascii_lowercase().contains("cloud")
+                {
+                    crate::router::Billing::Local
+                } else {
+                    crate::router::Billing::PayAsYouGo
+                };
+            }
+        }
+        config.onebot.normalize_limits();
         if matches!(config.tts.engine.as_str(), "vits" | "vits_subprocess") {
             config.tts.engine = "vits_onnx".into();
         }
@@ -111,6 +129,9 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
     // --- llm ---
     if let Some(llm_obj) = root.get("llm").and_then(Value::as_object) {
         let mut llm = LlmConfig::default();
+        llm.context_window = u64_field(llm_obj, "context_window")
+            .or_else(|| u64_field(llm_obj, "max_context_tokens"))
+            .and_then(|n| u32::try_from(n).ok());
         if let Some(mode) = str_field(llm_obj, "mode") {
             let lower = mode.to_ascii_lowercase();
             llm.mode = if lower == "agent" {
@@ -135,7 +156,7 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
             direct.temperature = temp.clamp(0.0, 2.0);
         }
         if let Some(max_tok) = u64_field(llm_obj, "max_tokens") {
-            direct.max_tokens = (max_tok as u32).clamp(16, 131_072);
+            direct.max_tokens = max_tok.clamp(1, crate::MODEL_REPLY_MAX_TOKENS as u64) as u32;
         }
 
         if let Some(d_obj) = llm_obj.get("direct").and_then(Value::as_object) {
@@ -157,10 +178,10 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
                 direct.temperature = temp.clamp(0.0, 2.0);
             }
             if let Some(max_tok) = u64_field(d_obj, "max_tokens") {
-                direct.max_tokens = (max_tok as u32).clamp(16, 131_072);
+                direct.max_tokens = max_tok.clamp(1, crate::MODEL_REPLY_MAX_TOKENS as u64) as u32;
             }
             if let Some(timeout) = u64_field(d_obj, "timeout_seconds") {
-                direct.timeout_seconds = timeout.clamp(5, 600);
+                direct.timeout_seconds = timeout.clamp(1, crate::MODEL_REPLY_MAX_SECONDS);
             }
         } else {
             direct.protocol = infer_direct_protocol(&direct.api_base);
@@ -327,9 +348,12 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
         if let Some(v) = bool_field(tts_obj, "enabled") {
             tts.enabled = v;
         }
-        if let Some(v) = bool_field(tts_obj, "sync_with_audio") {
-            tts.sync_with_audio = v;
-        }
+        // meapet/config/store.py always normalizes this obsolete switch to
+        // true. Importing a stale false value used to silence all TTS.
+        tts.sync_with_audio = true;
+        // Legacy desktop/chat_flow.py enabled sentence playback unless
+        // explicitly disabled. Leave the native v2 default unchanged.
+        tts.sentence_streaming = bool_field(tts_obj, "sentence_streaming").unwrap_or(true);
         if let Some(v) = str_field(tts_obj, "voice_lang") {
             tts.voice_lang = v;
         }
@@ -360,14 +384,14 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
         if let Some(v) = str_field_allow_empty(tts_obj, "onnx_model_dir") {
             tts.onnx_model_dir = v;
         }
-        if let Some(v) = u64_field(tts_obj, "onnx_speaker") {
-            tts.onnx_speaker = v as i32;
+        if let Some(v) = tts_obj.get("onnx_speaker") {
+            tts.onnx_speaker = crate::read_onnx_speaker(v).map_err(|e| e.to_string())?;
         }
-        if let Some(v) = f64_field(tts_obj, "onnx_speed") {
-            tts.onnx_speed = (v as f32).clamp(0.5, 2.0);
+        if let Some(v) = tts_obj.get("onnx_speed") {
+            tts.onnx_speed = crate::read_onnx_speed(v).map_err(|e| e.to_string())?;
         }
-        if let Some(v) = u64_field(tts_obj, "onnx_num_threads") {
-            tts.onnx_num_threads = (v as i32).clamp(1, 16);
+        if let Some(v) = tts_obj.get("onnx_num_threads") {
+            tts.onnx_num_threads = crate::read_onnx_threads(v).map_err(|e| e.to_string())?;
         }
         if let Some(v) = str_field(tts_obj, "vits_model_dir") {
             tts.vits_model_dir = v;
@@ -381,6 +405,9 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
         if let Some(v) = str_field_allow_empty(tts_obj, "vits_speaker") {
             tts.vits_speaker = v;
         }
+        if let Some(v) = u64_field(tts_obj, "gsv_timeout_seconds").or_else(|| u64_field(tts_obj, "timeout")) {
+            tts.gsv_timeout_seconds = v.clamp(10, 600);
+        }
         if let Some(v) = u64_field(tts_obj, "gsv_top_k").or_else(|| u64_field(tts_obj, "top_k")) {
             tts.gsv_top_k = v.clamp(1, 1024) as u32;
         }
@@ -390,9 +417,16 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
         if let Some(v) = f64_field(tts_obj, "gsv_temperature").or_else(|| f64_field(tts_obj, "temperature")) {
             tts.gsv_temperature = v.clamp(0.01, 2.0) as f32;
         }
+        if let Some(v) = f64_field(tts_obj, "gsv_speed").or_else(|| f64_field(tts_obj, "speed")) {
+            tts.gsv_speed = v.clamp(0.5, 2.0) as f32;
+        }
         if let Some(v) = str_field_allow_empty(tts_obj, "gsv_root") {
             tts.gsv_root = v;
         }
+        tts.gsv_ref_wav = str_field(tts_obj, "gsv_ref_wav").unwrap_or_default();
+        tts.gsv_ref_lang = str_field(tts_obj, "gsv_ref_lang").unwrap_or_default();
+        tts.gsv_ref_dir = str_field(tts_obj, "gsv_ref_dir")
+            .or_else(|| str_field(tts_obj, "ref_dir")).unwrap_or_default();
         let legacy_weight = |dir: &str, file: &str| {
             let name = str_field(tts_obj, file)?;
             let base = str_field(tts_obj, dir).unwrap_or_default();
@@ -421,7 +455,12 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
             let mut map = BTreeMap::new();
             for (lang, val) in refs {
                 let norm_lang = normalize_gsv_ref_lang(lang);
-                if let Some(obj) = val.as_object() {
+                if let Some(path) = val.as_str() {
+                    map.insert(norm_lang, ReferenceAudioConfig {
+                        path: path.trim().to_string(),
+                        text: String::new(),
+                    });
+                } else if let Some(obj) = val.as_object() {
                     map.insert(
                         norm_lang,
                         ReferenceAudioConfig {
@@ -451,7 +490,7 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
             disp.size_factor = (v as f32).clamp(0.3, 3.0);
         }
         if let Some(v) = f64_field(disp_obj, "font_scale") {
-            disp.font_scale = (v as f32).clamp(0.5, 2.5);
+            disp.font_scale = (v as f32).clamp(0.8, 1.5);
         }
         if let Some(v) = bool_field(disp_obj, "reduced_motion") {
             disp.reduced_motion = v;
@@ -479,7 +518,10 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
 
     // --- live2d ---
     if let Some(l2d_obj) = root.get("live2d").and_then(Value::as_object) {
-        let mut l2d = Live2dConfig::default();
+        let mut l2d = Live2dConfig {
+            viewport: crate::Live2dViewport::parse(&root["live2d"], true),
+            ..Default::default()
+        };
         if let Some(v) = bool_field(l2d_obj, "enabled") {
             l2d.enabled = v;
         }
@@ -599,6 +641,21 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
         if let Some(v) = bool_field(vi_obj, "auto_send") {
             voice_input.auto_send = v;
         }
+        if let Some(precision) = str_field(vi_obj, "precision") {
+            voice_input.asr.precision = match precision.to_ascii_lowercase().as_str() {
+                "fp32" => "fp32",
+                _ => "int8",
+            }.to_string();
+        }
+        if let Some(name) = str_field(vi_obj, "input_device_name") {
+            voice_input.input_device_name = name;
+        } else if let Some(index) = vi_obj.get("input_device_index").and_then(|v| {
+            v.as_u64().and_then(|n| u32::try_from(n).ok())
+                .or_else(|| v.as_str()?.trim().parse::<u32>().ok())
+        }) {
+            voice_input.input_device_index = Some(index);
+            notes.push(format!("原版麦克风编号 {index} 需在语音设置中重新选择设备。"));
+        }
         if let Some(v) = str_field(vi_obj, "mode") {
             let lower = v.to_ascii_lowercase();
             voice_input.mode = if lower == "hands_free" {
@@ -652,6 +709,7 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
                 "pet" | "hub" | "both" => mode,
                 _ => "pet".to_string(),
             };
+            ob.normalize_limits();
             ob.self_ids.sort_unstable();
             ob.self_ids.dedup();
             ob.allow.users.sort_unstable();
@@ -685,6 +743,19 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
     for (k, v) in root {
         if !CONSUMED_KEYS.contains(&k.as_str()) {
             cfg.extra.insert(k.clone(), v.clone());
+        }
+    }
+
+    for model in &mut cfg.model_router.models {
+        model.refresh_auto_context();
+        if model.billing == crate::router::Billing::Unknown {
+            model.billing = if crate::router::loopback(&model.api_base)
+                && !model.model.to_ascii_lowercase().contains("cloud")
+            {
+                crate::router::Billing::Local
+            } else {
+                crate::router::Billing::PayAsYouGo
+            };
         }
     }
 

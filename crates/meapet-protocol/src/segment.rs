@@ -182,6 +182,17 @@ impl ReplySegment {
         missing.into_iter().collect()
     }
 
+    /// Complete local speech without changing the displayed text or claiming
+    /// the model supplied any other missing metadata.
+    pub fn with_voice(&self, text: &str, language: &str) -> Self {
+        let mut cloned = self.clone();
+        cloned.voice_text = text.trim().to_owned();
+        cloned.voice_language = normalize_voice_language(language);
+        cloned.provided_fields.insert("voice_text".to_owned());
+        cloned.provided_fields.insert("voice_language".to_owned());
+        cloned
+    }
+
     /// Returns a copy of this segment with its `mood` replaced.
     pub fn with_mood(&self, mood: impl Into<String>) -> Self {
         let mut cloned = self.clone();

@@ -1,0 +1,45 @@
+{
+  "api": 3,
+  "id": "gemini-cli",
+  "version": "1.1.0",
+  "cli": {
+    "mode": "manual",
+    "consult": {"purposes": ["review", "diagnose", "plan", "explain", "ask"]},
+    "timeout_ms": 120000,
+    "exit_map": { "42": "invalid_input", "53": "turn_limit" },
+    "detect": ["gemini"],
+    "input": "argument",
+    "launch": ["--output-format", "json", "--approval-mode=default", "{model}", "--prompt", "{prompt}"],
+    "resume": ["--output-format", "json", "--approval-mode=default", "{model}", "--resume", "{session}", "--prompt", "{prompt}"],
+    "model_flag": "--model",
+    "output": {
+      "format": "json",
+      "text": "/response",
+      "session": ["/session_id", "/sessionId"],
+      "failure": [
+        {
+          "/status": "error"
+        }
+      ]
+    },
+    "tests": [
+      {
+        "status": 0,
+        "stdout": "{\"session_id\":\"test-42\",\"response\":\"你好，你好。\"}",
+        "expect": "你好，你好。",
+        "session": "test-42"
+      },
+      {
+        "status": 0,
+        "stdout": "{\"sessionId\":\"test-42\",\"response\":\"你好，你好。\"}",
+        "expect": "你好，你好。",
+        "session": "test-42"
+      },
+      {
+        "status": 0,
+        "stdout": "{\"error\":{\"message\":\"failed\"},\"response\":\"partial\"}",
+        "expect": null
+      }
+    ]
+  }
+}

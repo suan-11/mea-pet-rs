@@ -1,0 +1,15 @@
+.provider-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.provider-header :is(input,select) { flex: 1 1 150px; min-width: 0; }
+#provider-fields:not([hidden]) { display: grid; gap: 10px; }
+#provider-state, #provider-change-hint, #provider-confirm-scope { overflow-wrap: anywhere; }
+#provider-state[data-state="offline"], #provider-change-hint { color: var(--warn); }
+#provider-change-hint:empty { display: none; }
+#provider-capability-dialog .route-actions { justify-content: flex-end; }
+@media (max-width: 440px) {
+  #provider-select { flex-basis: 100%; }
+}

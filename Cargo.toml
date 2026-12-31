@@ -1,5 +1,7 @@
 [workspace]
 resolver = "2"
+# Keep the legacy WebView project available for explicit comparison builds.
+default-members = ["crates/*", "apps/meapet-desktop", "apps/meapet-native-panel"]
 members = [
     "crates/meapet-addons",
     "crates/meapet-agent",
@@ -15,10 +17,12 @@ members = [
     "crates/meapet-onebot",
     "crates/meapet-pet-window",
     "crates/meapet-protocol",
+    "crates/meapet-skills",
     "crates/meapet-tts",
     "crates/meapet-vision",
     "crates/meapet-voice",
     "apps/meapet-desktop",
+    "apps/meapet-native-panel",
     "apps/meapet-panel/src-tauri",
 ]
 
@@ -27,3 +31,15 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.85"
+
+# Optimize pixel loops even with debug assertions enabled. The window
+# thread must decode and resize a WebP within the IPC response deadline
+# while a blink frame loads in the background.
+[profile.dev.package.image-webp]
+opt-level = 2
+
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.meapet-pet-window]
+opt-level = 1

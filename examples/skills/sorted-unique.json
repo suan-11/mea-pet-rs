@@ -1,0 +1,55 @@
+{
+  "skill": 1,
+  "id": "sorted-unique",
+  "version": "1.0.0",
+  "name": "去重后排序",
+  "description": "按 Unicode 顺序输出不重复的行。",
+  "aliases": [
+    "排序",
+    "整理清单"
+  ],
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "steps": [
+      {
+        "id": "s1",
+        "op": "lines.split.v1",
+        "from": [
+          "input"
+        ]
+      },
+      {
+        "id": "s2",
+        "op": "lines.unique.v1",
+        "from": [
+          "s1"
+        ]
+      },
+      {
+        "id": "s3",
+        "op": "lines.sort.v1",
+        "from": [
+          "s2"
+        ]
+      },
+      {
+        "id": "s4",
+        "op": "lines.join.v1",
+        "from": [
+          "s3"
+        ]
+      }
+    ]
+  },
+  "tests": [
+    {
+      "input": "b\na\nb",
+      "expect": "a\nb"
+    }
+  ]
+}

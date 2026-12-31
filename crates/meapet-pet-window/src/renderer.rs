@@ -84,6 +84,12 @@ pub trait PetRenderer {
 
     fn backend_kind(&self) -> RenderBackendKind;
 
+    /// Change visibility without recreating the renderer or losing the hit mask.
+    /// A backend without a reliable restore path must decline the operation.
+    fn set_visibility(&mut self, _visible: bool) -> bool {
+        false
+    }
+
     /// Presents a premultiplied frame to the native window surface at `position`.
     fn present(
         &mut self,

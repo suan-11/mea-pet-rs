@@ -11,15 +11,26 @@ aws-lc-rs = "1"
 base64 = "0.22"
 futures-util = "0.3"
 meapet-protocol = { path = "../meapet-protocol" }
+meapet-direct = { path = "../meapet-direct" }
+meapet-skills = { path = "../meapet-skills" }
+getrandom = "0.3"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-pemfile = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-tokio = { version = "1", features = ["macros", "rt", "sync", "time", "net"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time", "net", "process", "io-util"] }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 tokio-util = "0.7"
 url = "2"
 
 [dev-dependencies]
+rcgen = "0.13"
+tokio-rustls = "0.26"
 tokio = { version = "1", features = ["full"] }
+
+axum = "0.7"
+
+[target.'cfg(windows)'.dependencies]
+axum = { version = "0.7", default-features = false, features = ["http1", "tokio", "json"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Storage_Packaging_Appx", "Win32_System_Diagnostics_ToolHelp"] }

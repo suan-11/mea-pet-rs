@@ -1,0 +1,56 @@
+{
+  "api": 3,
+  "id": "codex",
+  "version": "1.1.0",
+  "cli": {
+    "mode": "manual",
+    "consult": {"purposes": ["review", "diagnose", "plan", "explain", "ask"]},
+    "timeout_ms": 120000,
+    "detect": ["codex"],
+    "input": "stdin",
+    "launch": ["exec", "--sandbox", "read-only", "{model}", "--json", "--skip-git-repo-check", "-"],
+    "resume": ["exec", "--sandbox", "read-only", "{model}", "resume", "--json", "--skip-git-repo-check", "{session}", "-"],
+    "model_flag": "--model",
+    "output": {
+      "format": "jsonl",
+      "text": "/item/text",
+      "when": {
+        "/type": "item.completed",
+        "/item/type": "agent_message"
+      },
+      "session": ["/thread_id"],
+      "session_when": {
+        "/type": "thread.started"
+      },
+      "success": {
+        "/type": "turn.completed"
+      },
+      "failure": [
+        {
+          "/type": "turn.failed"
+        },
+        {
+          "/type": "error"
+        }
+      ]
+    },
+    "tests": [
+      {
+        "status": 0,
+        "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"test-42\"}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"reasoning\",\"text\":\"private\"}}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"你好，你好。\"}}\n{\"type\":\"turn.completed\"}",
+        "expect": "你好，你好。",
+        "session": "test-42"
+      },
+      {
+        "status": 0,
+        "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"test-42\"}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"你好，你好。\"}}\n{\"type\":\"turn.failed\"}",
+        "expect": null
+      },
+      {
+        "status": 0,
+        "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"test-42\"}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"你好，你好。\"}}",
+        "expect": null
+      }
+    ]
+  }
+}

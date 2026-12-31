@@ -722,6 +722,17 @@ pub fn build_direct_context_conn(
     let recent_rows =
         load_recent_chats_for_scope_conn(conn, &scope_str, opts.recent_turns.saturating_mul(2))?;
     let recent_ids: HashSet<i64> = recent_rows.iter().map(|c| c.id).collect();
+    let latest_exchange_ids = match recent_rows.as_slice() {
+        [.., user, reply]
+            if user.role == "user"
+                && reply.role == "mea"
+                && !user.content.trim().is_empty()
+                && !reply.content.trim().is_empty() =>
+        {
+            Some((user.id, reply.id))
+        }
+        _ => None,
+    };
     let last_user_text = recent_rows
         .iter()
         .rev()
@@ -859,6 +870,7 @@ pub fn build_direct_context_conn(
     Ok(DirectPromptBundle {
         stable_prefix: stable_lines.join("\n"),
         recent_messages,
+        latest_exchange_ids,
         dynamic_context: dynamic_lines.join("\n"),
         recalled_memory_ids,
         matched_lorebook_ids,

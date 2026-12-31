@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use meapet_audio::EchoGate;
 use meapet_config::VoiceInputConfig;
 
@@ -117,7 +117,12 @@ impl VoicePipelineProcessor {
             state: "processing".to_string(),
             detail: "正在转写语音…".to_string(),
         });
-        match self.asr.transcribe(samples_16k, VOICE_VAD_SAMPLE_RATE) {
+        let result = if self.hands_free {
+            self.asr.transcribe_vad_segment(samples_16k)
+        } else {
+            self.asr.transcribe(samples_16k, VOICE_VAD_SAMPLE_RATE)
+        };
+        match result {
             Ok(text) if !text.trim().is_empty() => {
                 out.push(VoicePipelineEvent::TranscriptReady {
                     text: text.trim().to_string(),
@@ -177,23 +182,7 @@ impl LiveVoiceSession {
     where
         F: Fn(VoicePipelineEvent) + Send + Sync + 'static,
     {
-        let host = cpal::default_host();
-        let device = if !cfg.input_device_name.trim().is_empty() {
-            let needle = cfg.input_device_name.trim().to_ascii_lowercase();
-            host.input_devices()
-                .ok()
-                .and_then(|mut it| {
-                    it.find(|d| {
-                        d.name()
-                            .map(|n| n.to_ascii_lowercase().contains(&needle))
-                            .unwrap_or(false)
-                    })
-                })
-                .or_else(|| host.default_input_device())
-        } else {
-            host.default_input_device()
-        }
-        .ok_or_else(|| "未检测到可用的麦克风输入设备。".to_string())?;
+        let device = crate::devices::input_device(cfg)?;
 
         let supported = device
             .default_input_config()

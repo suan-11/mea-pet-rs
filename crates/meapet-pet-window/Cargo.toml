@@ -8,9 +8,14 @@ description = "Native transparent frameless desktop pet window with pixel-alpha 
 
 [features]
 default = []
-live2d = ["dep:meapet-live2d-sys"]
+live2d = ["dep:meapet-live2d-sys", "dep:base64"]
+
+[dev-dependencies]
+base64 = "0.22"
 
 [dependencies]
+base64 = { version = "0.22", optional = true }
+meapet-config = { path = "../meapet-config" }
 image = { version = "0.25", default-features = false, features = ["png", "webp"] }
 meapet-live2d-sys = { path = "../meapet-live2d-sys", features = ["cubism"], optional = true }
 meapet-protocol = { path = "../meapet-protocol" }

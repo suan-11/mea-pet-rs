@@ -1,17 +1,19 @@
 # MeaPet PC (Rust Rewrite)
 
-[Windows 独立版、Rust 开发和原生语音验收指南](docs/development.zh-CN.md)
+The default desktop is a plain gray square generated in Rust. The portable build contains no character images, Live2D models or Cubism library. A user-installed appearance profile activates immediately. The **任务** panel searches local skills, verifies proposed workflows in a separate process and requires confirmation before installation. See the [task guide](docs/harness-install.zh-CN.md) and [architecture and testing notes](docs/harness-connectors.zh-CN.md).
+
+[Windows 独立版、Rust 开发和原生语音验收指南](docs/development.zh-CN.md) · [本机结果与待验收项](docs/native-verification.zh-CN.md)
 
 Lightweight, cross-platform (Windows & Linux X11/Wayland) desktop pet built in Rust with native transparent click-through rendering, optional Live2D Cubism Native integration, an on-demand Tauri v2 control panel, local SQLite memory & affection, multi-backend streaming chat (Direct LLM / Agent Link v1 / Hermes TUI Gateway / OpenClaw Gateway v4 / Companion MCP), privacy-first in-memory vision, local voice VAD/KWS/PTT, OneBot v11 channel + Hub, and low-latency TTS + WASAPI/ALSA audio playback.
 
-- **Status**: **Phase 0 Frozen** · **Phase 1 MVP Complete** · **Phase 2 Ecosystem & Audit Complete** · **Phase 3 (3A/3B/3C) Complete** · **Memory v2 Complete** (Verified on Windows x64)
+- **Status** — Windows x64 validation in progress. See the [verification log](docs/native-verification.zh-CN.md) for coverage and outstanding live tests. [Plugins](docs/development.zh-CN.md#验证插件独立更新) support local checks, per-plugin HTTPS updates and rollback while external parity tests remain pending.
 - **License**: Pure MIT for `mea-pet-rs` source code (see [`LICENSE`](LICENSE)). Third-party optional **Live2D Cubism Core** (`third_party/CubismSdkForNative/`), character sprites, and voice models are **not** included in this repository and remain subject to their respective licenses.
 
 ---
 
 ## Workspace Layout (19 Crates & Apps)
 
-[`meapet-addons`](crates/meapet-addons) provides the interaction plugin registry, independent updates, rollback, and a command-line voice pack installer.
+[`meapet-addons`](crates/meapet-addons) provides the registry for interaction, speech, direct model, Live2D and growth profiles, independent updates, rollback, and a command-line voice pack installer.
 
 ### Headless Core Crates (Verified 13/13 with 0 UI / Graphics / WebView Dependencies)
 
@@ -25,7 +27,7 @@ Lightweight, cross-platform (Windows & Linux X11/Wayland) desktop pet built in R
 | [`crates/meapet-agent`](crates/meapet-agent) | Unified `AgentBackend` covering **Agent Link v1** ([`docs/agent-link-v1.md`](docs/agent-link-v1.md)), **Hermes TUI Gateway** (JSON-RPC 2.0, `image.attach_bytes`, interactive approval refusal, `session.history` recovery), and **OpenClaw Gateway v4** (persistent Ed25519 identity, `v3` challenge signature, `chat.send` `attachments`, `maxPayload` enforcement) |
 | [`crates/meapet-mcp`](crates/meapet-mcp) | Companion MCP Streamable HTTP server ([`docs/backend-and-control.md`](docs/backend-and-control.md) §8): unified 4 tools, concrete IP literals (`127.0.0.1` default), single-IP allowlist, `Host`/`Origin` checks, constant-time Bearer (`>= 32` chars), rate limit, body cap, TLS + `WebPkiClientVerifier` mTLS |
 | [`crates/meapet-audio`](crates/meapet-audio) | `rodio`/`cpal` WAV & PCM playback, real-time 0–100% volume control, 150 ms `EchoGate`, bubble duration helper `max(min_bubble_ms, audio_duration_ms + 500)` |
-| [`crates/meapet-tts`](crates/meapet-tts) | Dynamic `sherpa-onnx` v2.0.1 C API loader, native ONNX Mea VITS, serialized fixed-seed `GptSovitsBackend` (`seed=0`), MiMo cloud TTS, non-LLM cross-language translation (max 3 attempts/segment), offline ONNX/VITS/GSV voice pack scanner, unified `TtsRouter`, honest `--doctor` |
+| [`crates/meapet-tts`](crates/meapet-tts) | Dynamic `sherpa-onnx` v2.0.1 C API loader, native ONNX Mea VITS, serialized native GPT-SoVITS with offline Mandarin readback and bounded retries (first seed `0`), MiMo cloud TTS, non-LLM cross-language translation (max 3 attempts/segment), offline ONNX/VITS/GSV voice pack scanner, unified `TtsRouter`, honest `--doctor` |
 | [`crates/meapet-vision`](crates/meapet-vision) | Privacy-first in-memory PNG screen/window capture (Win32 GDI / Linux Wayland `grim` stdout pipe, zero disk writes, per-shot single-use consent lock, `allow_cloud` gate, Agent-mode no-relay policy), `enumerate_visible_windows`, Ollama/MiMo vision relay, proactive idle-only `Watcher` (default OFF) |
 | [`crates/meapet-voice`](crates/meapet-voice) | `EchoGate`-coupled 512-sample `VadSegmenter` (dynamic `sherpa-onnx` Silero VAD preferred + energy fallback), dynamic `sherpa-onnx` v2.0.1 offline/streaming ASR (`SenseVoice` / `Whisper` / `Zipformer`) + OpenAI-compatible HTTP ASR, streaming KWS wake-word (`SherpaKwsDetector` + `LiveKwsListener`), Win32 `RegisterHotKey` PTT (rejects bare keys, zero `WH_KEYBOARD_LL`), `cpal` live capture & diagnostics |
 | [`crates/meapet-onebot`](crates/meapet-onebot) | Zero-I/O CQ codec (exact unescape order, SSRF-safe placeholders), all 4 OneBot v11 transports (`forward_ws`, `reverse_ws`, `http_api`, `http_post`) + bidirectional Hub (17-action allowlist, 8 MiB cap, broadcast-before-filter, serial `PendingTurn` queue) |
@@ -37,9 +39,9 @@ Lightweight, cross-platform (Windows & Linux X11/Wayland) desktop pet built in R
 | --- | --- |
 | [`crates/meapet-layer-shell`](crates/meapet-layer-shell) | Wayland `zwlr_layer_shell_v1` transparent overlay, multi-rect `wl_region` input mask, `wl_pointer` forwarding (safe non-Linux stubs) |
 | [`crates/meapet-live2d-sys`](crates/meapet-live2d-sys) | Optional (`feature = "cubism"`) 15-fn C ABI shim over Live2D Cubism Native 5-r.5 with compile-time embedded shaders |
-| [`crates/meapet-pet-window`](crates/meapet-pet-window) | Native frameless transparent pet window (PNG/WebP default + optional `--features live2d`), alpha click-through, drag, right-click, live bottom-center scaling & OpenGL `glViewport` Live2D zoom/offset/FPS tuner, multi-monitor work-area enumeration, `PetWindowHooks` host integration |
+| [`crates/meapet-pet-window`](crates/meapet-pet-window) | Native frameless transparent pet window (generated gray square, local PNG/WebP appearance plugins and an optional feature build), alpha click-through, drag, right-click, live bottom-center scaling & OpenGL `glViewport` Live2D zoom/offset/FPS tuner, multi-monitor work-area enumeration, `PetWindowHooks` host integration |
 | [`apps/meapet-desktop`](apps/meapet-desktop) | Desktop host: `--doctor`, `--headless`, and GUI mode (pet window + native Win32 tray & pet right-click context menu + Linux `StatusNotifierItem` DBus bridge + `pet_window_state.json` persistence + fullscreen Win32 drag-region selector + Ink-Sakura Night transparent speech bubble + per-shot consent dialog + Wayland bubble hook + local IPC) |
-| [`apps/meapet-panel`](apps/meapet-panel) | On-demand 4-tab Tauri v2 panel (vanilla HTML/CSS/ESM, zero `node_modules`, zero XSS sinks), Ink-Sakura Night theme, Chinese IME guards: Chat Timeline (with image/file attachments & voice toggle), 5-subview Memory Notebook, complete 22-provider ConfigV2 Wizard (Phase 1–3 & Memory v2), Diagnostics, Live2D Viewport Tuner & Controls |
+| [`apps/meapet-panel`](apps/meapet-panel) | On-demand Tauri v2 panel with local tasks and plugin review (vanilla HTML/CSS/ESM, zero `node_modules`, zero XSS sinks), Ink-Sakura Night theme, Chinese IME guards: Chat Timeline (with image/file attachments & voice toggle), 5-subview Memory Notebook, complete 22-provider ConfigV2 Wizard (Phase 1–3 & Memory v2), Diagnostics, Live2D Viewport Tuner & Controls |
 
 ---
 
@@ -79,10 +81,10 @@ cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
-# Build Release binaries (default PNG/WebP + 4-tab Tauri panel + standalone pet window)
-cargo build --release --locked -p meapet-desktop -p meapet-panel -p meapet-pet-window
+# Build the desktop, control panel, plugin manager and short-lived skill worker
+cargo build --release --locked -p meapet-desktop -p meapet-panel -p meapet-addons -p meapet-skills
 
-# Optional: build desktop host with Live2D Cubism Native statically linked
+# Optional developer build only, requires a separately provided Cubism Native SDK
 cargo build --release --locked -p meapet-desktop --features live2d
 ```
 

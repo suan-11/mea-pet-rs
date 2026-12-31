@@ -406,6 +406,10 @@ pub fn probe_asr_status(
 /// Pluggable speech-to-text backend.
 pub trait AsrBackend: Send + Sync {
     fn transcribe(&self, samples: &[f32], sample_rate: u32) -> Result<String, String>;
+
+    fn transcribe_vad_segment(&self, pcm16k: &[f32]) -> Result<String, String> {
+        self.transcribe(pcm16k, VOICE_VAD_SAMPLE_RATE)
+    }
 }
 
 /// OpenAI-compatible HTTP `/audio/transcriptions` ASR backend (works with OpenAI Whisper,
@@ -457,7 +461,7 @@ impl OpenAiCompatibleAsrBackend {
             } else {
                 model_str.trim().to_string()
             },
-            language: language.into().trim().to_string(),
+            language: normalize_asr_language_hint(&language.into(), false),
         })
     }
 }
@@ -500,6 +504,7 @@ impl AsrBackend for OpenAiCompatibleAsrBackend {
         body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
         let client = reqwest::blocking::Client::builder()
+            .no_proxy().redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| format!("无法创建 ASR HTTP 客户端: {e}"))?;
@@ -1329,6 +1334,23 @@ impl SherpaOnnxAsrBackend {
 }
 
 impl AsrBackend for SherpaOnnxAsrBackend {
+    fn transcribe_vad_segment(&self, pcm16k: &[f32]) -> Result<String, String> {
+        if pcm16k.len() < MIN_ASR_SAMPLES_16K {
+            return Ok(String::new());
+        }
+        let guard = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        match &*guard {
+            // Silero strips trailing silence. Give the streaming encoder a final
+            // window of right context, without padding manual or offline input.
+            SherpaAsrInner::Online(eng) => {
+                let mut segment = pcm16k.to_vec();
+                segment.resize(pcm16k.len() + 5120, 0.0);
+                eng.transcribe(&segment)
+            }
+            SherpaAsrInner::Offline(eng) => eng.transcribe(pcm16k),
+        }
+    }
+
     fn transcribe(&self, samples: &[f32], sample_rate: u32) -> Result<String, String> {
         let pcm16k = resample_linear(samples, sample_rate, VOICE_VAD_SAMPLE_RATE);
         if pcm16k.len() < MIN_ASR_SAMPLES_16K {
@@ -1401,6 +1423,14 @@ mod tests {
         assert!(matches!(layout_fp, AsrModelLayout::SenseVoice { is_int8: false, .. }));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn http_recognition_omits_automatic_language_and_sends_a_short_tag() {
+        for (input, expected) in [("auto", ""), ("zh-CN", "zh"), ("ja", "ja")] {
+            let backend = OpenAiCompatibleAsrBackend::new("http://127.0.0.1", "", "", input).unwrap();
+            assert_eq!(backend.language, expected);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1507,7 +1537,8 @@ mod tests {
             num_threads: 2,
             ..VoiceAsrConfig::default()
         };
-        let backend = SherpaOnnxAsrBackend::load(Some(Path::new(&lib_path)), &cfg, "zh")
+        let language = std::env::var("MEAPET_TEST_ASR_LANGUAGE").unwrap_or_else(|_| "zh".into());
+        let backend = SherpaOnnxAsrBackend::load(Some(Path::new(&lib_path)), &cfg, &language)
             .expect("real sherpa-onnx ASR backend should load");
         assert!(!backend.arch_label().is_empty());
         // Feed 0.5s silence at 16 kHz: must decode cleanly without crashing

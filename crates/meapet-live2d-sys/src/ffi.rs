@@ -1,4 +1,4 @@
-//! Raw 15-function C ABI declarations for Live2D Cubism Native shim (`csrc/meapet_live2d.h`).
+//! Raw C ABI declarations for Live2D Cubism Native shim (`csrc/meapet_live2d.h`).
 
 use std::ffi::c_char;
 
@@ -9,6 +9,7 @@ pub struct MeapetLive2dModel {
 }
 
 extern "C" {
+    pub fn meapet_live2d_set_load_trace(listener: Option<extern "C" fn(*const c_char)>);
     pub fn meapet_live2d_init() -> i32;
     pub fn meapet_live2d_dispose();
     pub fn meapet_live2d_gl_init() -> i32;
@@ -16,6 +17,7 @@ extern "C" {
     pub fn meapet_live2d_load(model3_json_path: *const c_char) -> *mut MeapetLive2dModel;
     pub fn meapet_live2d_destroy(model: *mut MeapetLive2dModel);
 
+    pub fn meapet_live2d_get_framing(model: *const MeapetLive2dModel, out_bounds: *mut f32) -> i32;
     pub fn meapet_live2d_get_canvas_pixels(
         model: *const MeapetLive2dModel,
         out_width: *mut f32,

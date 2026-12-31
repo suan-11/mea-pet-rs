@@ -1,0 +1,18 @@
+{
+  "api": 3,
+  "id": "workbuddy",
+  "version": "1.0.0",
+  "cli": {
+    "mode": "manual",
+    "detect": ["workbuddy"],
+    "consult": {"purposes": ["review", "diagnose", "plan", "explain", "ask"]},
+    "input": "stdin",
+    "launch": [],
+    "output": {"format": "text"},
+    "tests": [
+      {"status": 0, "stdout": "reviewed text\n", "expect": "reviewed text"},
+      {"status": 1, "stdout": "incomplete", "expect": null},
+      {"status": 0, "stdout": "", "expect": null}
+    ]
+  }
+}

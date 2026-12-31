@@ -31,7 +31,7 @@ use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWi
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, SendMessageW, SetWindowPos, ShowWindow, UpdateLayeredWindow,
     GWL_EXSTYLE, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, STYLESTRUCT, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_ERASEBKGND,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_ERASEBKGND,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
     WM_NCDESTROY, WM_NCHITTEST, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_STYLECHANGING,
     WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
@@ -258,6 +258,13 @@ impl Win32LayeredBackend {
 }
 
 impl PetRenderer for Win32LayeredBackend {
+    fn set_visibility(&mut self, visible: bool) -> bool {
+        // Keep `shown` true after the initial present: a blink/reload while
+        // hidden must not reveal the window or undo the layered window style.
+        unsafe { ShowWindow(self.hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+        true
+    }
+
     fn backend_kind(&self) -> RenderBackendKind {
         RenderBackendKind::Win32Layered
     }
