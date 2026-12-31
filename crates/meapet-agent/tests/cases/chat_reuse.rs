@@ -9,7 +9,7 @@ fn offer(svc: &TaskService, line: &str, body: &str) -> ToolReply {
         panic!("local skill must not enter the adapter selector");
     };
     assert!(!reply.schedules_work());
-    assert!(reply.text.contains("本地能力"));
+    assert!(reply.text.contains("本机技能"));
     assert!(chat_state(svc)["proposal"].is_null());
     reply
 }

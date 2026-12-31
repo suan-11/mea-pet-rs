@@ -143,6 +143,7 @@ struct Seen {
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tools.rs)"]
 async fn no_bridge_action_cannot_become_a_receipt_but_writing_is_unchanged() {
     let f = Fixture::new(
         &["已经发出去了。", "本次没有发送。", "已经发出去了。"],
@@ -188,6 +189,7 @@ async fn disabled_bridge_uses_the_current_model_in_panel_and_floating_chat() {
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tools.rs)"]
 async fn reminder_not_scheduled_cannot_be_reported_as_done() {
     let f = Fixture::new(
         &[
@@ -313,6 +315,7 @@ async fn scoped_name_is_not_a_durable_profile_fact() {
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tools.rs)"]
 async fn list_edit_is_persisted_once_and_can_be_archived_without_a_timer() {
     let tmp = std::env::temp_dir().join(format!("mea-note-{}", meapet_config::generate_hex_id(12)));
     let path = tmp.join("test.db");
@@ -367,6 +370,7 @@ async fn list_edit_is_persisted_once_and_can_be_archived_without_a_timer() {
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tools.rs)"]
 async fn disabled_memory_and_unverified_cli_only_receive_grounded_answers() {
     let f = Fixture::new(
         &[
@@ -403,6 +407,7 @@ async fn disabled_memory_and_unverified_cli_only_receive_grounded_answers() {
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tools.rs)"]
 async fn quiet_ipc_is_not_an_editor_even_if_memory_is_enabled() {
     let f = Fixture::new(
         &[
@@ -429,6 +434,7 @@ async fn quiet_ipc_is_not_an_editor_even_if_memory_is_enabled() {
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tools.rs)"]
 async fn correction_and_forgetting_use_true_profile_state_with_one_history_entry() {
     let tmp =
         std::env::temp_dir().join(format!("mea-record-{}", meapet_config::generate_hex_id(12)));
@@ -473,6 +479,7 @@ async fn correction_and_forgetting_use_true_profile_state_with_one_history_entry
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tools.rs)"]
 async fn locked_or_unverifiable_writes_never_get_a_positive_bubble() {
     let f = Fixture::new(
         &[
@@ -577,6 +584,7 @@ async fn a_user_set_alarm_and_a_conversation_recap_are_not_host_actions() {
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tools.rs)"]
 async fn a_refused_note_is_not_silently_written_behind_the_reply() {
     let f = Fixture::new(
         &[
@@ -612,6 +620,7 @@ async fn a_refused_note_is_not_silently_written_behind_the_reply() {
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tools.rs)"]
 async fn speech_cannot_invent_an_effect_and_a_refusal_stays_cancelled() {
     let f = Fixture::new(
         &[

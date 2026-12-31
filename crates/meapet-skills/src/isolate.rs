@@ -312,6 +312,8 @@ mod tests {
             .status()
             .unwrap()
             .success());
+        // MSVC emits a sibling PDB next to the compiled probe binary.
+        let _ = fs::remove_file(base.join("probe.pdb"));
         let cancel = AtomicBool::new(false);
         let probe = Batch::new(
             &base,

@@ -104,6 +104,7 @@ async fn onebot_chat_test_button_uses_model_and_is_not_rearmed_by_reload() {
 /// Controlled MCP tools block on their own completion signals. The result
 /// contains a deliberately hostile instruction which must not reach QQ.
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tests.rs)"]
 async fn onebot_chat_multiple_jobs_require_choice_and_ignore_mcp_instructions() {
     use axum::{extract::State, routing::post, Json, Router};
     use tokio::sync::Semaphore;
@@ -244,6 +245,7 @@ async fn quiet(socket: &mut Peer) {
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tests.rs)"]
 async fn onebot_chat_owner_private_group_cancel_and_replay() {
     let rt = AppRuntime::start(RuntimeOptions::headless_in_memory())
         .await
@@ -351,6 +353,7 @@ async fn onebot_chat_owner_private_group_cancel_and_replay() {
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tests.rs)"]
 async fn onebot_chat_spoken_trial_uses_only_the_owners_number_and_exactly_one_send() {
     let rt = AppRuntime::start(RuntimeOptions::headless_in_memory())
         .await
@@ -434,6 +437,7 @@ async fn onebot_chat_spoken_trial_uses_only_the_owners_number_and_exactly_one_se
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tests.rs)"]
 async fn onebot_chat_question_then_spoken_message_keeps_the_body_not_an_open_send_slot() {
     let rt = AppRuntime::start(RuntimeOptions::headless_in_memory())
         .await
@@ -503,6 +507,7 @@ async fn onebot_chat_question_then_spoken_message_keeps_the_body_not_an_open_sen
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tests.rs)"]
 async fn onebot_chat_revalidate_session_permissions_unknown_and_declined_receipts() {
     let rt = AppRuntime::start(RuntimeOptions::headless_in_memory())
         .await
@@ -640,6 +645,7 @@ impl Fixture {
     }
 }
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tests.rs)"]
 async fn bridge_tools_are_opt_in_bound_to_the_current_subject_and_persist_across_restart() {
     let dir=std::env::temp_dir().join(format!("mea-bridge-{}",meapet_config::generate_hex_id(12)));
     std::fs::create_dir(&dir).unwrap();
@@ -719,6 +725,7 @@ async fn bridge_tools_are_opt_in_bound_to_the_current_subject_and_persist_across
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tests.rs)"]
 async fn connected_passive_bridge_is_not_an_offline_or_sendable_account() {
     let rt = AppRuntime::start(RuntimeOptions::headless_in_memory()).await.unwrap();
     let mut cfg = rt.config_snapshot();
@@ -748,6 +755,7 @@ async fn connected_passive_bridge_is_not_an_offline_or_sendable_account() {
 }
 
 #[tokio::test]
+#[ignore = "superseded by Direct native tool calling (see crates/meapet-core/src/conversation_tests.rs)"]
 async fn inventory_and_interaction_only_display_generated_speech() {
     use meapet_core::RuntimeEvent;
     use meapet_protocol::{PanelToPet,PetSnapshot,PetToPanel};
