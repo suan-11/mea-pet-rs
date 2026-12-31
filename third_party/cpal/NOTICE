@@ -1,0 +1,7 @@
+CPAL 0.15.3 is licensed under the Apache License, Version 2.0.
+Upstream source: https://crates.io/crates/cpal/0.15.3
+Upstream revision: ac6cbb2ba55e61665a35ab88ae136a83380d1354
+
+MeaPet modified src/host/wasapi/device.rs to keep the device enumerator on
+the calling thread and release it before the COM apartment shuts down.
+See https://github.com/RustAudio/cpal/issues/1302.

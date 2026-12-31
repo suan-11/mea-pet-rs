@@ -105,33 +105,25 @@ pub fn sha256_from_sums_text(text: &str, asset_name: &str) -> String {
     String::new()
 }
 
-fn pick_release_asset(assets: &[Value]) -> Option<&Value> {
-    let zips: Vec<&Value> = assets
-        .iter()
-        .filter(|a| {
-            a.get("name")
-                .and_then(Value::as_str)
-                .map(|n| n.to_ascii_lowercase().ends_with(".zip"))
-                .unwrap_or(false)
-        })
-        .collect();
-    if let Some(core) = zips.iter().find(|a| {
-        a.get("name")
-            .and_then(Value::as_str)
-            .map(|n| n.to_ascii_lowercase().starts_with("meapet-win64-core-"))
-            .unwrap_or(false)
-    }) {
-        return Some(*core);
-    }
-    if let Some(win) = zips.iter().find(|a| {
-        a.get("name")
-            .and_then(Value::as_str)
-            .map(|n| n.to_ascii_lowercase().contains("win64"))
-            .unwrap_or(false)
-    }) {
-        return Some(*win);
-    }
-    zips.into_iter().next()
+fn pick_release_asset<'a>(assets: &'a [Value], tag: &str) -> Option<&'a Value> {
+    // A release may contain older builds, optional packs, and other platforms.
+    // If no matching core has a usable download URL, keep only the release page.
+    let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => "win64",
+        ("linux", "x86_64") => "linux64",
+        _ => return None,
+    };
+    let version = tag.strip_prefix(['v', 'V']).unwrap_or(tag);
+    let expected = format!("MeaPet-{platform}-core-v{version}.zip");
+    assets.iter().find(|asset| {
+        asset["name"]
+            .as_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(&expected))
+            && asset["browser_download_url"]
+                .as_str()
+                .and_then(|url| reqwest::Url::parse(url).ok())
+                .is_some_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+    })
 }
 
 /// Queries the configured release API endpoint (metadata only; never downloads binaries).
@@ -228,9 +220,9 @@ pub async fn check_for_updates(current_version: &str, cfg: &UpdateConfig) -> Upd
     let assets = payload
         .get("assets")
         .and_then(Value::as_array)
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
-    let chosen = pick_release_asset(&assets);
+    let chosen = pick_release_asset(assets, tag);
     let asset_name = chosen
         .and_then(|a| a.get("name"))
         .and_then(Value::as_str)
@@ -297,66 +289,115 @@ pub async fn check_for_updates(current_version: &str, cfg: &UpdateConfig) -> Upd
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use axum::http::Uri;
     use axum::routing::get;
     use axum::Router;
+    use serde_json::json;
     use tokio::net::TcpListener;
 
     use super::*;
 
-    #[tokio::test]
-    async fn update_checker_compares_versions_and_reads_sha256sums_without_downloading_binary() {
+    async fn mock_release(
+        release: impl FnOnce(&str) -> Value,
+        sums: String,
+    ) -> (UpdateConfig, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let sums_url = format!("http://{addr}/SHA256SUMS.txt");
-        let fake_sha = "a".repeat(64);
-        let sums_body = format!("{fake_sha}  MeaPet-win64-core-v0.2.0.zip\n");
-
-        let app = Router::new()
-            .route(
-                "/latest",
-                get({
-                    let su = sums_url.clone();
-                    move || async move {
-                        serde_json::json!({
-                            "tag_name": "v0.2.0",
-                            "html_url": "https://example.invalid/releases/v0.2.0",
-                            "body": "Phase 3 release notes",
-                            "draft": false,
-                            "prerelease": false,
-                            "assets": [
-                                {
-                                    "name": "MeaPet-win64-core-v0.2.0.zip",
-                                    "browser_download_url": "https://example.invalid/MeaPet-win64-core-v0.2.0.zip"
-                                },
-                                {
-                                    "name": "SHA256SUMS.txt",
-                                    "browser_download_url": su
-                                }
-                            ]
-                        })
-                        .to_string()
-                    }
-                }),
-            )
-            .route(
-                "/SHA256SUMS.txt",
-                get(move || async move { sums_body.clone() }),
-            );
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
-
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let metadata = release(&base).to_string();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&requests);
+        let app = Router::new().fallback(get(move |uri: Uri| {
+            log.lock().unwrap().push(uri.to_string());
+            let body = match uri.path() {
+                "/latest" => metadata.clone(),
+                "/SHA256SUMS.txt" => sums.clone(),
+                _ => String::new(),
+            };
+            async move { body }
+        }));
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let cfg = UpdateConfig {
-            release_api_url: format!("http://{addr}/latest"),
+            release_api_url: format!("{base}/latest"),
             include_prerelease: false,
         };
-        let res = check_for_updates("0.1.0", &cfg).await;
-        assert_eq!(res.status, "update_available");
-        assert_eq!(res.latest_version, "v0.2.0");
-        assert_eq!(res.asset_name, "MeaPet-win64-core-v0.2.0.zip");
-        assert_eq!(res.asset_sha256, fake_sha);
+        (cfg, requests)
+    }
 
-        let up_to_date = check_for_updates("0.2.0", &cfg).await;
-        assert_eq!(up_to_date.status, "up_to_date");
+    #[tokio::test]
+    async fn update_without_a_usable_platform_zip_returns_only_the_release_page() {
+        let page = "https://example.invalid/releases/v0.1.1";
+        let (cfg, requests) = mock_release(
+            |base| json!({
+                "tag_name": "v0.1.1",
+                "html_url": page,
+                "assets": [
+                    {"name": "source.zip", "browser_download_url": format!("{base}/source.zip")},
+                    {"name": "MeaPet-win64-core-v0.1.0.zip", "browser_download_url": format!("{base}/old.zip")},
+                    {"name": "MeaPet-win64-full-v0.1.1.zip", "browser_download_url": format!("{base}/full.zip")},
+                    {"name": "MeaPet-win64-core-v0.1.1.zip", "browser_download_url": ""},
+                    {"name": "MeaPet-linux64-core-v0.1.1.zip"},
+                    {"name": "SHA256SUMS.txt", "browser_download_url": format!("{base}/SHA256SUMS.txt")}
+                ]
+            }),
+            String::new(),
+        )
+        .await;
+        let result = check_for_updates("0.1.0", &cfg).await;
+        assert_eq!(result.status, "update_available");
+        assert_eq!(result.release_url, page);
+        assert!(result.asset_name.is_empty());
+        assert!(result.asset_download_url.is_empty());
+        assert!(result.asset_sha256.is_empty());
+        assert_eq!(*requests.lock().unwrap(), ["/latest"]);
+    }
+
+    #[tokio::test]
+    async fn update_selects_the_tagged_platform_core_and_never_fetches_a_zip() {
+        let windows = "MeaPet-win64-core-v0.1.1.zip";
+        let linux = "MeaPet-linux64-core-v0.1.1.zip";
+        let zip = match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("windows", "x86_64") => windows,
+            ("linux", "x86_64") => linux,
+            _ => return,
+        };
+        let sha = "a".repeat(64);
+        let sums = format!("{}  other.zip\r\n{sha}  {zip}\r\n", "b".repeat(64));
+        let (cfg, requests) = mock_release(
+            |base| json!({
+                "tag_name": "v0.1.1",
+                "assets": [
+                    {"name": "MeaPet-win64-core-v0.1.0.zip", "browser_download_url": format!("{base}/old.zip")},
+                    {"name": zip, "browser_download_url": "https://"},
+                    {"name": zip, "browser_download_url": "/relative.zip"},
+                    {"name": zip, "browser_download_url": "ftp://example.invalid/core.zip"},
+                    {"name": linux, "browser_download_url": format!("{base}/{linux}")},
+                    {"name": windows, "browser_download_url": format!("{base}/{windows}")},
+                    {"name": zip, "browser_download_url": format!("{base}/mirror/{zip}")},
+                    {"name": "SHA256SUMS.txt", "browser_download_url": format!("{base}/SHA256SUMS.txt")}
+                ]
+            }),
+            sums,
+        )
+        .await;
+        let result = check_for_updates("0.1.0", &cfg).await;
+        assert_eq!(result.status, "update_available", "{}", result.error);
+        assert_eq!(result.latest_version, "v0.1.1");
+        assert_eq!(result.asset_name, zip);
+        let base = cfg.release_api_url.strip_suffix("/latest").unwrap();
+        assert_eq!(result.asset_download_url, format!("{base}/{zip}"));
+        assert_eq!(result.asset_sha256, sha);
+        assert_eq!(
+            result.release_url,
+            "https://github.com/suan-11/mea-pet-rs/releases/latest"
+        );
+
+        let current = check_for_updates("0.1.1", &cfg).await;
+        assert_eq!(current.status, "up_to_date");
+        assert_eq!(
+            *requests.lock().unwrap(),
+            ["/latest", "/SHA256SUMS.txt", "/latest"]
+        );
     }
 }

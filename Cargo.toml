@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["third_party/cpal"]
 # Keep the legacy WebView project available for explicit comparison builds.
 default-members = ["crates/*", "apps/meapet-desktop", "apps/meapet-native-panel"]
 members = [
@@ -43,3 +44,6 @@ opt-level = 2
 
 [profile.dev.package.meapet-pet-window]
 opt-level = 1
+
+[patch.crates-io]
+cpal = { path = "third_party/cpal" }

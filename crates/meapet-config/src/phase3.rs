@@ -607,7 +607,7 @@ pub const PAID_CHANNEL_NOTICE: &str = "如果您在除了官方Q群、软件维�
 /// Official acquisition channels.
 pub const ACQUISITION_CHANNELS: &[(&str, &str)] = &[
     ("官方Q群（审核群）", "1128485088"),
-    ("主干仓库", "https://github.com/suan-11/mea-pet-public"),
+    ("主干仓库", "https://github.com/suan-11/mea-pet-rs"),
     (
         "Linux、Wayland适配及其他测试功能",
         "https://github.com/FlexiAtom/met-pet-public-fix-linux-compat",
@@ -928,5 +928,8 @@ mod tests {
         );
         assert!(PAID_CHANNEL_NOTICE.contains("官方Q群"));
         assert_eq!(ACQUISITION_CHANNELS[0].1, "1128485088");
+        assert!(
+            ACQUISITION_CHANNELS.contains(&("主干仓库", "https://github.com/suan-11/mea-pet-rs"))
+        );
     }
 }
