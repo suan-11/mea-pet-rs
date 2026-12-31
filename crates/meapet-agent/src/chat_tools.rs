@@ -27,8 +27,8 @@ use intent::Goal;
 pub use intent::Intent;
 #[path = "model_functions.rs"]
 mod model_functions;
-pub use model_functions::{model_connectors, model_contracts};
 use meapet_skills::{Contract, ReusePlan};
+pub use model_functions::{model_connectors, model_contracts};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -46,7 +46,9 @@ pub struct LocalJob {
     body: String,
 }
 impl LocalJob {
-    pub fn details(&self) -> &Value { self.plan.description() }
+    pub fn details(&self) -> &Value {
+        self.plan.description()
+    }
 }
 
 // An opaque reference can dismiss a lost panel review but can never confirm it.
@@ -198,11 +200,11 @@ impl State {
             return Err("请先处理已有的工具提议".into());
         }
         let (tx, rx) = oneshot::channel();
-        let phase=match &route {
-            Destination::Pick{..}=>"pick_connector",
-            Destination::Generate(_)=>"local_generation",
-            Destination::Adapter{..}=>"connector_proposal",
-            Destination::Reuse{..}=>"local_reuse",
+        let phase = match &route {
+            Destination::Pick { .. } => "pick_connector",
+            Destination::Generate(_) => "local_generation",
+            Destination::Adapter { .. } => "connector_proposal",
+            Destination::Reuse { .. } => "local_reuse",
         };
         self.proposal = Some(Proposal {
             token: nonce()?,
@@ -212,7 +214,8 @@ impl State {
             route,
         });
         Ok(ToolReply {
-            text,phase,
+            text,
+            phase,
             receipt: Some(tx),
             automatic: None,
         })
@@ -922,32 +925,52 @@ impl TaskService {
     /// Only an existing local workflow. A new external job still needs its
     /// regular review, separate from the owner's notification request.
     pub fn plan_local_job(&self, text: &str) -> Result<LocalJob, String> {
-        let unavailable = "没有匹配且已启用的本机任务。可以先在任务页启动，再对正在运行的任务登记通知。";
+        let unavailable =
+            "没有匹配且已启用的本机任务。可以先在任务页启动，再对正在运行的任务登记通知。";
         let intent = self.panel_intent(text).ok_or(unavailable)?;
-        let Goal::Skill(contract) = intent.goal else { return Err(unavailable.into()); };
-        if intent.named() { return Err("点名的外部工具需要先单独确认任务。未派发或订阅通知。".into()); }
+        let Goal::Skill(contract) = intent.goal else {
+            return Err(unavailable.into());
+        };
+        if intent.named() {
+            return Err("点名的外部工具需要先单独确认任务。未派发或订阅通知。".into());
+        }
         let body = intent.body.ok_or("请在任务后附上要处理的材料。")?;
-        let plan = self.host.plan_reuse(contract, &body)?.for_chat(&intent.query, &body)?;
+        let plan = self
+            .host
+            .plan_reuse(contract, &body)?
+            .for_chat(&intent.query, &body)?;
         self.host.review_reuse(&plan, &body)?;
-        Ok(LocalJob {plan, body})
+        Ok(LocalJob { plan, body })
     }
 
     pub fn run_confirmed_local_job(&self, job: LocalJob) -> Result<String, String> {
         let mut state = self.chat.lock().unwrap();
         state.expire();
-        if state.proposal.is_some() || state.permissions.has_preview() || self.has_author_preview() {
+        if state.proposal.is_some() || state.permissions.has_preview() || self.has_author_preview()
+        {
             return Err("已有任务待确认，请先处理。未提交新任务。".into());
         }
         let result = self.host.run_reuse(job.plan, &job.body)?;
         state.track_skill(&result, "reuse", None, None);
-        result["job_id"].as_str().map(String::from).ok_or_else(||"本机任务没有返回编号。".into())
+        result["job_id"]
+            .as_str()
+            .map(String::from)
+            .ok_or_else(|| "本机任务没有返回编号。".into())
     }
 
-    pub fn active_job(&self) -> Option<String> { self.host.running_job() }
+    pub fn active_job(&self) -> Option<String> {
+        self.host.running_job()
+    }
 
-    pub fn on_job_end(&self, id: &str, just_started: bool) -> Result<oneshot::Receiver<&'static str>, String> {
+    pub fn on_job_end(
+        &self,
+        id: &str,
+        just_started: bool,
+    ) -> Result<oneshot::Receiver<&'static str>, String> {
         let (send, receive) = oneshot::channel();
-        self.host.on_finish(id, just_started, move |outcome| { let _ = send.send(outcome); })?;
+        self.host.on_finish(id, just_started, move |outcome| {
+            let _ = send.send(outcome);
+        })?;
         Ok(receive)
     }
 
@@ -955,7 +978,11 @@ impl TaskService {
         self.begin_chat_tool_with_counts(intent, &mut None)
     }
 
-    pub fn begin_chat_tool_with_counts(&self, intent: Intent, counts: &mut Option<CapabilityCounts>) -> Result<Step, String> {
+    pub fn begin_chat_tool_with_counts(
+        &self,
+        intent: Intent,
+        counts: &mut Option<CapabilityCounts>,
+    ) -> Result<Step, String> {
         *counts = None;
         if let Goal::Skill(contract) = intent.goal {
             // Never substitute a local shortcut for a named or muted tool.
@@ -1090,7 +1117,9 @@ impl TaskService {
                 .count();
             *counts = Some(CapabilityCounts {
                 enabled_local: active,
-                can_run_local: active > 0 && catalog["worker_present"] == true && catalog["current"].is_null(),
+                can_run_local: active > 0
+                    && catalog["worker_present"] == true
+                    && catalog["current"].is_null(),
                 selectable: count,
                 display_names: labels,
             });
@@ -1445,8 +1474,12 @@ impl TaskService {
                         binding.as_ref(),
                         offer.origin.clone(),
                     ) {
-                        return Ok(ToolReply {phase:"deferred_consult", text:format!("{id} · 已有单次授权，等待在本机处理"),
-                            receipt:None,automatic:Some(auto)});
+                        return Ok(ToolReply {
+                            phase: "deferred_consult",
+                            text: format!("{id} · 已有单次授权，等待在本机处理"),
+                            receipt: None,
+                            automatic: Some(auto),
+                        });
                     }
                 }
                 "只读咨询"

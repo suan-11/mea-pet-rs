@@ -8,7 +8,8 @@ use meapet_agent::{
 
 impl AppRuntime {
     pub(super) fn task_service(&self) -> Result<Arc<TaskService>, String> {
-        let service=self.tasks
+        let service = self
+            .tasks
             .get_or_init(|| {
                 let dir = self
                     .config_path
@@ -76,8 +77,7 @@ impl AppRuntime {
                 };
                 if (chat || r.models.iter().any(matches))
                     && !r.models.iter().any(|m| {
-                        matches(m)
-                            && r.rank(m, ModelUse::SkillGeneration, &choice) == Some(0)
+                        matches(m) && r.rank(m, ModelUse::SkillGeneration, &choice) == Some(0)
                     })
                 {
                     return Err(
@@ -148,6 +148,7 @@ impl AppRuntime {
         self.task_service()?.dispatch(request)
     }
 
+    #[allow(dead_code)]
     pub(super) async fn run_chat_tool(
         self: &Arc<Self>,
         cfg: &ConfigV2,
@@ -157,10 +158,16 @@ impl AppRuntime {
         inventory: &mut Option<meapet_agent::chat_tools::CapabilityCounts>,
     ) -> Result<ToolReply, (ErrorCategory, String)> {
         let stop = token.cancellation_token();
-        let wait=Duration::from_secs(cfg.llm.direct.timeout_seconds.clamp(1,meapet_config::MODEL_REPLY_MAX_SECONDS));
+        let wait = Duration::from_secs(
+            cfg.llm
+                .direct
+                .timeout_seconds
+                .clamp(1, meapet_config::MODEL_REPLY_MAX_SECONDS),
+        );
         // A text model lock is not a tools queue. Cost and privacy restrictions
         // still travel with every proposal and are rechecked before dispatch.
-        let intent = intent.with_handoff_rules(cfg.model_router.local_only || choice.local_only, "");
+        let intent =
+            intent.with_handoff_rules(cfg.model_router.local_only || choice.local_only, "");
         let rt = Arc::clone(self);
         let local = tokio::task::spawn_blocking(move || {
             let service = rt.task_service()?;
@@ -184,8 +191,8 @@ impl AppRuntime {
         let offer = match step {
             Step::Reply(text) => {
                 *inventory = counts;
-                return Ok(ToolReply::plain(text))
-            },
+                return Ok(ToolReply::plain(text));
+            }
             Step::Review(reply) => return Ok(reply),
             Step::Generate(offer) => {
                 use meapet_direct::LocalWorkflowServer;
@@ -260,8 +267,7 @@ impl AppRuntime {
                     }
                     return Err((
                         ErrorCategory::Connection,
-                        "有多个合适的工具，现在无法自动判断。你希望用哪一个？未发起任务。"
-                            .into(),
+                        "有多个合适的工具，现在无法自动判断。你希望用哪一个？未发起任务。".into(),
                     ));
                 };
                 let result = if selected.entry.is_local() {
@@ -317,10 +323,7 @@ pub(super) fn handoff_model<'a>(
     id: &str,
 ) -> Option<&'a meapet_config::router::Model> {
     let router = &cfg.model_router;
-    if !cfg!(windows)
-        || router.local_only
-        || choice.local_only
-    {
+    if !cfg!(windows) || router.local_only || choice.local_only {
         return None;
     }
     router.validate().ok()?;
@@ -335,8 +338,8 @@ pub(super) fn handoff_model<'a>(
 // Preserve the old local chat permission for the fixed-purpose selector. Only
 // separately approved cloud entries can opt in. Model Router still checks
 // authorization, local-only, billing, hard caps and the selected model.
+#[allow(dead_code)]
 fn limit_tool_routes(cfg: &mut ConfigV2) {
-    
     let pool = &mut cfg.model_router;
     pool.free_mode = true;
     pool.classifier.clear();
@@ -392,8 +395,13 @@ mod tests {
         cfg.model_router.models[0].uses = vec![ModelUse::SkillGeneration];
         assert!(accepts(&cfg, &choice));
         choice.model = cfg.model_router.models[1].id.clone();
-        assert!(accepts(&cfg, &choice), "text model locks do not govern the tools queue");
-        cfg.model_router.models[0].disabled_capabilities.push(meapet_config::router::Capability::Tools);
+        assert!(
+            accepts(&cfg, &choice),
+            "text model locks do not govern the tools queue"
+        );
+        cfg.model_router.models[0]
+            .disabled_capabilities
+            .push(meapet_config::router::Capability::Tools);
         assert!(!accepts(&cfg, &choice));
         cfg.model_router.models[0].disabled_capabilities.clear();
         choice.model = id.clone();
@@ -444,13 +452,22 @@ mod tests {
         };
         use ModelUse::{Chat, ToolRouting as T};
         assert_eq!(rank(Billing::Local, vec![Chat], true, true), None);
-        assert_eq!(rank(Billing::Local, vec![ModelUse::SkillGeneration], true, true), Some(0));
+        assert_eq!(
+            rank(Billing::Local, vec![ModelUse::SkillGeneration], true, true),
+            Some(0)
+        );
         assert_eq!(rank(Billing::Free, vec![Chat], true, false), None);
         assert_eq!(rank(Billing::Free, vec![T], false, false), None);
         assert_eq!(rank(Billing::Free, vec![T], true, false), Some(1));
         assert_eq!(rank(Billing::Free, vec![T], true, true), None);
-        assert_eq!(rank(Billing::FreeQuota, vec![Chat, T], true, false), Some(2));
-        assert_eq!(rank(Billing::Subscription, vec![Chat, T], true, false), Some(3));
+        assert_eq!(
+            rank(Billing::FreeQuota, vec![Chat, T], true, false),
+            Some(2)
+        );
+        assert_eq!(
+            rank(Billing::Subscription, vec![Chat, T], true, false),
+            Some(3)
+        );
         assert_eq!(rank(Billing::FreeQuota, vec![Chat, T], true, true), None);
         assert_eq!(rank(Billing::Subscription, vec![Chat, T], true, true), None);
         for cost in [Billing::PayAsYouGo, Billing::Unknown] {

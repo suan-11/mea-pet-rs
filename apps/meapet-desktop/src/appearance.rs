@@ -41,7 +41,11 @@ struct Framing {
 
 impl Framing {
     fn automatic() -> Self {
-        Self { scale: 1.0, offset: [0.0; 2], viewport: Default::default() }
+        Self {
+            scale: 1.0,
+            offset: [0.0; 2],
+            viewport: Default::default(),
+        }
     }
 
     fn apply(&self, live: &mut meapet_config::Live2dConfig) {
@@ -63,7 +67,10 @@ impl Choice {
     fn scoped_display(&self, raw: &meapet_config::Live2dConfig) -> meapet_config::Live2dConfig {
         let mut display = raw.clone();
         if self.mode == Mode::Live2d {
-            self.framing.clone().unwrap_or_else(Framing::automatic).apply(&mut display);
+            self.framing
+                .clone()
+                .unwrap_or_else(Framing::automatic)
+                .apply(&mut display);
         }
         display
     }
@@ -206,33 +213,55 @@ impl LocalAppearance {
     }
 
     pub fn display(&self, raw: &meapet_config::Live2dConfig) -> meapet_config::Live2dConfig {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).current.scoped_display(raw)
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .current
+            .scoped_display(raw)
     }
 
     // An unrelated settings reload must not restore an old model's crop or
     // offsets. Only values deliberately changed since the last event transfer.
-    pub fn update_display(&self, before: &meapet_config::Live2dConfig, next: &meapet_config::Live2dConfig)
-        -> meapet_config::Live2dConfig {
+    pub fn update_display(
+        &self,
+        before: &meapet_config::Live2dConfig,
+        next: &meapet_config::Live2dConfig,
+    ) -> meapet_config::Live2dConfig {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let current = &mut state.current;
         if current.mode == Mode::Live2d && before != next {
             let mut f = current.framing.clone().unwrap_or_else(Framing::automatic);
-            if before.scale != next.scale { f.scale = next.scale; }
-            if before.offset_x != next.offset_x { f.offset[0] = next.offset_x; }
-            if before.offset_y != next.offset_y { f.offset[1] = next.offset_y; }
-            if before.viewport != next.viewport { f.viewport = next.viewport.clone(); }
+            if before.scale != next.scale {
+                f.scale = next.scale;
+            }
+            if before.offset_x != next.offset_x {
+                f.offset[0] = next.offset_x;
+            }
+            if before.offset_y != next.offset_y {
+                f.offset[1] = next.offset_y;
+            }
+            if before.viewport != next.viewport {
+                f.viewport = next.viewport.clone();
+            }
             current.framing = Some(f);
-            if current.save(&self.path).is_err() { eprintln!("[appearance] cannot persist local framing"); }
+            if current.save(&self.path).is_err() {
+                eprintln!("[appearance] cannot persist local framing");
+            }
         }
         current.scoped_display(next)
     }
 
     pub fn reset_framing(&self) -> Result<(), &'static str> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.applying { return Err("正在切换形象，请稍后再试。"); }
+        if state.applying {
+            return Err("正在切换形象，请稍后再试。");
+        }
         if state.current.mode == Mode::Live2d {
             state.current.framing = None;
-            state.current.save(&self.path).map_err(|_| "无法保存自动适配设置。")?;
+            state
+                .current
+                .save(&self.path)
+                .map_err(|_| "无法保存自动适配设置。")?;
         }
         Ok(())
     }
@@ -330,34 +359,49 @@ mod tests {
 
     #[test]
     fn framing_is_scoped_to_a_local_model_and_survives_restart() {
-        let dir = std::env::temp_dir().join(format!("mea-fit-{}", meapet_config::generate_hex_id(8)));
+        let dir =
+            std::env::temp_dir().join(format!("mea-fit-{}", meapet_config::generate_hex_id(8)));
         fs::create_dir(&dir).unwrap();
         let config = dir.join("config.json");
         let path = dir.join("appearance.local.json");
-        let mut choice: Choice = serde_json::from_str(
-            r#"{"mode":"live2d","model":"first.model3.json","sprite":null}"#,
-        ).unwrap();
-        let mut raw = meapet_config::Live2dConfig::default();
-        raw.offset_x = 0.7;
-        raw.scale = 2.5;
+        let mut choice: Choice =
+            serde_json::from_str(r#"{"mode":"live2d","model":"first.model3.json","sprite":null}"#)
+                .unwrap();
+        let mut raw = meapet_config::Live2dConfig {
+            offset_x: 0.7,
+            scale: 2.5,
+            ..Default::default()
+        };
         raw.viewport.window_mask.enabled = true;
-        assert_eq!(choice.scoped_display(&raw), meapet_config::Live2dConfig::default());
+        assert_eq!(
+            choice.scoped_display(&raw),
+            meapet_config::Live2dConfig::default()
+        );
         choice.save(&path).unwrap();
         let open = || LocalAppearance::open(Some(&config), &Appearance::default()).0;
         let mut adjusted = raw.clone();
         adjusted.offset_y = 0.08;
         adjusted.scale = 1.25;
         let scoped = open().update_display(&raw, &adjusted);
-        assert_eq!((scoped.scale, scoped.offset_x, scoped.offset_y), (1.25, 0.0, 0.08));
+        assert_eq!(
+            (scoped.scale, scoped.offset_x, scoped.offset_y),
+            (1.25, 0.0, 0.08)
+        );
         assert!(!scoped.viewport.window_mask.enabled);
         assert_eq!(open().update_display(&adjusted, &adjusted), scoped);
         choice = Choice::read(&path).unwrap();
         choice.select_model("first.model3.json".into());
         assert_eq!(choice.scoped_display(&adjusted), scoped);
         choice.select_model("second.model3.json".into());
-        assert_eq!(choice.scoped_display(&adjusted), meapet_config::Live2dConfig::default());
+        assert_eq!(
+            choice.scoped_display(&adjusted),
+            meapet_config::Live2dConfig::default()
+        );
         open().reset_framing().unwrap();
-        assert_eq!(open().display(&adjusted), meapet_config::Live2dConfig::default());
+        assert_eq!(
+            open().display(&adjusted),
+            meapet_config::Live2dConfig::default()
+        );
         assert!(!config.exists());
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();

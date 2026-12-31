@@ -32,13 +32,17 @@ pub struct Live2dMetricsReport {
 
 /// Limit both dimensions with one factor before allocating GL and Win32 buffers.
 /// The requested zoom is retained, so moving to a larger screen restores it.
+#[cfg_attr(not(any(feature = "live2d", test)), allow(dead_code))]
 pub(crate) fn fit_surface(size: (u32, u32), available: Option<(u32, u32)>) -> (u32, u32) {
     let (w, h) = size;
     let (aw, ah) = available.unwrap_or((4096, 4096));
     let k = (aw.clamp(1, 4096) as f64 / w.max(1) as f64)
         .min(ah.clamp(1, 4096) as f64 / h.max(1) as f64)
         .min(1.0);
-    ((w as f64 * k).round().max(1.) as u32, (h as f64 * k).round().max(1.) as u32)
+    (
+        (w as f64 * k).round().max(1.) as u32,
+        (h as f64 * k).round().max(1.) as u32,
+    )
 }
 
 /// Computes an aspect-preserving `(width, height)` from a canvas size and optional CLI overrides.
@@ -161,7 +165,10 @@ pub fn flip_and_swizzle_gl_rgba_to_premul_bgra(
                 }
             }
         } else {
-            for (src_px, bgra_px) in src_row.chunks_exact(4).zip(dst_bgra_row.chunks_exact_mut(4)) {
+            for (src_px, bgra_px) in src_row
+                .chunks_exact(4)
+                .zip(dst_bgra_row.chunks_exact_mut(4))
+            {
                 let a = src_px[3];
                 if src_px[0] > a || src_px[1] > a || src_px[2] > a {
                     violations += 1;
@@ -256,22 +263,27 @@ fn valid_descriptor(raw: &[u8]) -> bool {
         return false;
     };
     let path = |v: &serde_json::Value| {
-        v.as_str().is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+        v.as_str()
+            .is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
     };
     let refs = &v["FileReferences"];
     path(&refs["Moc"])
-        && refs["Textures"].as_array().is_some_and(|items| {
-            !items.is_empty() && items.iter().all(path)
-        })
+        && refs["Textures"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty() && items.iter().all(path))
         && refs.get("Expressions").is_none_or(|items| {
             items.as_array().is_some_and(|items| {
-                items.iter().all(|item| item["Name"].is_string() && path(&item["File"]))
+                items
+                    .iter()
+                    .all(|item| item["Name"].is_string() && path(&item["File"]))
             })
         })
         && refs.get("Motions").is_none_or(|groups| {
             groups.as_object().is_some_and(|groups| {
                 groups.values().all(|items| {
-                    items.as_array().is_some_and(|items| items.iter().all(|item| path(&item["File"])))
+                    items
+                        .as_array()
+                        .is_some_and(|items| items.iter().all(|item| path(&item["File"])))
                 })
             })
         })
@@ -370,9 +382,9 @@ mod runtime {
         use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC, HDC};
         use windows_sys::Win32::Graphics::OpenGL::{
             wglCreateContext, wglDeleteContext, wglGetCurrentContext, wglGetCurrentDC,
-            wglGetProcAddress, wglMakeCurrent,
-            ChoosePixelFormat, SetPixelFormat, HGLRC, PFD_DOUBLEBUFFER, PFD_DRAW_TO_WINDOW,
-            PFD_MAIN_PLANE, PFD_SUPPORT_OPENGL, PFD_TYPE_RGBA, PIXELFORMATDESCRIPTOR,
+            wglGetProcAddress, wglMakeCurrent, ChoosePixelFormat, SetPixelFormat, HGLRC,
+            PFD_DOUBLEBUFFER, PFD_DRAW_TO_WINDOW, PFD_MAIN_PLANE, PFD_SUPPORT_OPENGL,
+            PFD_TYPE_RGBA, PIXELFORMATDESCRIPTOR,
         };
         use windows_sys::Win32::System::LibraryLoader::{
             GetModuleHandleW, GetProcAddress, LoadLibraryA,
@@ -538,7 +550,8 @@ mod runtime {
             pub fn make_current(&self) -> Result<(), WindowError> {
                 // Rebinding the same WGL pair can flush the driver. Check both
                 // handles, as another renderer may have run on this thread.
-                if unsafe { wglGetCurrentContext() == self.hglrc && wglGetCurrentDC() == self.hdc } {
+                if unsafe { wglGetCurrentContext() == self.hglrc && wglGetCurrentDC() == self.hdc }
+                {
                     return Ok(());
                 }
                 if unsafe { wglMakeCurrent(self.hdc, self.hglrc) } == 0 {
@@ -669,19 +682,15 @@ mod runtime {
         impl OffscreenGlContext {
             pub fn new() -> Result<Self, WindowError> {
                 unsafe {
-                    let lib_egl = libc::dlopen(
-                        c"libEGL.so.1".as_ptr(),
-                        libc::RTLD_LAZY | libc::RTLD_LOCAL,
-                    );
+                    let lib_egl =
+                        libc::dlopen(c"libEGL.so.1".as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
                     if lib_egl.is_null() {
                         return Err(WindowError::Platform(
                             "failed to dlopen libEGL.so.1 for offscreen Live2D context".to_string(),
                         ));
                     }
-                    let lib_gl = libc::dlopen(
-                        c"libGL.so.1".as_ptr(),
-                        libc::RTLD_LAZY | libc::RTLD_LOCAL,
-                    );
+                    let lib_gl =
+                        libc::dlopen(c"libGL.so.1".as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
 
                     let get_display = std::mem::transmute::<*mut c_void, EglGetDisplayFn>(
                         dlsym_req(lib_egl, "eglGetDisplay")?,
@@ -707,24 +716,18 @@ mod runtime {
                     let make_current_fn = std::mem::transmute::<*mut c_void, EglMakeCurrentFn>(
                         dlsym_req(lib_egl, "eglMakeCurrent")?,
                     );
-                    let destroy_surface_fn =
-                        std::mem::transmute::<*mut c_void, EglDestroySurfaceFn>(dlsym_req(
-                            lib_egl,
-                            "eglDestroySurface",
-                        )?);
-                    let destroy_context_fn =
-                        std::mem::transmute::<*mut c_void, EglDestroyContextFn>(dlsym_req(
-                            lib_egl,
-                            "eglDestroyContext",
-                        )?);
+                    let destroy_surface_fn = std::mem::transmute::<*mut c_void, EglDestroySurfaceFn>(
+                        dlsym_req(lib_egl, "eglDestroySurface")?,
+                    );
+                    let destroy_context_fn = std::mem::transmute::<*mut c_void, EglDestroyContextFn>(
+                        dlsym_req(lib_egl, "eglDestroyContext")?,
+                    );
                     let terminate_fn = std::mem::transmute::<*mut c_void, EglTerminateFn>(
                         dlsym_req(lib_egl, "eglTerminate")?,
                     );
-                    let get_proc_address_fn =
-                        std::mem::transmute::<*mut c_void, EglGetProcAddressFn>(dlsym_req(
-                            lib_egl,
-                            "eglGetProcAddress",
-                        )?);
+                    let get_proc_address_fn = std::mem::transmute::<*mut c_void, EglGetProcAddressFn>(
+                        dlsym_req(lib_egl, "eglGetProcAddress")?,
+                    );
 
                     let display = get_display(EGL_DEFAULT_DISPLAY);
                     if display == EGL_NO_DISPLAY {
@@ -880,8 +883,8 @@ mod runtime {
 
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     mod gl_ctx {
-        use std::ffi::c_void;
         use crate::renderer::WindowError;
+        use std::ffi::c_void;
 
         pub struct OffscreenGlContext;
         impl OffscreenGlContext {
@@ -895,7 +898,9 @@ mod runtime {
                 Ok(())
             }
             pub fn get_proc_address(&self, name: &str) -> Result<*const c_void, WindowError> {
-                Err(WindowError::Platform(format!("unsupported platform ({name})")))
+                Err(WindowError::Platform(format!(
+                    "unsupported platform ({name})"
+                )))
             }
         }
     }
@@ -906,7 +911,9 @@ mod runtime {
         fn load(ctx: &OffscreenGlContext) -> Result<Self, WindowError> {
             macro_rules! load {
                 ($name:literal, $ty:ty) => {
-                    unsafe { std::mem::transmute::<*const c_void, $ty>(ctx.get_proc_address($name)?) }
+                    unsafe {
+                        std::mem::transmute::<*const c_void, $ty>(ctx.get_proc_address($name)?)
+                    }
                 };
             }
             Ok(Self {
@@ -961,7 +968,9 @@ mod runtime {
                 || height > 16384
                 || u64::from(width) * u64::from(height) > 16 * 1024 * 1024
             {
-                return Err(WindowError::Platform("invalid Live2D render surface size".into()));
+                return Err(WindowError::Platform(
+                    "invalid Live2D render surface size".into(),
+                ));
             }
             let mut color_tex = 0u32;
             let mut depth_stencil_rbo = 0u32;
@@ -1113,8 +1122,13 @@ mod runtime {
             }
             let file = std::fs::File::open(model_path)
                 .map_err(|_| WindowError::Platform("Live2D descriptor unavailable".into()))?;
-            if !file.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_DESCRIPTOR)
-                || file.take(MAX_DESCRIPTOR + 1).read_to_end(&mut bytes).is_err()
+            if !file
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() <= MAX_DESCRIPTOR)
+                || file
+                    .take(MAX_DESCRIPTOR + 1)
+                    .read_to_end(&mut bytes)
+                    .is_err()
                 || bytes.len() > MAX_DESCRIPTOR as usize
                 || !super::valid_descriptor(&bytes)
             {
@@ -1153,7 +1167,8 @@ mod runtime {
             let (cw, ch) = model
                 .canvas_pixels()
                 .map_err(|e| WindowError::Platform(format!("canvas_pixels: {e}")))?;
-            let [left, bottom, right, top] = model.framing()
+            let [left, bottom, right, top] = model
+                .framing()
                 .map_err(|e| WindowError::Platform(format!("model framing: {e}")))?;
             // Explicit canvas captures retain their requested aspect. Ordinary
             // desktop windows don't allocate space for unused canvas margins.
@@ -1162,14 +1177,17 @@ mod runtime {
             } else {
                 (right - left, top - bottom)
             };
-            let (win_w, win_h) = super::fit_surface(compute_aspect_preserving_size(
-                sizing_extent.0,
-                sizing_extent.1,
-                scale,
-                explicit_width,
-                explicit_height,
-                DEFAULT_LIVE2D_LONG_EDGE,
-            ), work_area);
+            let (win_w, win_h) = super::fit_surface(
+                compute_aspect_preserving_size(
+                    sizing_extent.0,
+                    sizing_extent.1,
+                    scale,
+                    explicit_width,
+                    explicit_height,
+                    DEFAULT_LIVE2D_LONG_EDGE,
+                ),
+                work_area,
+            );
 
             let fbo = OffscreenFbo::new(&gl, win_w, win_h)?;
             boot::mark("live2d.target");
@@ -1236,7 +1254,7 @@ mod runtime {
                 viewport_offset: (0.0, 0.0),
                 gl_readback: vec![0u8; byte_len],
                 frame,
-                viewport: crate::viewport::Viewport::new((win_w,win_h), &Default::default()),
+                viewport: crate::viewport::Viewport::new((win_w, win_h), &Default::default()),
                 first_frame_bgra: Some(Vec::new()),
                 gaze: GazeTracker::default(),
                 active_motion,
@@ -1281,7 +1299,8 @@ mod runtime {
                 // Allocate the replacement first. Keep the model, motion and
                 // GL context alive across resizes, including while hidden.
                 let next = OffscreenFbo::new(&self.gl, w, h)?;
-                self.model.resize(w, h)
+                self.model
+                    .resize(w, h)
                     .map_err(|e| WindowError::Platform(format!("model.resize: {e}")))?;
                 self.fbo = next;
                 let len = w as usize * h as usize * 4;
@@ -1365,10 +1384,18 @@ mod runtime {
                 // The original Mea model has motions, but no .exp3.json files.
                 // Keep custom model expressions first, then map the legacy moods.
                 match name {
-                    "happy" | "curious" => { self.trigger_motion("Idle", Some(0))?; }
-                    "angry" | "annoyed" => { self.trigger_motion("Angry", Some(0))?; }
+                    "happy" | "curious" => {
+                        self.trigger_motion("Idle", Some(0))?;
+                    }
+                    "angry" | "annoyed" => {
+                        self.trigger_motion("Angry", Some(0))?;
+                    }
                     "neutral" | "001" | "011" | "012" => {}
-                    _ => return Err(WindowError::Platform(format!("set_expression('{name}'): {err}"))),
+                    _ => {
+                        return Err(WindowError::Platform(format!(
+                            "set_expression('{name}'): {err}"
+                        )))
+                    }
                 }
             }
             self.active_expression = Some(name.to_string());
@@ -1381,10 +1408,16 @@ mod runtime {
                 InteractionZone::Upper => "Idle",
                 InteractionZone::LowerLeft | InteractionZone::LowerRight => "Angry",
             };
-            match self.model.start_motion(group, Some(0), MotionPriority::Force) {
+            match self
+                .model
+                .start_motion(group, Some(0), MotionPriority::Force)
+            {
                 Ok(()) => {
                     self.active_motion = Some(format!("{group}:0"));
-                    eprintln!("[pet-window] live2d motion triggered: {group}:0 (zone={})", zone.as_str());
+                    eprintln!(
+                        "[pet-window] live2d motion triggered: {group}:0 (zone={})",
+                        zone.as_str()
+                    );
                 }
                 Err(err) => {
                     eprintln!("[pet-window] live2d motion '{group}:0' failed: {err}");
@@ -1538,21 +1571,25 @@ mod tests {
 
     #[test]
     fn fit_surface_uses_one_scale_on_portrait_landscape_and_small_displays() {
-        assert_eq!(fit_surface((1200,2400),Some((1366,720))), (360,720));
-        assert_eq!(fit_surface((2400,1200),Some((800,1080))), (800,400));
-        assert_eq!(fit_surface((180,300),Some((1366,720))), (180,300));
-        assert_eq!(fit_surface((u32::MAX,1),None), (4096,1));
-        assert_eq!(fit_surface((1000,1000),Some((390,730))), (390,390));
-        assert_eq!(fit_surface((1,2000),Some((200,40))), (1,40));
+        assert_eq!(fit_surface((1200, 2400), Some((1366, 720))), (360, 720));
+        assert_eq!(fit_surface((2400, 1200), Some((800, 1080))), (800, 400));
+        assert_eq!(fit_surface((180, 300), Some((1366, 720))), (180, 300));
+        assert_eq!(fit_surface((u32::MAX, 1), None), (4096, 1));
+        assert_eq!(fit_surface((1000, 1000), Some((390, 730))), (390, 390));
+        assert_eq!(fit_surface((1, 2000), Some((200, 40))), (1, 40));
     }
 
     #[test]
     fn descriptor_rejects_incomplete_foreign_data_before_native_load() {
         let valid = br#"{"FileReferences":{"Moc":"a.moc3","Textures":["a.png"]}}"#;
         assert!(valid_descriptor(valid));
-        assert!(valid_descriptor(&[b"\xef\xbb\xbf".as_slice(), valid.as_slice()].concat()));
+        assert!(valid_descriptor(
+            &[b"\xef\xbb\xbf".as_slice(), valid.as_slice()].concat()
+        ));
         for invalid in [
-            "{", "{}", r#"{"FileReferences":{"Moc":"x","Textures":[]}}"#,
+            "{",
+            "{}",
+            r#"{"FileReferences":{"Moc":"x","Textures":[]}}"#,
             r#"{"FileReferences":{"Moc":"x","Textures":[null]}}"#,
             r#"{"FileReferences":{"Moc":"x","Textures":["a.png"],"Motions":{"Idle":[{}]}}}"#,
             r#"{"FileReferences":{"Moc":"x\u0000","Textures":["a.png"]}}"#,
@@ -1604,18 +1641,13 @@ mod tests {
         ];
         let mut bgra = [0u8; 16];
         let mut straight = [0u8; 16];
-        let violations = flip_and_swizzle_gl_rgba_to_premul_bgra(
-            &gl_rgba,
-            2,
-            2,
-            &mut bgra,
-            Some(&mut straight),
-        );
+        let violations =
+            flip_and_swizzle_gl_rgba_to_premul_bgra(&gl_rgba, 2, 2, &mut bgra, Some(&mut straight));
         assert_eq!(violations, 1);
         // Top row in top-down output comes from GL row 1
         assert_eq!(&bgra[0..4], &[64, 128, 255, 255]);
         assert_eq!(&bgra[4..8], &[50, 50, 100, 100]); // R clamped to A=100
-        // Bottom row in top-down output comes from GL row 0
+                                                      // Bottom row in top-down output comes from GL row 0
         assert_eq!(&bgra[8..12], &[0, 0, 0, 0]);
         assert_eq!(&bgra[12..16], &[25, 50, 100, 200]);
         // Straight RGBA check

@@ -87,12 +87,18 @@ impl Row {
             );
         }
         for t in self.segments.values().filter(|t| !t.trim().is_empty()) {
-            if self.artifact {ui.text(t);} else {ui.bubble(false, t);}
+            if self.artifact {
+                ui.text(t);
+            } else {
+                ui.bubble(false, t);
+            }
         }
         if !self.partial.is_empty() {
             ui.bubble(false, &self.partial);
         }
-        if !self.tool_detail.is_empty() { ui.muted(&self.tool_detail); }
+        if !self.tool_detail.is_empty() {
+            ui.muted(&self.tool_detail);
+        }
         if !self.problem.is_empty() {
             ui.warn(&self.problem);
         }
@@ -102,8 +108,11 @@ impl Row {
             self.user = s(v, "user_text").to_owned();
         }
         self.files = self.files.max(array(v, "file_attachments").len());
-        if let Some(entry)=array(v,"system_entries").iter().find(|e|e["state"]=="tool"){
-            self.tool_detail=s(entry,"safe_text").to_owned();
+        if let Some(entry) = array(v, "system_entries")
+            .iter()
+            .find(|e| e["state"] == "tool")
+        {
+            self.tool_detail = s(entry, "safe_text").to_owned();
         }
         for (i, p) in array(v, "segments").iter().enumerate() {
             let text = s(p, "display_text");
@@ -216,7 +225,7 @@ impl Screen {
         r.partial.clear();
         // Raw artifacts, application errors and model speech have distinct
         // presentation. Never put a fallback status in the voice of Mea.
-        r.artifact=id.starts_with("private:") || id.starts_with("mcp:");
+        r.artifact = id.starts_with("private:") || id.starts_with("mcp:");
         let answer = if body.trim().is_empty() {
             "工具没有返回可显示的文本，请在任务页查看详情。"
         } else {
@@ -229,7 +238,7 @@ impl Screen {
         };
         if body.starts_with("【系统状态】") || body.trim().is_empty() {
             r.segments.clear();
-            r.problem=answer.trim_start_matches("【系统状态】").into();
+            r.problem = answer.trim_start_matches("【系统状态】").into();
         } else {
             r.segments.insert(0, text);
         }
@@ -520,40 +529,50 @@ impl Screen {
         // The event pipe and the RPC response can arrive in either order.
         // A stale delta must never create a new bubble or reopen a cancelled one.
         if id.starts_with("owner:") {
-            let notice=id.starts_with("owner:notice:");
-            let Some(question)=self.matches.receiving(id).or_else(||notice.then(String::new)) else {return;};
-            if self.rows.iter().any(|r|r.id==id && r.ended){return;}
+            let notice = id.starts_with("owner:notice:");
+            let Some(question) = self
+                .matches
+                .receiving(id)
+                .or_else(|| notice.then(String::new))
+            else {
+                return;
+            };
+            if self.rows.iter().any(|r| r.id == id && r.ended) {
+                return;
+            }
             match kind {
-                "bubble_update"|"bubble_finalize"=>{
-                    let r=self.row(id);
-                    r.user=question;
-                    if kind=="bubble_finalize" {
+                "bubble_update" | "bubble_finalize" => {
+                    let r = self.row(id);
+                    r.user = question;
+                    if kind == "bubble_finalize" {
                         r.partial.clear();
-                        r.segments.insert(0,s(&v["segment"],"display_text").to_owned());
+                        r.segments
+                            .insert(0, s(&v["segment"], "display_text").to_owned());
                     } else if r.segments.is_empty() {
-                        r.partial=s(v,"text").to_owned();
+                        r.partial = s(v, "text").to_owned();
                     }
                 }
-                "turn_cancelled"|"turn_failed"=>self.rows.retain(|r|r.id!=id || r.ended),
-                _=>return,
+                "turn_cancelled" | "turn_failed" => self.rows.retain(|r| r.id != id || r.ended),
+                _ => return,
             }
             cx.redraw();
             cx.follow();
             return;
         }
         match kind {
-            "owner_choice" if cx.get("composer") == s(v,"text") && self.files.is_empty() => {
-                cx.set("composer","");
+            "owner_choice" if cx.get("composer") == s(v, "text") && self.files.is_empty() => {
+                cx.set("composer", "");
                 self.version += 1;
                 self.failed = false;
                 cx.focus("composer");
                 return;
             }
             "draft" => return self.prefill(s(v, "text"), cx),
-            "status_update" if s(v,"state").starts_with("tool:turn-")=>{
-                let turn=&s(v,"state")[5..];
-                self.row(turn).tool_detail=s(v,"safe_text").to_owned();
-                cx.redraw();return;
+            "status_update" if s(v, "state").starts_with("tool:turn-") => {
+                let turn = &s(v, "state")[5..];
+                self.row(turn).tool_detail = s(v, "safe_text").to_owned();
+                cx.redraw();
+                return;
             }
             "private_answer" => {
                 if !s(v, "id").is_empty() {
@@ -624,7 +643,9 @@ impl Screen {
                     r.problem = "本轮已取消。".into();
                 }
                 self.complete(id, cx);
-                if kind == "turn_finished" { cx.route("routes", json!({"action":"status"})); }
+                if kind == "turn_finished" {
+                    cx.route("routes", json!({"action":"status"}));
+                }
             }
             _ => return,
         }
@@ -678,29 +699,37 @@ impl Screen {
                 .unwrap_or("未能确认压缩状态，原对话仍保留。"),
         );
     }
-    fn qq_updates(&mut self, cx:&mut Ctx) {
-        if !self.qq_reading && self.qq_checked.is_none_or(|t|t.elapsed().as_millis()>=750) {
-            self.qq_reading=true;
-            self.qq_checked=Some(std::time::Instant::now());
-            cx.skill("qq_news",json!({"action":"onebot_news"}));
+    fn qq_updates(&mut self, cx: &mut Ctx) {
+        if !self.qq_reading
+            && self
+                .qq_checked
+                .is_none_or(|t| t.elapsed().as_millis() >= 750)
+        {
+            self.qq_reading = true;
+            self.qq_checked = Some(std::time::Instant::now());
+            cx.skill("qq_news", json!({"action":"onebot_news"}));
         }
     }
     fn reply(&mut self, tag: &str, result: &Result<Value, String>, cx: &mut Ctx) {
-        if tag=="qq_news" {
-            self.qq_reading=false;
-            if let Ok(data)=result {
-                self.matches.qq_watch=data["active"]==true;
-                if let Some(entries)=data["events"].as_array() {
+        if tag == "qq_news" {
+            self.qq_reading = false;
+            if let Ok(data) = result {
+                self.matches.qq_watch = data["active"] == true;
+                if let Some(entries) = data["events"].as_array() {
                     for row in entries {
-                        if !s(row,"id").is_empty() && !s(row,"text").is_empty() {
-                            let id=s(row,"id");
-                            let key=if id.starts_with("owner:notice:"){id.to_owned()}else{format!("qq:{id}")};
-                            self.answer(&key,"","",s(row,"text"),cx);
+                        if !s(row, "id").is_empty() && !s(row, "text").is_empty() {
+                            let id = s(row, "id");
+                            let key = if id.starts_with("owner:notice:") {
+                                id.to_owned()
+                            } else {
+                                format!("qq:{id}")
+                            };
+                            self.answer(&key, "", "", s(row, "text"), cx);
                         }
                     }
                 }
             } else if self.matches.qq_watch {
-                self.matches.qq_watch=false;
+                self.matches.qq_watch = false;
                 cx.status("暂时无法读取 QQ 通知进度。回到聊天页可重查，未重复提交。");
             }
             return;
@@ -735,9 +764,13 @@ impl Screen {
                     self.once = Value::Null;
                     cx.status("已更新当前会话的模型选择。");
                 }
-                let once = s(&self.once,"model");
-                if !once.is_empty() && !array(v,"models").iter().any(|m|s(m,"id")==once && m["chat_allowed"]==true) {
-                    self.once=Value::Null;
+                let once = s(&self.once, "model");
+                if !once.is_empty()
+                    && !array(v, "models")
+                        .iter()
+                        .any(|m| s(m, "id") == once && m["chat_allowed"] == true)
+                {
+                    self.once = Value::Null;
                     cx.reset("route.model");
                 }
                 self.status = v.clone();
@@ -745,16 +778,18 @@ impl Screen {
             }
             "compact" => self.compact_reply(v, cx),
             "owner_submit" => {
-                let input=s(v,"text");
+                let input = s(v, "text");
                 // Opening the editor with a draft never counts as pressing Send.
                 // Only the pet's explicit, single-use submission carries this bit.
                 if v["submitted"] != true {
-                    self.prefill(input,cx);
+                    self.prefill(input, cx);
                     return;
                 }
-                let free=cx.get("composer").is_empty() && self.files.is_empty() && !self.busy();
-                self.prefill(input,cx);
-                if free && !input.trim().is_empty() {self.start(cx);}
+                let free = cx.get("composer").is_empty() && self.files.is_empty() && !self.busy();
+                self.prefill(input, cx);
+                if free && !input.trim().is_empty() {
+                    self.start(cx);
+                }
             }
             "take_draft" => self.prefill(s(v, "text"), cx),
             "cancel" => cx.status("已请求停止本轮回复。"),
@@ -775,15 +810,26 @@ impl Screen {
         crate::model_tree::path(&self.status, m)
     }
     fn choice_label(&self) -> Option<(&'static str, String)> {
-        let selected=s(self.selected(),"model");
-        let available:Vec<_>=array(&self.status,"models").iter().filter(|m|m["chat_allowed"]==true).collect();
+        let selected = s(self.selected(), "model");
+        let available: Vec<_> = array(&self.status, "models")
+            .iter()
+            .filter(|m| m["chat_allowed"] == true)
+            .collect();
         if !selected.is_empty() {
-            return available.iter().find(|m| s(m,"id")==selected).map(|m| ("已选",self.route_label(m)));
+            return available
+                .iter()
+                .find(|m| s(m, "id") == selected)
+                .map(|m| ("已选", self.route_label(m)));
         }
-        if let Some(last)=available.iter().find(|m|s(m,"id")==s(&self.status["last"],"id")) {
-            return Some(("上次",self.route_label(last)));
+        if let Some(last) = available
+            .iter()
+            .find(|m| s(m, "id") == s(&self.status["last"], "id"))
+        {
+            return Some(("上次", self.route_label(last)));
         }
-        if available.len()==1 {return Some(("文字",self.route_label(available[0])));}
+        if available.len() == 1 {
+            return Some(("文字", self.route_label(available[0])));
+        }
         None
     }
     fn routes(&self, ui: &mut Ui) {
@@ -798,9 +844,17 @@ impl Screen {
             return;
         }
         let choice = self.selected();
-        let selected = self.route_draft.as_deref().unwrap_or_else(|| s(choice, "model"));
-        self.route_tree.picker(ui, &self.status, selected, s(&self.status["last"], "id"),
-            |m| m["chat_allowed"] == true);
+        let selected = self
+            .route_draft
+            .as_deref()
+            .unwrap_or_else(|| s(choice, "model"));
+        self.route_tree.picker(
+            ui,
+            &self.status,
+            selected,
+            s(&self.status["last"], "id"),
+            |m| m["chat_allowed"] == true,
+        );
         ui.muted("发图与工具调用按各自的优先级选择。");
         ui.select(
             "route.strategy",
@@ -826,11 +880,7 @@ impl Screen {
         if self.status["rules"]["free_mode"] == true {
             ui.muted("免费模式已开启。");
         } else {
-            ui.check(
-                "route.free",
-                "仅使用免费模型",
-                choice["free_mode"] == true,
-            );
+            ui.check("route.free", "仅使用免费模型", choice["free_mode"] == true);
         }
         ui.actions(&[
             ("route.apply", "应用"),
@@ -844,9 +894,11 @@ impl Screen {
             "attach" if self.can_edit_files() => cx.pick_file("attach"),
             "attach" => cx.status("正在提交上一条消息，请稍后再添加附件。"),
             "cancel" => {
-                let id=self.matches.reply_id().to_owned();
+                let id = self.matches.reply_id().to_owned();
                 if self.pending.is_none() && self.active.is_empty() && self.matches.cancel(cx) {
-                    if !id.is_empty(){self.rows.retain(|r|r.id!=id || r.ended);}
+                    if !id.is_empty() {
+                        self.rows.retain(|r| r.id != id || r.ended);
+                    }
                     return;
                 }
                 if let Some(c) = &mut self.compact {
@@ -910,14 +962,20 @@ impl Screen {
             }
             _ if self.choosing && k.starts_with("choose.model.") => {
                 let id = &k["choose.model.".len()..];
-                if array(&self.status, "models").iter().any(|m| m["id"]==id && m["chat_allowed"]==true) {
+                if array(&self.status, "models")
+                    .iter()
+                    .any(|m| m["id"] == id && m["chat_allowed"] == true)
+                {
                     self.route_draft = Some(id.to_owned());
                     cx.set("route.model", id);
                 }
             }
             "route.apply" | "route.reset" if !self.busy() => {
                 let strategy = cx.get("route.strategy");
-                let model = cx.form.get("route.model").cloned()
+                let model = cx
+                    .form
+                    .get("route.model")
+                    .cloned()
                     .unwrap_or_else(|| s(self.selected(), "model").to_owned());
                 let rules = &self.status["rules"];
                 let free = rules["free_mode"] == true || cx.checked("route.free");
@@ -927,7 +985,9 @@ impl Screen {
                         m["id"] == model
                             && m["chat_allowed"] == true
                             && !(free && matches!(s(m, "billing"), "pay_as_you_go" | "unknown"))
-                            && !(rules["local_only"] == true && m["local_inference"] != true && m["billing"] != "local")
+                            && !(rules["local_only"] == true
+                                && m["local_inference"] != true
+                                && m["billing"] != "local")
                     })
                 {
                     cx.status("所选模型不符合当前文字对话规则，请重新选择。");
@@ -1089,17 +1149,30 @@ impl Page for Screen {
             "模型"
         };
         let short;
-        let model=if let Some((what, label))=self.choice_label().filter(|_| !self.choosing) {
+        let model = if let Some((what, label)) = self.choice_label().filter(|_| !self.choosing) {
             let part = |s: &str, n: usize| {
-                if s.chars().count() <= n { return s.to_owned(); }
-                let tail = s.chars().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<String>();
+                if s.chars().count() <= n {
+                    return s.to_owned();
+                }
+                let tail = s
+                    .chars()
+                    .rev()
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<String>();
                 format!("{}…{tail}", s.chars().take(n - 6).collect::<String>())
             };
-            short = if let Some((a,b)) = label.rsplit_once(" › ") {
-                format!("{what} {} › {}", part(a,15),part(b,14))
-            } else { format!("{what} {}",part(&label,25)) };
+            short = if let Some((a, b)) = label.rsplit_once(" › ") {
+                format!("{what} {} › {}", part(a, 15), part(b, 14))
+            } else {
+                format!("{what} {}", part(&label, 25))
+            };
             short.as_str()
-        }else{model};
+        } else {
+            model
+        };
         let mut controls = vec![
             ("attach", "附件"),
             ("chat.models", model),
@@ -1107,13 +1180,15 @@ impl Page for Screen {
         ];
         if !self.busy() {
             controls.push(("send", if self.failed { "重试" } else { "发送" }));
-        } else if (!self.matches.busy() || self.matches.matching() || self.matches.qq_sending()) && !self.saving {
+        } else if (!self.matches.busy() || self.matches.matching() || self.matches.qq_sending())
+            && !self.saving
+        {
             controls.push(("cancel", "停止"));
         }
         ui.actions(&controls);
     }
     fn on(&mut self, event: &Event, cx: &mut Ctx) {
-        let reply_id=self.matches.reply_id().to_owned();
+        let reply_id = self.matches.reply_id().to_owned();
         if let Some(outcome) = self.matches.on(event, cx) {
             match outcome {
                 Outcome::Handled => {
@@ -1137,26 +1212,33 @@ impl Page for Screen {
                         cx.set("composer", "");
                     }
                     let source = match event {
-                        Event::Reply(_,Ok(data))=>s(data,"source"),
-                        Event::Reply(_,Err(_))=>"system",
-                        _=>"",
+                        Event::Reply(_, Ok(data)) => s(data, "source"),
+                        Event::Reply(_, Err(_)) => "system",
+                        _ => "",
                     };
-                    let key=if !reply_id.is_empty() && (source=="chat_model" || source=="system" || label=="QQ 消息"){
+                    let key = if !reply_id.is_empty()
+                        && (source == "chat_model" || source == "system" || label == "QQ 消息")
+                    {
                         reply_id
-                    }else{format!("mcp:{}",self.serial)};
-                    if let Event::Reply(_, Ok(data))=event {
-                        if !s(data,"choices_text").is_empty() {self.row(&key).tool_detail=s(data,"choices_text").to_owned();}
+                    } else {
+                        format!("mcp:{}", self.serial)
+                    };
+                    if let Event::Reply(_, Ok(data)) = event {
+                        if !s(data, "choices_text").is_empty() {
+                            self.row(&key).tool_detail = s(data, "choices_text").to_owned();
+                        }
                     }
-                    if source=="system" {
-                        let row=self.row(&key);
-                        row.user=question;
+                    if source == "system" {
+                        let row = self.row(&key);
+                        row.user = question;
                         row.partial.clear();
                         row.segments.clear();
-                        row.problem=output.trim_start_matches("【系统状态】").to_owned();
-                        row.ended=true;
-                        cx.redraw();cx.follow();
-                    }else{
-                        self.answer(&key,&question,&label,&output,cx);
+                        row.problem = output.trim_start_matches("【系统状态】").to_owned();
+                        row.ended = true;
+                        cx.redraw();
+                        cx.follow();
+                    } else {
+                        self.answer(&key, &question, &label, &output, cx);
                     }
                 }
             }
@@ -1167,8 +1249,15 @@ impl Page for Screen {
                 self.focus = arg.strip_prefix("reply:").unwrap_or_default().into();
                 self.history(cx);
                 cx.route("routes", json!({"action":"status"}));
-                if matches!(arg.as_str(),"open_timeline"|"open_owner_submit") {
-                    cx.skill(if arg=="open_owner_submit" {"owner_submit"} else {"take_draft"}, json!({"action":"take_floating_draft"}));
+                if matches!(arg.as_str(), "open_timeline" | "open_owner_submit") {
+                    cx.skill(
+                        if arg == "open_owner_submit" {
+                            "owner_submit"
+                        } else {
+                            "take_draft"
+                        },
+                        json!({"action":"take_floating_draft"}),
+                    );
                 }
                 self.qq_updates(cx);
                 if !self.focus.is_empty() {
@@ -1194,7 +1283,9 @@ impl Page for Screen {
             Event::Push(kind, v) => self.push(kind, v, cx),
             Event::Tick => {
                 self.poll_compact(cx);
-                if self.matches.qq_watch {self.qq_updates(cx);}
+                if self.matches.qq_watch {
+                    self.qq_updates(cx);
+                }
             }
             _ => {}
         }
@@ -1248,93 +1339,173 @@ mod tests {
 
     #[test]
     fn onebot_chat_floating_submit_dispatches_once_without_a_review_card() {
-        let mut chat=Screen::default();
-        let mut cx=Ctx::default();
-        let text="帮我给QQ 12345678 发消息说十分钟后到";
-        chat.on(&Event::Open("open_owner_submit".into()),&mut cx);
+        let mut chat = Screen::default();
+        let mut cx = Ctx::default();
+        let text = "帮我给QQ 12345678 发消息说十分钟后到";
+        chat.on(&Event::Open("open_owner_submit".into()), &mut cx);
         assert!(cx.effects.iter().any(|e|matches!(e,Effect::Request(tag,PanelCommand::SkillTask{request}) if tag=="owner_submit" && request["action"]=="take_floating_draft")));
-        chat.on(&Event::Reply("owner_submit".into(),Ok(json!({"text":text,"submitted":true}))),&mut cx);
-        action(&mut chat,&mut cx,"send");
+        chat.on(
+            &Event::Reply(
+                "owner_submit".into(),
+                Ok(json!({"text":text,"submitted":true})),
+            ),
+            &mut cx,
+        );
+        action(&mut chat, &mut cx, "send");
         assert_eq!(cx.effects.iter().filter(|e|matches!(e,Effect::Request(_,PanelCommand::SubmitChat{text:t,..}) if t==text)).count(),1);
         assert!(!chat.matches.needs_review());
         assert!(!cx.effects.iter().any(|e|matches!(e,Effect::Request(_,PanelCommand::SkillTask{request}) if request["action"]=="match_chat" || request["action"]=="onebot_confirm")));
-        ack(&mut chat,&mut cx,"shared");
-        push(&mut chat,&mut cx,"bubble_finalize",json!({"turn_id":"shared","segment":{"index":0,"display_text":"来自同一条模型流"}}));
-        push(&mut chat,&mut cx,"turn_finished",json!({"turn_id":"shared"}));
-        assert_eq!(chat.rows.len(),1);
-        assert_eq!(chat.rows[0].segments[&0],"来自同一条模型流");
+        ack(&mut chat, &mut cx, "shared");
+        push(
+            &mut chat,
+            &mut cx,
+            "bubble_finalize",
+            json!({"turn_id":"shared","segment":{"index":0,"display_text":"来自同一条模型流"}}),
+        );
+        push(
+            &mut chat,
+            &mut cx,
+            "turn_finished",
+            json!({"turn_id":"shared"}),
+        );
+        assert_eq!(chat.rows.len(), 1);
+        assert_eq!(chat.rows[0].segments[&0], "来自同一条模型流");
     }
 
     #[test]
-    fn tool_metadata_is_never_treated_as_a_reply_or_read_twice(){
-        let (mut page,mut cx)=(Screen::default(),Ctx::default());
-        push(&mut page,&mut cx,"turn_started",json!({"turn_id":"turn-report","user_text":"能做什么"}));
-        let status=json!({"state":"tool:turn-report","safe_text":"本机 · 2 项"});
-        push(&mut page,&mut cx,"status_update",status.clone());
-        push(&mut page,&mut cx,"status_update",status);
+    fn tool_metadata_is_never_treated_as_a_reply_or_read_twice() {
+        let (mut page, mut cx) = (Screen::default(), Ctx::default());
+        push(
+            &mut page,
+            &mut cx,
+            "turn_started",
+            json!({"turn_id":"turn-report","user_text":"能做什么"}),
+        );
+        let status = json!({"state":"tool:turn-report","safe_text":"本机 · 2 项"});
+        push(&mut page, &mut cx, "status_update", status.clone());
+        push(&mut page, &mut cx, "status_update", status);
         assert!(page.rows[0].segments.is_empty());
-        assert_eq!(page.rows[0].tool_detail,"本机 · 2 项");
-        push(&mut page,&mut cx,"bubble_update",json!({"turn_id":"turn-report","text":"回复"}));
-        push(&mut page,&mut cx,"bubble_finalize",json!({"turn_id":"turn-report","segment":{"display_text":"回复 A","index":0}}));
-        push(&mut page,&mut cx,"turn_finished",json!({"turn_id":"turn-report"}));
-        assert_eq!(page.rows.len(),1);
-        assert_eq!(page.rows[0].segments[&0],"回复 A");
-        assert_eq!(page.rows[0].tool_detail,"本机 · 2 项");
+        assert_eq!(page.rows[0].tool_detail, "本机 · 2 项");
+        push(
+            &mut page,
+            &mut cx,
+            "bubble_update",
+            json!({"turn_id":"turn-report","text":"回复"}),
+        );
+        push(
+            &mut page,
+            &mut cx,
+            "bubble_finalize",
+            json!({"turn_id":"turn-report","segment":{"display_text":"回复 A","index":0}}),
+        );
+        push(
+            &mut page,
+            &mut cx,
+            "turn_finished",
+            json!({"turn_id":"turn-report"}),
+        );
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows[0].segments[&0], "回复 A");
+        assert_eq!(page.rows[0].tool_detail, "本机 · 2 项");
     }
 
     #[test]
-    fn owner_stream_shows_one_live_row_and_ignores_late_events(){
-        let (mut chat,mut cx)=(Screen::default(),Ctx::default());
-        let id="turn-shared";
-        push(&mut chat,&mut cx,"turn_started",json!({"turn_id":id,"user_text":"浮窗发起"}));
-        for part in ["一","一段"] {
-            push(&mut chat,&mut cx,"bubble_update",json!({"turn_id":id,"text":part}));
-            assert_eq!(chat.rows.len(),1);
-            assert_eq!(chat.rows[0].partial,part);
+    fn owner_stream_shows_one_live_row_and_ignores_late_events() {
+        let (mut chat, mut cx) = (Screen::default(), Ctx::default());
+        let id = "turn-shared";
+        push(
+            &mut chat,
+            &mut cx,
+            "turn_started",
+            json!({"turn_id":id,"user_text":"浮窗发起"}),
+        );
+        for part in ["一", "一段"] {
+            push(
+                &mut chat,
+                &mut cx,
+                "bubble_update",
+                json!({"turn_id":id,"text":part}),
+            );
+            assert_eq!(chat.rows.len(), 1);
+            assert_eq!(chat.rows[0].partial, part);
         }
-        push(&mut chat,&mut cx,"bubble_finalize",json!({"turn_id":id,"segment":{"index":0,"display_text":"一段完整答复"}}));
-        push(&mut chat,&mut cx,"turn_finished",json!({"turn_id":id}));
-        push(&mut chat,&mut cx,"bubble_update",json!({"turn_id":id,"text":"过期"}));
+        push(
+            &mut chat,
+            &mut cx,
+            "bubble_finalize",
+            json!({"turn_id":id,"segment":{"index":0,"display_text":"一段完整答复"}}),
+        );
+        push(&mut chat, &mut cx, "turn_finished", json!({"turn_id":id}));
+        push(
+            &mut chat,
+            &mut cx,
+            "bubble_update",
+            json!({"turn_id":id,"text":"过期"}),
+        );
         assert!(chat.rows[0].partial.is_empty());
-        assert_eq!(chat.rows[0].segments[&0],"一段完整答复");
+        assert_eq!(chat.rows[0].segments[&0], "一段完整答复");
         assert!(!chat.busy());
     }
 
     #[test]
-    fn every_spoken_request_uses_submit_once_without_review_or_fixed_answer(){
-        for line in ["你能使用deepseekharness吗","使用说明怎么写","改给另一个人","不发了","请压缩本次对话",
-            "  给我的 QQ 试发一下  ","这个任务完成时通知我","以后就叫我小雨","算了","今天吃什么"] {
-            let (mut chat,mut cx)=(Screen::default(),Ctx::default());
-            cx.set("composer",line);
-            action(&mut chat,&mut cx,"send");
-            assert_eq!(cx.effects.iter().filter(|e|matches!(e,Effect::Request(..))).count(),1);
-            assert!(cx.effects.iter().any(|e|matches!(e,Effect::Request(_,PanelCommand::SubmitChat{text,..}) if text==line)));
+    fn every_spoken_request_uses_submit_once_without_review_or_fixed_answer() {
+        for line in [
+            "你能使用deepseekharness吗",
+            "使用说明怎么写",
+            "改给另一个人",
+            "不发了",
+            "请压缩本次对话",
+            "  给我的 QQ 试发一下  ",
+            "这个任务完成时通知我",
+            "以后就叫我小雨",
+            "算了",
+            "今天吃什么",
+        ] {
+            let (mut chat, mut cx) = (Screen::default(), Ctx::default());
+            cx.set("composer", line);
+            action(&mut chat, &mut cx, "send");
+            assert_eq!(
+                cx.effects
+                    .iter()
+                    .filter(|e| matches!(e, Effect::Request(..)))
+                    .count(),
+                1
+            );
+            assert!(cx.effects.iter().any(
+                |e| matches!(e,Effect::Request(_,PanelCommand::SubmitChat{text,..}) if text==line)
+            ));
             assert!(chat.rows.is_empty() && !chat.matches.busy());
-            cx.set("composer","更新后的草稿");
-            chat.on(&Event::Edited("composer".into()),&mut cx);
-            chat.on(&Event::Reply("submit".into(),Err("模拟连接失败".into())),&mut cx);
-            assert_eq!(cx.get("composer"),"更新后的草稿");
-            assert_eq!(chat.recovery.front().unwrap().raw,line);
+            cx.set("composer", "更新后的草稿");
+            chat.on(&Event::Edited("composer".into()), &mut cx);
+            chat.on(
+                &Event::Reply("submit".into(), Err("模拟连接失败".into())),
+                &mut cx,
+            );
+            assert_eq!(cx.get("composer"), "更新后的草稿");
+            assert_eq!(chat.recovery.front().unwrap().raw, line);
         }
     }
     #[test]
-    fn notification_and_followup_share_the_normal_transcript(){
-        let (mut chat,mut cx)=(Screen::default(),Ctx::default());
-        for (id,line) in [("one","帮我用 QQ 发消息"),("two","先别发了")] {
-            cx.set("composer",line);
-            action(&mut chat,&mut cx,"send");
-            pass(&mut chat,&mut cx);
-            ack(&mut chat,&mut cx,id);
-            push(&mut chat,&mut cx,"turn_finished",json!({"turn_id":id}));
+    fn notification_and_followup_share_the_normal_transcript() {
+        let (mut chat, mut cx) = (Screen::default(), Ctx::default());
+        for (id, line) in [("one", "帮我用 QQ 发消息"), ("two", "先别发了")] {
+            cx.set("composer", line);
+            action(&mut chat, &mut cx, "send");
+            pass(&mut chat, &mut cx);
+            ack(&mut chat, &mut cx, id);
+            push(&mut chat, &mut cx, "turn_finished", json!({"turn_id":id}));
         }
-        assert_eq!(chat.rows.len(),2);
+        assert_eq!(chat.rows.len(), 2);
         assert!(!chat.busy());
         assert!(!cx.effects.iter().any(|e|matches!(e,Effect::Request(_,PanelCommand::SkillTask{request}) if request["action"]=="onebot_confirm")));
     }
 
-    fn pass(chat:&mut Screen,cx:&mut Ctx){
+    fn pass(chat: &mut Screen, cx: &mut Ctx) {
         assert!(chat.pending.is_some());
-        assert!(cx.effects.iter().any(|e|matches!(e,Effect::Request(_, PanelCommand::SubmitChat{..}))));
+        assert!(cx
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Request(_, PanelCommand::SubmitChat { .. }))));
         assert!(!cx.effects.iter().any(|e|matches!(e,Effect::Request(_,PanelCommand::SkillTask{request}) if request["action"]=="match_chat")));
     }
 
@@ -1484,17 +1655,34 @@ mod tests {
         ));
     }
     #[test]
-    fn cancelled_submit_ignores_a_late_legacy_match(){
-        let (mut chat,mut cx)=(Screen::default(), Ctx::default());
-        cx.set("composer","下午好");
-        action(&mut chat,&mut cx,"send");
+    fn cancelled_submit_ignores_a_late_legacy_match() {
+        let (mut chat, mut cx) = (Screen::default(), Ctx::default());
+        cx.set("composer", "下午好");
+        action(&mut chat, &mut cx, "send");
         assert!(render(&chat).chat_progress.is_some());
-        action(&mut chat,&mut cx,"cancel");
-        ack(&mut chat,&mut cx,"id");
-        push(&mut chat,&mut cx,"turn_cancelled",json!({"turn_id":"id"}));
-        chat.on(&Event::Reply("match_chat".into(),Ok(json!({"kind":"onebot_review","seal":"obsolete"}))),&mut cx);
-        assert_eq!(cx.get("composer"),"下午好");
-        assert_eq!(cx.effects.iter().filter(|e|matches!(e,Effect::Request(_,PanelCommand::SubmitChat{..}))).count(),1);
+        action(&mut chat, &mut cx, "cancel");
+        ack(&mut chat, &mut cx, "id");
+        push(
+            &mut chat,
+            &mut cx,
+            "turn_cancelled",
+            json!({"turn_id":"id"}),
+        );
+        chat.on(
+            &Event::Reply(
+                "match_chat".into(),
+                Ok(json!({"kind":"onebot_review","seal":"obsolete"})),
+            ),
+            &mut cx,
+        );
+        assert_eq!(cx.get("composer"), "下午好");
+        assert_eq!(
+            cx.effects
+                .iter()
+                .filter(|e| matches!(e, Effect::Request(_, PanelCommand::SubmitChat { .. })))
+                .count(),
+            1
+        );
         assert!(!chat.busy());
     }
     #[test]

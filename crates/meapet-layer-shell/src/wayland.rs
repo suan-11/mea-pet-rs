@@ -22,17 +22,17 @@ use std::os::fd::{FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use crate::PointerEvent;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_output::WlOutput;
-use wayland_client::protocol::{wl_seat, wl_pointer};
-use crate::PointerEvent;
 use wayland_client::protocol::wl_region::WlRegion;
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_shm::{self, Format, WlShm};
 use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::protocol::{wl_pointer, wl_seat};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{
     Layer, ZwlrLayerShellV1,
@@ -92,24 +92,44 @@ pub(crate) struct WaylandData {
 impl WaylandData {
     fn send_pointer(&self, event: PointerEvent) {
         let Some(handle) = self.focus else { return };
-        guarded("pump:pointer", |b|{
-            if b.epoch != self.epoch || b.guard_ctx(handle).is_err() { return; }
-            if let Some(tx) = b.live_entry(handle).and_then(|e| e.ctx.pointer_tx.as_ref()) {
-                let _ = tx.send(event);
-            }
-        }, |_| ());
+        guarded(
+            "pump:pointer",
+            |b| {
+                if b.epoch != self.epoch || b.guard_ctx(handle).is_err() {
+                    return;
+                }
+                if let Some(tx) = b.live_entry(handle).and_then(|e| e.ctx.pointer_tx.as_ref()) {
+                    let _ = tx.send(event);
+                }
+            },
+            |_| (),
+        );
     }
 }
 
 impl Dispatch<wl_seat::WlSeat, ()> for WaylandData {
-    fn event(data: &mut Self, seat: &wl_seat::WlSeat, event: wl_seat::Event, _: &(), conn: &Connection, qh: &QueueHandle<Self>) {
-        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } = event {
+    fn event(
+        data: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        conn: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(caps),
+        } = event
+        {
             if caps.contains(wl_seat::Capability::Pointer) {
-                if data.pointer.is_none() { data.pointer = Some(seat.get_pointer(qh, ())); }
+                if data.pointer.is_none() {
+                    data.pointer = Some(seat.get_pointer(qh, ()));
+                }
             } else if let Some(pointer) = data.pointer.take() {
                 data.send_pointer(PointerEvent::Leave);
                 data.focus = None;
-                if pointer.version() >= 3 { pointer.release(); }
+                if pointer.version() >= 3 {
+                    pointer.release();
+                }
             }
             // A static surface may never commit another frame after a device hotplug.
             let _ = conn.flush();
@@ -118,23 +138,47 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandData {
 }
 
 impl Dispatch<wl_pointer::WlPointer, ()> for WaylandData {
-    fn event(data: &mut Self, _: &wl_pointer::WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        data: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         use wl_pointer::Event;
-        let motion = |x: f64, y: f64| PointerEvent::Motion {x:x.floor() as i32, y:y.floor() as i32};
+        let motion = |x: f64, y: f64| PointerEvent::Motion {
+            x: x.floor() as i32,
+            y: y.floor() as i32,
+        };
         match event {
-            Event::Enter { surface, surface_x, surface_y, .. } => {
+            Event::Enter {
+                surface,
+                surface_x,
+                surface_y,
+                ..
+            } => {
                 data.focus = surface.data::<u64>().copied();
                 data.send_pointer(motion(surface_x, surface_y));
             }
-            Event::Motion {surface_x, surface_y, ..} => data.send_pointer(motion(surface_x, surface_y)),
-            Event::Button {button, state: WEnum::Value(state), ..} => data.send_pointer(PointerEvent::Button {
-                code:button, pressed: state == wl_pointer::ButtonState::Pressed,
+            Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => data.send_pointer(motion(surface_x, surface_y)),
+            Event::Button {
+                button,
+                state: WEnum::Value(state),
+                ..
+            } => data.send_pointer(PointerEvent::Button {
+                code: button,
+                pressed: state == wl_pointer::ButtonState::Pressed,
             }),
-            Event::Leave {..} => {
+            Event::Leave { .. } => {
                 data.send_pointer(PointerEvent::Leave);
                 data.focus = None;
             }
-            _=>{}
+            _ => {}
         }
     }
 }
@@ -266,7 +310,9 @@ impl Dispatch<ZwlrLayerSurfaceV1, u64> for WaylandData {
                     "pump:closed",
                     move |b| {
                         if b.epoch == epoch {
-                            if let Some(tx) = b.live_entry(handle).and_then(|e|e.ctx.pointer_tx.as_ref()) {
+                            if let Some(tx) =
+                                b.live_entry(handle).and_then(|e| e.ctx.pointer_tx.as_ref())
+                            {
                                 let _ = tx.send(PointerEvent::Closed);
                             }
                         }
@@ -518,7 +564,9 @@ impl LayerCtx {
         if !self.click_through {
             if let Some(rects) = &self.input_rects {
                 for r in rects {
-                    if r.width > 0 && r.height > 0 { region.add(r.x, r.y, r.width, r.height); }
+                    if r.width > 0 && r.height > 0 {
+                        region.add(r.x, r.y, r.width, r.height);
+                    }
                 }
             } else {
                 region.add(0, 0, self.logical_w as i32, self.logical_h as i32);

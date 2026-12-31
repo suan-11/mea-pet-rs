@@ -94,13 +94,18 @@ pub struct TestRecipient(i64);
 impl TestRecipient {
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
-        if !(5..=12).contains(&text.len()) || text.starts_with('0') || !text.bytes().all(|b| b.is_ascii_digit()) {
+        if !(5..=12).contains(&text.len())
+            || text.starts_with('0')
+            || !text.bytes().all(|b| b.is_ascii_digit())
+        {
             return None;
         }
         text.parse().ok().map(Self)
     }
     pub fn number(&self) -> Option<i64> {
-        (10_000..=999_999_999_999).contains(&self.0).then_some(self.0)
+        (10_000..=999_999_999_999)
+            .contains(&self.0)
+            .then_some(self.0)
     }
 }
 
@@ -118,7 +123,9 @@ pub enum PanelCommand {
     /// Opt in to receiving desktop navigation requests on this IPC connection.
     RegisterPanel,
     /// Fixed, single-use test. No message, group or arbitrary action is accepted.
-    TestOnebotPrivate { recipient: TestRecipient },
+    TestOnebotPrivate {
+        recipient: TestRecipient,
+    },
     GetState,
     GetLive2dPreview,
     SubmitChat {
@@ -177,14 +184,20 @@ pub enum PanelCommand {
     },
     CheckUpdates,
     /// Requests a native confirmation dialog. Never transports the current token.
-    ManageControlToken { action: String },
+    ManageControlToken {
+        action: String,
+    },
     ListProviderPresets,
     ListVoicePacks,
     /// Device names only. No recording stream is opened.
     ListInputDevices,
     /// Host-owned tasks. Only the authenticated local panel can use this endpoint.
-    SkillTask { request: serde_json::Value },
-    ModelRoute { request: serde_json::Value },
+    SkillTask {
+        request: serde_json::Value,
+    },
+    ModelRoute {
+        request: serde_json::Value,
+    },
     ManagePlugin {
         action: String,
         plugin_id: String,
@@ -562,7 +575,10 @@ mod tests {
         let mut decoded: PanelToPet = serde_json::from_value(raw).unwrap();
         assert!(!decoded.verified_panel);
         decoded.verified_panel = true;
-        assert!(serde_json::to_value(decoded).unwrap().get("verified_panel").is_none());
+        assert!(serde_json::to_value(decoded)
+            .unwrap()
+            .get("verified_panel")
+            .is_none());
     }
 
     #[test]

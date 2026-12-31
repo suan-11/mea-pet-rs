@@ -48,7 +48,8 @@ pub enum Shell {
 /// A task proposed by the current chat may ask once in that conversation.
 /// No other page's prompt may surface when its origin is in the background.
 pub(crate) fn prompt_here(current: &str, origin: &str, key: &str) -> bool {
-    current == origin || (current == "chat" && origin == "tasks" && key.starts_with("chat_handoff:"))
+    current == origin
+        || (current == "chat" && origin == "tasks" && key.starts_with("chat_handoff:"))
 }
 
 pub struct App {
@@ -109,7 +110,10 @@ impl App {
             let mut actions = Ui::default();
             self.pages["tasks"].0.chat_actions(&mut actions);
             if !actions.rows.is_empty() {
-                let at = ui.rows.iter().position(|n| matches!(n, crate::ui::Node::Footer))
+                let at = ui
+                    .rows
+                    .iter()
+                    .position(|n| matches!(n, crate::ui::Node::Footer))
                     .unwrap_or(ui.rows.len());
                 ui.rows.splice(at..at, actions.rows);
             }
@@ -202,7 +206,9 @@ impl App {
             return;
         };
         screen.on(&event, cx);
-        if std::mem::take(&mut cx.dirty) && (page == self.current || (page == "tasks" && self.current == "chat")) {
+        if std::mem::take(&mut cx.dirty)
+            && (page == self.current || (page == "tasks" && self.current == "chat"))
+        {
             self.dirty = true;
         }
         self.flush_effects(page);

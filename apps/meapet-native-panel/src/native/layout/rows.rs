@@ -36,6 +36,7 @@ impl Plan {
 
     // Measure a whole line before placing any child. This avoids an adjustment
     // pass and permits both left and right aligned wrap at small widths.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn strip(
         &mut self,
         items: &Choices,
@@ -110,8 +111,16 @@ impl Plan {
             let half = (w - d(7)) / 2;
             for (i, (key, label)) in left.iter().enumerate() {
                 let column = i as i32 % 2;
-                self.add(key, Kind::Button, Skin::Section(filter == Some(key.as_str())), label,
-                    x + column * (half + d(7)), y + (i as i32 / 2) * d(40), half, d(34));
+                self.add(
+                    key,
+                    Kind::Button,
+                    Skin::Section(filter == Some(key.as_str())),
+                    label,
+                    x + column * (half + d(7)),
+                    y + (i as i32 / 2) * d(40),
+                    half,
+                    d(34),
+                );
             }
             d(74)
         } else {
@@ -123,6 +132,7 @@ impl Plan {
         lh.max(dy + rh) + d(12)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn entry(
         &mut self,
         title: &str,
@@ -148,7 +158,8 @@ impl Plan {
         let gap = if sw > 0 && bw > 0 { d(18) } else { 0 };
         let tail = bw + gap + sw;
         let compact = tree.is_some() && buttons.is_empty() && detail.is_empty();
-        let horizontal = tail == 0 || (width >= d(480) && width - tail >= d(252))
+        let horizontal = tail == 0
+            || (width >= d(480) && width - tail >= d(252))
             || (compact && width - tail >= d(140));
         let tx = if horizontal && tail != 0 {
             width - tail - d(22)
@@ -157,8 +168,15 @@ impl Plan {
         };
         let icon = if tree.is_some() { d(32) } else { 0 };
         let title_h = if tree.is_some() {
-            let font = if matches!(tree, Some((_, TreeRole::Provider(_)))) { 5 } else { 0 };
-            self.text_size(font, title, (tx - icon).max(1), true).1.max(d(20)) + d(10)
+            let font = if matches!(tree, Some((_, TreeRole::Provider(_)))) {
+                5
+            } else {
+                0
+            };
+            self.text_size(font, title, (tx - icon).max(1), true)
+                .1
+                .max(d(20))
+                + d(10)
         } else if title.is_empty() {
             0
         } else {
@@ -167,7 +185,10 @@ impl Plan {
         let detail_h = if detail.is_empty() {
             0
         } else {
-            self.text_size(1, detail, (tx - icon).max(1), true).1.max(d(18)) + d(2)
+            self.text_size(1, detail, (tx - icon).max(1), true)
+                .1
+                .max(d(18))
+                + d(2)
         };
         let text_h = title_h + detail_h + if title_h > 0 && detail_h > 0 { d(3) } else { 0 };
         let mut line = text_h.max(if horizontal && tail > 0 { d(36) } else { 0 });
@@ -176,7 +197,16 @@ impl Plan {
         let old = self.bg_hex;
         self.bg_hex = self.p.card_hex;
         if let Some((key, role)) = tree {
-            self.add(key, Kind::Button, Skin::Tree(role), title, ax, top, tx, title_h);
+            self.add(
+                key,
+                Kind::Button,
+                Skin::Tree(role),
+                title,
+                ax,
+                top,
+                tx,
+                title_h,
+            );
             top += title_h + d(3);
         } else if title_h > 0 {
             self.add(

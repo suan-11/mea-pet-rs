@@ -395,6 +395,14 @@ fn run() -> Result<()> {
     println!("{}", ask(&session, &text)?);
     Ok(())
 }
+
+fn main() {
+    if let Err(message) = run() {
+        eprintln!("{message}");
+        std::process::exit(1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,12 +420,5 @@ mod tests {
         for bad in ["", "0", "-1", "1.5", "86401", "abc"] {
             assert!(model_wait(Some(bad)).is_err());
         }
-    }
-}
-
-fn main() {
-    if let Err(message) = run() {
-        eprintln!("{message}");
-        std::process::exit(1);
     }
 }

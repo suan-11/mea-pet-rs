@@ -40,7 +40,12 @@ impl VisionObservation {
 
 fn bounded_text(raw: &str, max_chars: usize) -> String {
     let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    collapsed.chars().take(max_chars).collect::<String>().trim().to_string()
+    collapsed
+        .chars()
+        .take(max_chars)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 fn strip_code_fence(raw: &str) -> &str {
@@ -207,7 +212,10 @@ mod tests {
     fn plain_text_fallback_fails_closed_as_sensitive() {
         let obs = parse_vision_observation("User has 1Password open with secret master key")
             .expect("plain fallback");
-        assert!(obs.sensitive, "unstructured VLM fallback MUST fail-closed as sensitive");
+        assert!(
+            obs.sensitive,
+            "unstructured VLM fallback MUST fail-closed as sensitive"
+        );
         let ctx = obs.to_prompt_context();
         assert!(!ctx.contains("1Password"));
         assert!(!ctx.contains("secret master key"));

@@ -196,9 +196,7 @@ fn live_pet_window_ipc_roundtrip_chinese_utf8_and_sub_10ms_latency() {
             }
         }
 
-        println!(
-            "live_pet_window_ipc_e2e: 25x ping p50={p50:.3}ms p95={p95:.3}ms max={max:.3}ms"
-        );
+        println!("live_pet_window_ipc_e2e: 25x ping p50={p50:.3}ms p95={p95:.3}ms max={max:.3}ms");
         Ok(())
     })();
 

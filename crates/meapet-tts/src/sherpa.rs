@@ -316,7 +316,10 @@ pub enum SherpaStatus {
     MissingLibrary {
         searched_paths: Vec<String>,
     },
-    LoadFailed { library_path: String, reason: String },
+    LoadFailed {
+        library_path: String,
+        reason: String,
+    },
     MissingModel {
         path: String,
     },
@@ -334,10 +337,20 @@ pub enum SherpaStatus {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SherpaError {
-    MissingLibrary { searched_paths: Vec<String> },
-    LoadFailed { library_path: String, reason: String },
-    MissingModel { path: String },
-    SymbolMismatch { library_path: String, missing_symbol: String },
+    MissingLibrary {
+        searched_paths: Vec<String>,
+    },
+    LoadFailed {
+        library_path: String,
+        reason: String,
+    },
+    MissingModel {
+        path: String,
+    },
+    SymbolMismatch {
+        library_path: String,
+        missing_symbol: String,
+    },
     InvalidString(String),
     InitFailed(String),
     SynthesisFailed(String),
@@ -346,8 +359,12 @@ pub enum SherpaError {
 impl SherpaError {
     pub fn to_status(&self) -> SherpaStatus {
         match self {
-            SherpaError::LoadFailed { library_path, reason } => SherpaStatus::LoadFailed {
-                library_path: library_path.clone(), reason: reason.clone(),
+            SherpaError::LoadFailed {
+                library_path,
+                reason,
+            } => SherpaStatus::LoadFailed {
+                library_path: library_path.clone(),
+                reason: reason.clone(),
             },
             SherpaError::MissingLibrary { searched_paths } => SherpaStatus::MissingLibrary {
                 searched_paths: searched_paths.clone(),
@@ -375,7 +392,10 @@ impl SherpaError {
 impl fmt::Display for SherpaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SherpaError::LoadFailed { library_path, reason } => write!(f, "cannot load '{library_path}': {reason}"),
+            SherpaError::LoadFailed {
+                library_path,
+                reason,
+            } => write!(f, "cannot load '{library_path}': {reason}"),
             SherpaError::MissingLibrary { searched_paths } => write!(
                 f,
                 "sherpa-onnx C API library not found (searched: {})",
@@ -709,7 +729,9 @@ fn resolve_candidate_open_path(candidate: &Path) -> Option<(PathBuf, bool)> {
             return None;
         }
         // LoadLibraryExW needs a fully qualified native path when resolving sibling DLLs.
-        let canonical = candidate.canonicalize().unwrap_or_else(|_| candidate.to_path_buf());
+        let canonical = candidate
+            .canonicalize()
+            .unwrap_or_else(|_| candidate.to_path_buf());
         Some((canonical, true))
     } else {
         // NEVER canonicalize a bare filename against CWD (prevents Windows CWE-427 DLL hijacking).
@@ -732,7 +754,10 @@ impl SherpaApi {
                     return Self::bind_symbols(lib, candidate.clone());
                 }
                 Err(reason) if explicit_file_exists => {
-                    return Err(SherpaError::LoadFailed {library_path: display, reason});
+                    return Err(SherpaError::LoadFailed {
+                        library_path: display,
+                        reason,
+                    });
                 }
                 Err(_) => continue,
             }
@@ -743,13 +768,18 @@ impl SherpaApi {
         })
     }
 
-    fn bind_symbols(lib: dynlib::NativeLibrary, library_path: PathBuf) -> Result<Self, SherpaError> {
+    fn bind_symbols(
+        lib: dynlib::NativeLibrary,
+        library_path: PathBuf,
+    ) -> Result<Self, SherpaError> {
         macro_rules! req_sym {
             ($name:literal, $ty:ty) => {{
-                let ptr = lib.symbol($name).ok_or_else(|| SherpaError::SymbolMismatch {
-                    library_path: library_path.display().to_string(),
-                    missing_symbol: $name.to_string(),
-                })?;
+                let ptr = lib
+                    .symbol($name)
+                    .ok_or_else(|| SherpaError::SymbolMismatch {
+                        library_path: library_path.display().to_string(),
+                        missing_symbol: $name.to_string(),
+                    })?;
                 unsafe { std::mem::transmute::<*const c_void, $ty>(ptr) }
             }};
         }
@@ -783,7 +813,11 @@ impl SherpaApi {
         if ptr.is_null() {
             return None;
         }
-        Some(unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned())
+        Some(
+            unsafe { CStr::from_ptr(ptr) }
+                .to_string_lossy()
+                .into_owned(),
+        )
     }
 }
 
@@ -835,7 +869,9 @@ impl SherpaTtsEngine {
         let api = SherpaApi::load_from_candidates(library_candidates)?;
         // Do not hand a different generation of the C API our v2.0 layout.
         if !api.version_string().is_some_and(|v| v.starts_with("2.0.")) {
-            return Err(SherpaError::InitFailed("expected sherpa-onnx C API 2.0.x".into()));
+            return Err(SherpaError::InitFailed(
+                "expected sherpa-onnx C API 2.0.x".into(),
+            ));
         }
 
         let mut arena: Vec<CString> = Vec::new();
@@ -1020,7 +1056,9 @@ impl SherpaTtsEngine {
             ));
         }
         if speaker_id < 0 || (self.num_speakers > 0 && speaker_id >= self.num_speakers) {
-            return Err(SherpaError::SynthesisFailed("speaker id out of range".into()));
+            return Err(SherpaError::SynthesisFailed(
+                "speaker id out of range".into(),
+            ));
         }
         let c_text = CString::new(text)
             .map_err(|_| SherpaError::InvalidString("input text contains NUL byte".to_string()))?;
@@ -1031,7 +1069,8 @@ impl SherpaTtsEngine {
         };
 
         let start = Instant::now();
-        let audio_ptr = unsafe { (self.api.generate)(self.handle, c_text.as_ptr(), speaker_id, speed) };
+        let audio_ptr =
+            unsafe { (self.api.generate)(self.handle, c_text.as_ptr(), speaker_id, speed) };
         let synthesis_ms = start.elapsed().as_millis() as u64;
         if audio_ptr.is_null() {
             return Err(SherpaError::SynthesisFailed(
@@ -1109,21 +1148,47 @@ mod tests {
     #[test]
     fn c_abi_struct_layout_matches_sherpa_onnx_v2_0_header() {
         // Verify non-zero alignment & exact ordering of key v2.0.1 C-ABI fields.
-        assert!(size_of::<SherpaOnnxOfflineTtsVitsModelConfig>() >= 5 * size_of::<*const c_char>() + 12);
-        assert!(offset_of!(SherpaOnnxOfflineTtsModelConfig, num_threads) > offset_of!(SherpaOnnxOfflineTtsModelConfig, vits));
-        assert!(offset_of!(SherpaOnnxOfflineTtsModelConfig, matcha) > offset_of!(SherpaOnnxOfflineTtsModelConfig, provider));
-        assert!(offset_of!(SherpaOnnxOfflineTtsModelConfig, kokoro) > offset_of!(SherpaOnnxOfflineTtsModelConfig, matcha));
-        assert!(offset_of!(SherpaOnnxOfflineTtsModelConfig, supertonic) > offset_of!(SherpaOnnxOfflineTtsModelConfig, pocket));
-        assert!(offset_of!(SherpaOnnxOfflineTtsConfig, rule_fsts) > offset_of!(SherpaOnnxOfflineTtsConfig, model));
-        assert!(offset_of!(SherpaOnnxOfflineTtsConfig, silence_scale) > offset_of!(SherpaOnnxOfflineTtsConfig, rule_fars));
-        assert_eq!(align_of::<SherpaOnnxGeneratedAudio>(), align_of::<*const c_float>());
+        assert!(
+            size_of::<SherpaOnnxOfflineTtsVitsModelConfig>() >= 5 * size_of::<*const c_char>() + 12
+        );
+        assert!(
+            offset_of!(SherpaOnnxOfflineTtsModelConfig, num_threads)
+                > offset_of!(SherpaOnnxOfflineTtsModelConfig, vits)
+        );
+        assert!(
+            offset_of!(SherpaOnnxOfflineTtsModelConfig, matcha)
+                > offset_of!(SherpaOnnxOfflineTtsModelConfig, provider)
+        );
+        assert!(
+            offset_of!(SherpaOnnxOfflineTtsModelConfig, kokoro)
+                > offset_of!(SherpaOnnxOfflineTtsModelConfig, matcha)
+        );
+        assert!(
+            offset_of!(SherpaOnnxOfflineTtsModelConfig, supertonic)
+                > offset_of!(SherpaOnnxOfflineTtsModelConfig, pocket)
+        );
+        assert!(
+            offset_of!(SherpaOnnxOfflineTtsConfig, rule_fsts)
+                > offset_of!(SherpaOnnxOfflineTtsConfig, model)
+        );
+        assert!(
+            offset_of!(SherpaOnnxOfflineTtsConfig, silence_scale)
+                > offset_of!(SherpaOnnxOfflineTtsConfig, rule_fars)
+        );
+        assert_eq!(
+            align_of::<SherpaOnnxGeneratedAudio>(),
+            align_of::<*const c_float>()
+        );
     }
 
     #[test]
     fn probe_reports_honest_missing_library_and_missing_model_diagnostics() {
         let missing_lib = [std::env::temp_dir().join("meapet_nonexistent_sherpa.dll")];
         let status_no_model = probe_sherpa(&missing_lib, None);
-        assert!(matches!(status_no_model, SherpaStatus::MissingLibrary { .. }));
+        assert!(matches!(
+            status_no_model,
+            SherpaStatus::MissingLibrary { .. }
+        ));
 
         let missing_dir = std::env::temp_dir().join("meapet_nonexistent_onnx_model_dir");
         let status_missing_model = probe_sherpa(&missing_lib, Some(&missing_dir));

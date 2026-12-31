@@ -34,7 +34,12 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         ["check-cli", file] => {
-            println!("{}", serde_json::to_string_pretty(&meapet_addons::check_cli(std::path::Path::new(file))?)?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&meapet_addons::check_cli(std::path::Path::new(
+                    file
+                ))?)?
+            );
             return Ok(());
         }
         ["onnx"] | ["onnx", _] => {

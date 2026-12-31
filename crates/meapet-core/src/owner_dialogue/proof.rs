@@ -1,6 +1,7 @@
 //! Only live_strata uses a real text model. It still has no real account,
 //! credentials, user profile, desktop, audio, MCP or external task service.
 use super::*;
+use crate::test_onebot as mock;
 use axum::{
     body::Body,
     response::{IntoResponse, Response},
@@ -10,12 +11,9 @@ use axum::{
 use futures_util::StreamExt;
 use meapet_config::router::Billing;
 use meapet_protocol::{PanelCommand, PanelToPet, PetSnapshot, PetToPanel};
+use mock::{ack, call, invoke, synthetic_with, Peer};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
-#[allow(dead_code)]
-#[path = "../../tests/support/onebot.rs"]
-mod mock;
-use mock::{ack, call, invoke, synthetic_with, Peer};
 
 const TRIAL: &str = "你试试看能不能给咱的 QQ 发消息";
 const SELF: &str = "12345678";
@@ -63,10 +61,13 @@ impl MockCall {
             }]
         });
         self.respond
-            .send((
-                [("content-type", "text/event-stream")],
-                format!("data: {head}\n\ndata: {tail}\n\ndata: [DONE]\n\n"),
-            ).into_response())
+            .send(
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {head}\n\ndata: {tail}\n\ndata: [DONE]\n\n"),
+                )
+                    .into_response(),
+            )
             .unwrap();
     }
 
@@ -89,10 +90,13 @@ impl MockCall {
             Ok::<_, std::io::Error>(format!("data: {body}\n\ndata: [DONE]\n\n"))
         });
         self.respond
-            .send((
-                [("content-type", "text/event-stream")],
-                Body::from_stream(begin.chain(end)),
-            ).into_response())
+            .send(
+                (
+                    [("content-type", "text/event-stream")],
+                    Body::from_stream(begin.chain(end)),
+                )
+                    .into_response(),
+            )
             .unwrap();
         tx
     }
@@ -208,7 +212,12 @@ impl ChatLab {
         )
     }
 
-    async fn panel(&self, text: &str, verified: bool, route: Option<Choice>) -> Result<String, String> {
+    async fn panel(
+        &self,
+        text: &str,
+        verified: bool,
+        route: Option<Choice>,
+    ) -> Result<String, String> {
         let mut req = PanelToPet::new(
             7,
             PanelCommand::SubmitChat {
@@ -296,9 +305,7 @@ impl ChatLab {
                     break Terminal::Cancelled;
                 }
                 RuntimeEvent::TurnFailed {
-                    turn_id,
-                    category,
-                    ..
+                    turn_id, category, ..
                 } if turn_id == id => {
                     break Terminal::Failed(category);
                 }
@@ -463,8 +470,8 @@ async fn live_strata_in_memory_and_onebot_loopback() {
     );
     {
         let trace = rt.owner_dialogue.trace.lock().unwrap();
-        assert_eq!(trace.iter().filter(|t|t.0=="select").count(),2);
-        let trace=trace.iter().filter(|t|t.0!="select").collect::<Vec<_>>();
+        assert_eq!(trace.iter().filter(|t| t.0 == "select").count(), 2);
+        let trace = trace.iter().filter(|t| t.0 != "select").collect::<Vec<_>>();
         assert_eq!(trace.len(), 3);
         assert_eq!(trace[0].0, "owner");
         assert_eq!(trace[1].0, "outgoing");
@@ -525,7 +532,7 @@ async fn live_strata_in_memory_and_onebot_loopback() {
         assert!(trace.iter().all(|t| !t.2.contains(SELF)
             && !t.2.contains(exact)
             && !t.2.contains("irrelevant private detail")));
-        let trace=trace.iter().filter(|t|t.0!="select").collect::<Vec<_>>();
+        let trace = trace.iter().filter(|t| t.0 != "select").collect::<Vec<_>>();
         assert_eq!(trace.len(), 8);
         assert_eq!(trace[0].3.trim(), q["output"]);
         assert_eq!(trace[2].3.trim(), reply["output"]);
@@ -562,7 +569,17 @@ async fn live_strata_in_memory_and_onebot_loopback() {
     let ((ok, _, check), text) = tokio::join!(invoke(&rt, true, button), receive);
     assert!(ok);
     assert_eq!(check["test_status"], "accepted");
-    assert_eq!(rt.owner_dialogue.trace.lock().unwrap().last().unwrap().3.trim(), text);
+    assert_eq!(
+        rt.owner_dialogue
+            .trace
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .3
+            .trim(),
+        text
+    );
     println!("native_test_button model_body={text:?} simulated_actions=1");
     quiet(&mut bot).await;
     for goal in [
@@ -581,7 +598,16 @@ async fn live_strata_in_memory_and_onebot_loopback() {
         assert!(!prompt.contains("小实验") && !prompt.contains(SELF) && !prompt.contains(TRIAL));
     }
     println!("speech_calls=12 simulated_actions=4 real_qq=0");
-    assert_eq!(rt.owner_dialogue.trace.lock().unwrap().iter().filter(|t|t.0!="select").count(), 12);
+    assert_eq!(
+        rt.owner_dialogue
+            .trace
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|t| t.0 != "select")
+            .count(),
+        12
+    );
     rt.shutdown().await;
 }
 
@@ -604,7 +630,11 @@ fn a_question_about_success_is_not_a_claim_of_success() {
     ] {
         assert!(!Fact::Unknown.accepts(s), "{s}");
     }
-    for question in ["如果收到了，告诉我一声就好。", "要是你看到了，方便的话回我一下。", "收到了就和我说声吧。"] {
+    for question in [
+        "如果收到了，告诉我一声就好。",
+        "要是你看到了，方便的话回我一下。",
+        "收到了就和我说声吧。",
+    ] {
         assert!(Goal::Trial.accepts(question), "{question}");
     }
     assert!(!Goal::Trial.accepts("你已经收到了这条消息。"));
@@ -622,7 +652,14 @@ fn a_question_about_success_is_not_a_claim_of_success() {
 
 #[test]
 fn task_notices_are_scoped_to_the_actual_receipt() {
-    for fact in [Fact::NoJob, Fact::NoNotice, Fact::Revoked, Fact::Rejected, Fact::Cancelled, Fact::JobLost] {
+    for fact in [
+        Fact::NoJob,
+        Fact::NoNotice,
+        Fact::Revoked,
+        Fact::Rejected,
+        Fact::Cancelled,
+        Fact::JobLost,
+    ] {
         assert!(!fact.accepts("到时候我会通知你。"));
         assert!(!fact.accepts("任务做完后会提醒你。"));
         assert!(!fact.accepts("任务已经完成了。"));
@@ -665,7 +702,11 @@ async fn impossible_or_unsafe_model_output_cannot_act_or_hide_receipt() {
         feedback.answer("没有发送。");
 
         let outcome = lab.wait_turn(&id, CHAT_LIMIT).await;
-        assert!(matches!(outcome.terminal, Terminal::Finished), "{:?}", outcome.terminal);
+        assert!(
+            matches!(outcome.terminal, Terminal::Finished),
+            "{:?}",
+            outcome.terminal
+        );
         assert!(outcome.statuses.is_empty());
     }
     quiet(&mut bot).await;
@@ -739,7 +780,12 @@ async fn impossible_or_unsafe_model_output_cannot_act_or_hide_receipt() {
                 "{status}: {:?}",
                 outcome.terminal
             );
-            assert_eq!(outcome.statuses.len(), 1, "{status}: {:?}", outcome.statuses);
+            assert_eq!(
+                outcome.statuses.len(),
+                1,
+                "{status}: {:?}",
+                outcome.statuses
+            );
             let receipt_line = &outcome.statuses[0].1;
             assert!(!receipt_line.contains("已读"), "{receipt_line}");
             if status == "accepted" {
@@ -761,7 +807,9 @@ async fn impossible_or_unsafe_model_output_cannot_act_or_hide_receipt() {
     {
         let id = lab.panel(TRIAL, false, None).await.unwrap();
         let call = lab.next_call().await;
-        assert!(!call.has("onebot_private") && !call.has("onebot_status") && !call.has("tools_status"));
+        assert!(
+            !call.has("onebot_private") && !call.has("onebot_status") && !call.has("tools_status")
+        );
         call.choose("onebot_private", json!({"mode": "trial"}));
         let outcome = lab.wait_turn(&id, CHAT_LIMIT).await;
         assert!(matches!(

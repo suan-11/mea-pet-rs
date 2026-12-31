@@ -212,7 +212,12 @@ fn usage(window: usize) -> usize {
 
 // Do not ask Ollama to allocate the fallback window when no size was reported.
 pub(super) fn bound_request(m: &Model, request: &mut CanonicalChatRequest) {
-    if m.ollama() && (m.manual_context() || m.catalog_info.as_ref().is_some_and(|i| i.context_window.is_some())) {
+    if m.ollama()
+        && (m.manual_context()
+            || m.catalog_info
+                .as_ref()
+                .is_some_and(|i| i.context_window.is_some()))
+    {
         request.extra.insert(
             "options".into(),
             json!({
@@ -382,7 +387,14 @@ impl AppRuntime {
             .compaction
             .begin(false, stop.child_token())
             .map_err(|e| (ErrorCategory::Connection, e))?;
-        let result=summarize(selected,&history[covered..cut],note,cap,job.stop.clone()).await;
+        let result = summarize(
+            selected,
+            &history[covered..cut],
+            note,
+            cap,
+            job.stop.clone(),
+        )
+        .await;
         let mut revised = None;
         let result = result.and_then(|note| {
             let messages = with_note(input, cut, &note);
@@ -410,21 +422,43 @@ impl AppRuntime {
     /// A load or a session change can cancel this job without touching history.
     /// Explicit native tool selection within the current chat. The existing
     /// local-only compactor owns its separate context and single-flight guard.
-    pub(super) async fn compact_for_chat(&self, mut cfg:ConfigV2, choice:Choice, cancel:CancellationToken) -> Value {
-        if !cfg.memory.enabled || cfg.memory.retrieval.recent_turns<2 { return json!({"status":"too_short"}); }
-        restrict_pool(&mut cfg);
-        if !choice.model.is_empty() && !cfg.model_router.models.iter().any(|m|m.id==choice.model){
-            return json!({"status":"no_model"})
+    pub(super) async fn compact_for_chat(
+        &self,
+        mut cfg: ConfigV2,
+        choice: Choice,
+        cancel: CancellationToken,
+    ) -> Value {
+        if !cfg.memory.enabled || cfg.memory.retrieval.recent_turns < 2 {
+            return json!({"status":"too_short"});
         }
-        cfg.model_router.default_choice=choice.clone();
-        let Ok(job)=self.routes.lock().unwrap().compaction.begin(false,cancel.child_token()) else {return json!({"status":"busy"})};
-        let result=tokio::select! {
+        restrict_pool(&mut cfg);
+        if !choice.model.is_empty() && !cfg.model_router.models.iter().any(|m| m.id == choice.model)
+        {
+            return json!({"status":"no_model"});
+        }
+        cfg.model_router.default_choice = choice.clone();
+        let Ok(job) = self
+            .routes
+            .lock()
+            .unwrap()
+            .compaction
+            .begin(false, cancel.child_token())
+        else {
+            return json!({"status":"busy"});
+        };
+        let result = tokio::select! {
             biased;
             _=job.stop.cancelled()=>Err(STOPPED),
             v=self.manual_context(cfg,choice,&job)=>v,
         };
-        let short=matches!(result,Ok(None));
-        let ok=self.routes.lock().unwrap().compaction.finish(&job,result).is_ok();
+        let short = matches!(result, Ok(None));
+        let ok = self
+            .routes
+            .lock()
+            .unwrap()
+            .compaction
+            .finish(&job, result)
+            .is_ok();
         json!({"status":if !ok{"failed"}else if short{"too_short"}else{"compacted"},"history_preserved":true})
     }
 

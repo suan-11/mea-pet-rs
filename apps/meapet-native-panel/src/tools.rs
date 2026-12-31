@@ -86,10 +86,7 @@ impl Page for Screen {
         } else {
             "管理技能".into()
         };
-        ui.toolbar(
-            &[],
-            &[("manage", &manage), ("refresh", "刷新")],
-        );
+        ui.toolbar(&[], &[("manage", &manage), ("refresh", "刷新")]);
         if self.pending && self.rows.is_empty() {
             ui.progress("正在读取本机工具…");
             return;
@@ -110,17 +107,29 @@ impl Page for Screen {
             );
         }
         if self.query.is_empty() || "模型连接器 外部工具".contains(&self.query) {
-            let summary=match (self.connectors["selectable"].as_u64(), self.connectors["installed"].as_u64()) {
-                (Some(n),Some(all)) if n<=all=>format!("可选 {n} / 已接入 {all}"),
-                _=>"状态未读取".to_owned(),
+            let summary = match (
+                self.connectors["selectable"].as_u64(),
+                self.connectors["installed"].as_u64(),
+            ) {
+                (Some(n), Some(all)) if n <= all => format!("可选 {n} / 已接入 {all}"),
+                _ => "状态未读取".to_owned(),
             };
-            ui.entry("模型连接器","让外部助手参与任务。可选数量按聊天开关统计，未检查登录。",&summary,&[("plugins","管理")]);
+            ui.entry(
+                "模型连接器",
+                "让外部助手参与任务。可选数量按聊天开关统计，未检查登录。",
+                &summary,
+                &[("plugins", "管理")],
+            );
         }
-        if let Some(detail) = self.qq["detail"].as_str().filter(|_| self.query.is_empty()
-            || "qq 消息 通知 onebot 私聊 群聊".contains(&self.query)) {
+        if let Some(detail) = self.qq["detail"].as_str().filter(|_| {
+            self.query.is_empty() || "qq 消息 通知 onebot 私聊 群聊".contains(&self.query)
+        }) {
             let enabled = self.qq["ready"] == true;
-            let (state, action) = if enabled {("可委托", ("chat","去聊天"))}
-                else {("不可用", ("qq_settings","消息接入"))};
+            let (state, action) = if enabled {
+                ("可委托", ("chat", "去聊天"))
+            } else {
+                ("不可用", ("qq_settings", "消息接入"))
+            };
             ui.entry("QQ 消息", detail, state, &[action]);
         }
         if !self.query.is_empty() || self.rows.iter().any(|s| s["builtin"] != true) {
@@ -208,8 +217,8 @@ impl Page for Screen {
                         (data["items"].as_array(), data["worker_present"].as_bool())
                     {
                         self.rows.clone_from(items);
-                        self.qq=data["onebot_chat"].clone();
-                        self.connectors=data["connectors"].clone();
+                        self.qq = data["onebot_chat"].clone();
+                        self.connectors = data["connectors"].clone();
                         self.worker = worker;
                         self.running = !data["current"].is_null();
                         self.drafts = data["drafts"].as_array().map_or(0, Vec::len);
@@ -302,16 +311,22 @@ mod tests {
     }
 
     #[test]
-    fn connector_summary_never_lists_individual_templates_or_assumes_login(){
-        let (mut s,mut cx)=(Screen::default(),Ctx::default());
-        s.on(&Event::Open("open_tools".into()),&mut cx);
+    fn connector_summary_never_lists_individual_templates_or_assumes_login() {
+        let (mut s, mut cx) = (Screen::default(), Ctx::default());
+        s.on(&Event::Open("open_tools".into()), &mut cx);
         s.on(&Event::Reply("list_1".into(),Ok(json!({"items":[],"worker_present":true,
             "connectors":{"installed":3,"selectable":1},"harness_templates":[{"id":"demo","label":"不应默认展开"}]}))),&mut cx);
-        let mut ui=Ui::default();s.render(&mut ui);
+        let mut ui = Ui::default();
+        s.render(&mut ui);
         assert_eq!(ui.rows.iter().filter(|n|matches!(n,Node::Entry(title,_,count,_) if title=="模型连接器" && count=="可选 1 / 已接入 3")).count(),1);
-        assert!(!ui.rows.iter().any(|n|matches!(n,Node::Entry(title,_,_,_) if title=="不应默认展开")));
-        s.on(&Event::Action("plugins".into()),&mut cx);
-        assert!(matches!(cx.effects.last(),Some(Effect::Go(page,arg)) if page=="plugins"&&arg=="from_tools"));
+        assert!(!ui
+            .rows
+            .iter()
+            .any(|n| matches!(n,Node::Entry(title,_,_,_) if title=="不应默认展开")));
+        s.on(&Event::Action("plugins".into()), &mut cx);
+        assert!(
+            matches!(cx.effects.last(),Some(Effect::Go(page,arg)) if page=="plugins"&&arg=="from_tools")
+        );
     }
 
     #[test]

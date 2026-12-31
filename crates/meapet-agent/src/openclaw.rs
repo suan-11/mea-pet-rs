@@ -87,8 +87,8 @@ impl OpenClawDeviceIdentity {
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        let meta = fs::metadata(path)
-            .map_err(|_| "OpenClaw identity file cannot be read".to_string())?;
+        let meta =
+            fs::metadata(path).map_err(|_| "OpenClaw identity file cannot be read".to_string())?;
         if meta.len() == 0 || meta.len() > MAX_IDENTITY_BYTES {
             return Err("OpenClaw identity file has an invalid size".to_string());
         }
@@ -242,8 +242,22 @@ impl std::fmt::Debug for OpenClawConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OpenClawConfig")
             .field("base_url", &self.base_url)
-            .field("auth_token", &if self.auth_token.is_empty() { "" } else { "***" })
-            .field("session_key", &if self.session_key.is_empty() { "" } else { "***" })
+            .field(
+                "auth_token",
+                &if self.auth_token.is_empty() {
+                    ""
+                } else {
+                    "***"
+                },
+            )
+            .field(
+                "session_key",
+                &if self.session_key.is_empty() {
+                    ""
+                } else {
+                    "***"
+                },
+            )
             .field("session_id", &self.session_id)
             .field("identity_path", &self.identity_path)
             .field("client_version", &self.client_version)
@@ -475,7 +489,10 @@ fn map_gateway_error(error: Option<&Value>) -> (ErrorCategory, String, String, b
             true,
         );
     }
-    if matches!(code.as_str(), "RATE_LIMITED" | "RATE_LIMIT" | "TOO_MANY_REQUESTS") {
+    if matches!(
+        code.as_str(),
+        "RATE_LIMITED" | "RATE_LIMIT" | "TOO_MANY_REQUESTS"
+    ) {
         return (
             ErrorCategory::RateLimit,
             code,
@@ -484,7 +501,10 @@ fn map_gateway_error(error: Option<&Value>) -> (ErrorCategory, String, String, b
             false,
         );
     }
-    if matches!(code.as_str(), "UNAVAILABLE" | "SERVICE_UNAVAILABLE" | "STARTING") {
+    if matches!(
+        code.as_str(),
+        "UNAVAILABLE" | "SERVICE_UNAVAILABLE" | "STARTING"
+    ) {
         return (
             ErrorCategory::BackendUnavailable,
             code,
@@ -606,7 +626,8 @@ impl OpenClawConn {
             }
             None => connect_async(cfg.base_url.trim()).await,
         };
-        let (ws, _) = connect_res.map_err(|_| (false, "无法连接 OpenClaw Gateway。".to_string()))?;
+        let (ws, _) =
+            connect_res.map_err(|_| (false, "无法连接 OpenClaw Gateway。".to_string()))?;
         let (mut ws_tx, mut ws_rx) = ws.split();
 
         let timeout = Duration::from_secs(cfg.timeout_seconds.clamp(3, 15));
@@ -761,16 +782,13 @@ impl OpenClawConn {
                 false,
             ));
         }
-        self.ws_tx
-            .send(Message::Text(raw))
-            .await
-            .map_err(|_| {
-                (
-                    ErrorCategory::Connection,
-                    "OpenClaw Gateway 连接已断开。".to_string(),
-                    true,
-                )
-            })
+        self.ws_tx.send(Message::Text(raw)).await.map_err(|_| {
+            (
+                ErrorCategory::Connection,
+                "OpenClaw Gateway 连接已断开。".to_string(),
+                true,
+            )
+        })
     }
 
     async fn close(mut self) {

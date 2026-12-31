@@ -226,16 +226,19 @@ impl Match {
         self.phase == Phase::Matching
     }
     pub(super) fn reply_id(&self) -> &str {
-        if matches!(self.phase, Phase::Matching|Phase::QqSending) {
+        if matches!(self.phase, Phase::Matching | Phase::QqSending) {
             &self.reply_wait
-        } else { "" }
+        } else {
+            ""
+        }
     }
-    pub(super) fn receiving(&self, id:&str) -> Option<String> {
-        (id == self.reply_id() && !id.is_empty() && !self.cancelling).then(||self.text.clone())
+    pub(super) fn receiving(&self, id: &str) -> Option<String> {
+        (id == self.reply_id() && !id.is_empty() && !self.cancelling).then(|| self.text.clone())
     }
     pub fn needs_review(&self) -> bool {
         self.phase == Phase::Review
     }
+    #[allow(dead_code)]
     pub(super) fn has_qq_follow_up(&self) -> bool {
         self.qq_next.is_some()
     }
@@ -245,11 +248,12 @@ impl Match {
     pub(super) fn qq_sending(&self) -> bool {
         self.phase == Phase::QqSending
     }
+    #[allow(dead_code)]
     pub(super) fn may_add_notification(&self) -> bool {
-        self.phase==Phase::Running && !self.cancelling && self.parked.is_none()
+        self.phase == Phase::Running && !self.cancelling && self.parked.is_none()
     }
-    pub(super) fn is_original(&self,text:&str) -> bool {
-        text.trim()==self.text
+    pub(super) fn is_original(&self, text: &str) -> bool {
+        text.trim() == self.text
     }
 
     fn request(&mut self, cx: &mut Ctx, data: Value) {
@@ -258,33 +262,42 @@ impl Match {
         cx.skill(&tag, data);
         self.pending = Some(tag);
     }
+    #[allow(dead_code)]
     pub fn start(&mut self, cx: &mut Ctx, text: &str, route: Value) {
         if self.may_add_notification() && !self.is_original(text) {
-            let mut previous=std::mem::take(self);
-            previous.pending=None; // late status replies are ignored by serial
-            self.serial=previous.serial;
-            self.qq_watch=previous.qq_watch;
-            self.qq_next=previous.qq_next.take();
-            self.parked=Some(Box::new(previous));
+            let mut previous = std::mem::take(self);
+            previous.pending = None; // late status replies are ignored by serial
+            self.serial = previous.serial;
+            self.qq_watch = previous.qq_watch;
+            self.qq_next = previous.qq_next.take();
+            self.parked = Some(Box::new(previous));
         } else if self.busy() {
             return;
         }
         self.text = text.into();
         self.route = route;
         self.phase = Phase::Matching;
-        self.reply_wait=format!("owner:{}:{}",std::process::id(),meapet_protocol::unix_nanos_now());
+        self.reply_wait = format!(
+            "owner:{}:{}",
+            std::process::id(),
+            meapet_protocol::unix_nanos_now()
+        );
         let mut data = json!({"action":"match_chat","text":text,"route":self.route,"reply_wait":self.reply_wait});
-        if self.parked.is_some() {data["qq_only"]=Value::Bool(true);}
-        if let Some(next) = self.qq_next.take() { data["qq_next"] = json!(next); }
+        if self.parked.is_some() {
+            data["qq_only"] = Value::Bool(true);
+        }
+        if let Some(next) = self.qq_next.take() {
+            data["qq_next"] = json!(next);
+        }
         self.request(cx, data);
         cx.redraw();
     }
 
     fn clear(&mut self, cx: &mut Ctx) {
-        if let Some(mut previous)=self.parked.take() {
-            previous.serial=self.serial;
-            previous.qq_watch=self.qq_watch;
-            *self=*previous;
+        if let Some(mut previous) = self.parked.take() {
+            previous.serial = self.serial;
+            previous.qq_watch = self.qq_watch;
+            *self = *previous;
             cx.redraw();
             return;
         }
@@ -312,7 +325,9 @@ impl Match {
         }
     }
     fn answer(&mut self, cx: &mut Ctx, label: String, output: String, failed: bool) -> Outcome {
-        if failed { self.return_input(cx); }
+        if failed {
+            self.return_input(cx);
+        }
         let question = std::mem::take(&mut self.text);
         self.clear(cx);
         Outcome::Answer {
@@ -389,7 +404,7 @@ impl Match {
             }
             ui.actions(&[(APPROVE, "发送并执行"), (CANCEL, "取消")]);
         } else {
-            for (i,item) in self.choices.iter().enumerate() {
+            for (i, item) in self.choices.iter().enumerate() {
                 ui.muted(&format!("{}. {}", i + 1, label(item)));
             }
             ui.button(CANCEL, "取消");
@@ -444,14 +459,17 @@ impl Match {
         if self.cancelling {
             return true;
         }
-        if matches!(self.phase, Phase::Matching|Phase::QqSending) && !self.reply_wait.is_empty() {
-            cx.skill("mcp:release",json!({"action":"onebot_stop_reply","reply_wait":self.reply_wait}));
+        if matches!(self.phase, Phase::Matching | Phase::QqSending) && !self.reply_wait.is_empty() {
+            cx.skill(
+                "mcp:release",
+                json!({"action":"onebot_stop_reply","reply_wait":self.reply_wait}),
+            );
         }
         match self.phase {
             Phase::QqSending => {
                 // A submitted packet cannot be recalled. Keep listening for
                 // the actual outcome and stop only the model response.
-                self.cancelling=true;
+                self.cancelling = true;
                 cx.status("正在停止模型回复。若消息已提交，仍会显示发送结果。");
             }
             Phase::Preparing | Phase::Confirming => self.cancelling = true,
@@ -496,12 +514,18 @@ impl Match {
                 // sealed the target, payload and connection. No second UI action,
                 // replay of the message, or editable arguments are needed.
                 if self.phase != Phase::Matching
-                    || !["target","body","seal"].iter().all(|key|v[*key].as_str().is_some_and(|s|!s.trim().is_empty()))
-                    || !matches!(v["mode"].as_str(),Some("notify"|"send"|"remember")) {
+                    || !["target", "body", "seal"]
+                        .iter()
+                        .all(|key| v[*key].as_str().is_some_and(|s| !s.trim().is_empty()))
+                    || !matches!(v["mode"].as_str(), Some("notify" | "send" | "remember"))
+                {
                     return self.keep(cx, "收件人或内容不完整，未发送。");
                 }
                 if !self.is_original(&cx.get("composer")) {
-                    cx.skill("mcp:release", json!({"action":"onebot_cancel","seal":v["seal"]}));
+                    cx.skill(
+                        "mcp:release",
+                        json!({"action":"onebot_cancel","seal":v["seal"]}),
+                    );
                     return self.keep(cx, "输入已更改，原来的 QQ 请求没有发送。");
                 }
                 self.phase = Phase::QqSending;
@@ -654,8 +678,14 @@ impl Match {
         let v = match res {
             Ok(v) => v,
             Err(e) => match self.phase {
-                Phase::QqSending => return self.answer(cx, String::new(),
-                    "没有收到委托结果，操作状态未知。请先核实，未重试。".into(),true),
+                Phase::QqSending => {
+                    return self.answer(
+                        cx,
+                        String::new(),
+                        "没有收到委托结果，操作状态未知。请先核实，未重试。".into(),
+                        true,
+                    )
+                }
                 Phase::Running if e.contains("任务已过期") => {
                     return self.keep(cx, "任务状态已过期，请先向服务核实结果，避免重复发送。");
                 }
@@ -677,7 +707,7 @@ impl Match {
         };
         match self.phase {
             Phase::Matching => self.matched(cx, v),
-            Phase::QqSending if v["kind"]=="local" => self.matched(cx,v),
+            Phase::QqSending if v["kind"] == "local" => self.matched(cx, v),
             Phase::QqSending => self.keep(cx, "没有收到完整状态，未重试。"),
             Phase::Preparing => self.prepared(cx, v),
             Phase::Confirming => {
@@ -728,7 +758,9 @@ impl Match {
                 cx.bottom();
                 cx.redraw();
             }
-            Event::Edited(k) | Event::Action(k) if k.starts_with("mcp:arg:") && self.phase == Phase::Review => {
+            Event::Edited(k) | Event::Action(k)
+                if k.starts_with("mcp:arg:") && self.phase == Phase::Review =>
+            {
                 self.update_question(cx);
             }
             Event::Action(k) if k == APPROVE && self.phase == Phase::Review => self.approve(cx),
@@ -832,52 +864,52 @@ mod tests {
     fn spoken_mcp_choices_and_corrections_stay_on_the_same_request() {
         let mut m = Match::default();
         let mut cx = Ctx::default();
-        cx.set("composer","帮我查杭州天气");
-        let mut item=weather("b");
-        item["arguments"]=json!({});
-        offer(&mut m,&mut cx,vec![weather("a"),item]);
-        assert_eq!(cx.get("composer"),"");
+        cx.set("composer", "帮我查杭州天气");
+        let mut item = weather("b");
+        item["arguments"] = json!({});
+        offer(&mut m, &mut cx, vec![weather("a"), item]);
+        assert_eq!(cx.get("composer"), "");
         assert!(m.follow_up.as_deref().unwrap().contains("哪一个"));
-        for text in ["用第二个吧","就查苏州","刚才说错了，换成南京"] {
-            cx.set("composer",text);
+        for text in ["用第二个吧", "就查苏州", "刚才说错了，换成南京"] {
+            cx.set("composer", text);
             m.spoken_reply(&mut cx);
-            assert!(cx.effects.iter().all(|e|matches!(e,Effect::End)));
-            if text=="用第二个吧" {
-                assert_eq!(m.follow_up.as_deref(),Some("想查哪个城市？"));
+            assert!(cx.effects.iter().all(|e| matches!(e, Effect::End)));
+            if text == "用第二个吧" {
+                assert_eq!(m.follow_up.as_deref(), Some("想查哪个城市？"));
             }
         }
         assert!(m.follow_up.is_none());
-        cx.set("composer","发吧");
+        cx.set("composer", "发吧");
         m.spoken_reply(&mut cx);
         m.spoken_reply(&mut cx);
-        let (tag,req)=take(&mut cx,"mcp_prepare");
-        assert_eq!(req["service_id"],"b");
-        assert_eq!(req["arguments"],json!({"city":"南京"}));
-        let mut v=weather("b");
-        v["arguments"]=req["arguments"].clone();
-        v["seal"]=json!("immutable");
-        reply(&mut m,&mut cx,&tag,v);
-        let (_,send)=take(&mut cx,"mcp_confirm");
-        assert_eq!(send["seal"],"immutable");
+        let (tag, req) = take(&mut cx, "mcp_prepare");
+        assert_eq!(req["service_id"], "b");
+        assert_eq!(req["arguments"], json!({"city":"南京"}));
+        let mut v = weather("b");
+        v["arguments"] = req["arguments"].clone();
+        v["seal"] = json!("immutable");
+        reply(&mut m, &mut cx, &tag, v);
+        let (_, send) = take(&mut cx, "mcp_confirm");
+        assert_eq!(send["seal"], "immutable");
     }
 
     #[test]
     fn natural_mcp_cancellation_restores_the_original_without_sending() {
-        let (mut m,mut cx)=(Match::default(),Ctx::default());
-        cx.set("composer","帮我查杭州天气");
-        offer(&mut m,&mut cx,vec![weather("a")]);
-        cx.set("composer","你是想让我点发送吗？");
+        let (mut m, mut cx) = (Match::default(), Ctx::default());
+        cx.set("composer", "帮我查杭州天气");
+        offer(&mut m, &mut cx, vec![weather("a")]);
+        cx.set("composer", "你是想让我点发送吗？");
         m.spoken_reply(&mut cx);
         assert!(m.needs_review());
-        m.hidden=true;
-        cx.set("composer","发吧");
+        m.hidden = true;
+        cx.set("composer", "发吧");
         m.spoken_reply(&mut cx);
         assert!(m.needs_review());
-        m.hidden=false;
-        cx.set("composer","算了");
+        m.hidden = false;
+        cx.set("composer", "算了");
         m.spoken_reply(&mut cx);
         assert!(!m.busy());
-        assert_eq!(cx.get("composer"),"帮我查杭州天气");
+        assert_eq!(cx.get("composer"), "帮我查杭州天气");
         assert!(cx.effects.is_empty());
     }
 
@@ -967,24 +999,52 @@ mod tests {
         let mut m = Match::default();
         let mut cx = Ctx::default();
         let tag = submit(&mut m, &mut cx);
-        reply(&mut m,&mut cx,&tag,json!({"job_id":"existing","state":"running"}));
-        let (old_status,_) = take(&mut cx,"mcp_status");
-        let note="这个任务做完发 QQ 给我";
+        reply(
+            &mut m,
+            &mut cx,
+            &tag,
+            json!({"job_id":"existing","state":"running"}),
+        );
+        let (old_status, _) = take(&mut cx, "mcp_status");
+        let note = "这个任务做完发 QQ 给我";
         cx.set("composer", note);
-        m.start(&mut cx,note,Value::Null);
-        let (tag,req)=take(&mut cx,"match_chat");
-        assert_eq!(req["qq_only"],true);
-        reply(&mut m,&mut cx,&old_status,json!({"job_id":"existing","state":"running"}));
-        reply(&mut m,&mut cx,&tag,json!({"kind":"onebot_review","target":"QQ 私聊 · 12345678","body":"通知","mode":"notify","seal":"add-notice"}));
+        m.start(&mut cx, note, Value::Null);
+        let (tag, req) = take(&mut cx, "match_chat");
+        assert_eq!(req["qq_only"], true);
+        reply(
+            &mut m,
+            &mut cx,
+            &old_status,
+            json!({"job_id":"existing","state":"running"}),
+        );
+        reply(
+            &mut m,
+            &mut cx,
+            &tag,
+            json!({"kind":"onebot_review","target":"QQ 私聊 · 12345678","body":"通知","mode":"notify","seal":"add-notice"}),
+        );
         assert!(m.qq_sending() && !m.needs_review());
-        let (tag,req)=take(&mut cx,"onebot_confirm");
-        assert_eq!(req["seal"],"add-notice");
-        assert!(matches!(reply(&mut m,&mut cx,&tag,json!({"kind":"local","output":"已登记","watch":true})),Outcome::Answer{..}));
+        let (tag, req) = take(&mut cx, "onebot_confirm");
+        assert_eq!(req["seal"], "add-notice");
+        assert!(matches!(
+            reply(
+                &mut m,
+                &mut cx,
+                &tag,
+                json!({"kind":"local","output":"已登记","watch":true})
+            ),
+            Outcome::Answer { .. }
+        ));
         assert!(m.qq_watch && m.may_add_notification());
-        m.on(&Event::Tick,&mut cx);
-        let (tag,req)=take(&mut cx,"mcp_status");
-        assert_eq!(req["job_id"],"existing");
-        let out=reply(&mut m,&mut cx,&tag,json!({"job_id":"existing","state":"completed","output":"晴"}));
+        m.on(&Event::Tick, &mut cx);
+        let (tag, req) = take(&mut cx, "mcp_status");
+        assert_eq!(req["job_id"], "existing");
+        let out = reply(
+            &mut m,
+            &mut cx,
+            &tag,
+            json!({"job_id":"existing","state":"completed","output":"晴"}),
+        );
         assert!(matches!(out,Outcome::Answer{output,..} if output=="晴"));
         assert!(!m.busy() && m.qq_watch);
     }

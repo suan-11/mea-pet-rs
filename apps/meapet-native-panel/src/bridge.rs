@@ -73,7 +73,7 @@ pub struct Bridge {
     rx: Receiver<Message>,
     fast: SyncSender<Job>,
     slow: SyncSender<Job>,
-    dialogue: OnceCell<Result<SyncSender<Job>,String>>,
+    dialogue: OnceCell<Result<SyncSender<Job>, String>>,
 }
 
 fn launch_endpoint(
@@ -120,7 +120,10 @@ impl Bridge {
 
     fn open(endpoint: &str, target: String, owned: bool) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
-        let tx = Events { tx, wake: Arc::default() };
+        let tx = Events {
+            tx,
+            wake: Arc::default(),
+        };
         let client = Arc::new(register(endpoint, Some(&tx))?);
         let stopped = Arc::new(AtomicBool::new(false));
         let fast = worker(client.clone(), tx.clone(), stopped.clone(), false)?;
@@ -150,10 +153,19 @@ impl Bridge {
         // A model may take a few seconds. Neither wait behind a memory job
         // nor hold up cancel, status and disable on the interactive pipe.
         let queue = if dialogue_turn(&cmd) {
-            match self.dialogue.get_or_init(||worker(self.client.clone(),self.tx.clone(),self.stopped.clone(),true)){
-                Ok(queue)=>queue,
-                Err(error)=>{
-                    let _=self.tx.send(Message::Reply(page.into(),tag.into(),Err(error.clone())));
+            match self.dialogue.get_or_init(|| {
+                worker(
+                    self.client.clone(),
+                    self.tx.clone(),
+                    self.stopped.clone(),
+                    true,
+                )
+            }) {
+                Ok(queue) => queue,
+                Err(error) => {
+                    let _ =
+                        self.tx
+                            .send(Message::Reply(page.into(), tag.into(), Err(error.clone())));
                     return;
                 }
             }
@@ -240,7 +252,7 @@ fn register(endpoint: &str, events: Option<&Events>) -> Result<IpcClient, String
     }
 }
 
-fn dialogue_turn(cmd:&PanelCommand)->bool{
+fn dialogue_turn(cmd: &PanelCommand) -> bool {
     matches!(cmd, PanelCommand::SkillTask{request} if matches!(request["action"].as_str(),Some("match_chat"|"onebot_confirm")))
 }
 
@@ -273,7 +285,9 @@ fn background(cmd: &PanelCommand) -> bool {
 
 fn timeout(cmd: &PanelCommand) -> Duration {
     Duration::from_secs(match cmd {
-        PanelCommand::TriggerConsolidationNow { .. } => 2*meapet_config::MODEL_REPLY_MAX_SECONDS+60,
+        PanelCommand::TriggerConsolidationNow { .. } => {
+            2 * meapet_config::MODEL_REPLY_MAX_SECONDS + 60
+        }
         PanelCommand::TestConnectivity { target }
             if matches!(target.as_str(), "tts" | "tts_audition") =>
         {
@@ -331,7 +345,8 @@ fn worker(
                         return Err(DISCONNECTED.into());
                     }
                     let limit = timeout(&job.cmd);
-                    let settings_save = job.page == "settings" && matches!(job.cmd, PanelCommand::SaveConfig { .. });
+                    let settings_save = job.page == "settings"
+                        && matches!(job.cmd, PanelCommand::SaveConfig { .. });
                     // A timeout can occur after dispatch. Never replay a mutation.
                     let reply = client
                         .send_command_and_wait_reply(job.cmd, limit)
@@ -389,15 +404,25 @@ fn safe_error(detail: String) -> String {
 // V4 validation messages can contain URLs, variables or local paths. Convert
 // known failures to fixed identifiers before the generic redactor drops them.
 fn decode_settings_save(reply: PetToPanel) -> Result<Value, String> {
-    if let PetToPanel::JsonResponse { ok: true, detail, .. } = &reply {
-        if matches!(detail.as_str(), "onebot_listening" | "onebot_busy" | "onebot_interface" | "onebot_not_listening") {
+    if let PetToPanel::JsonResponse {
+        ok: true, detail, ..
+    } = &reply
+    {
+        if matches!(
+            detail.as_str(),
+            "onebot_listening" | "onebot_busy" | "onebot_interface" | "onebot_not_listening"
+        ) {
             let notice = detail.clone();
             let config = decode(reply)?;
             return Ok(json!({"saved_settings":config, "reverse_status":notice}));
         }
     }
-    if let PetToPanel::JsonResponse { ok: false, detail, .. }
-        | PetToPanel::CommandAck { ok: false, detail, .. } = &reply
+    if let PetToPanel::JsonResponse {
+        ok: false, detail, ..
+    }
+    | PetToPanel::CommandAck {
+        ok: false, detail, ..
+    } = &reply
     {
         if let Some(keys) = crate::settings::save_error::classify(detail) {
             return Err(keys);
@@ -427,9 +452,16 @@ mod tests {
     #[test]
     fn wake_coalesces_messages_without_dropping_or_reordering_them() {
         let (tx, rx) = mpsc::channel();
-        let out = Events { tx, wake: Arc::default() };
+        let out = Events {
+            tx,
+            wake: Arc::default(),
+        };
         let (signal, signals) = mpsc::channel();
-        assert!(out.wake.post.set(Box::new(move || signal.send(()).is_ok())).is_ok());
+        assert!(out
+            .wake
+            .post
+            .set(Box::new(move || signal.send(()).is_ok()))
+            .is_ok());
         for i in 0..257 {
             out.send(Message::Show(i.to_string())).unwrap();
         }
@@ -445,13 +477,15 @@ mod tests {
 
     #[test]
     fn model_reply_wait_has_no_earlier_ipc_deadline_and_cancel_stays_fast() {
-        for action in ["match_chat","onebot_confirm","onebot_stop_reply"] {
-            let cmd=PanelCommand::SkillTask{request:json!({"action":action})};
-            if action=="onebot_stop_reply" {
+        for action in ["match_chat", "onebot_confirm", "onebot_stop_reply"] {
+            let cmd = PanelCommand::SkillTask {
+                request: json!({"action":action}),
+            };
+            if action == "onebot_stop_reply" {
                 assert!(!background(&cmd) && !dialogue_turn(&cmd));
             } else {
                 assert!(dialogue_turn(&cmd));
-                assert!(timeout(&cmd).as_secs()>meapet_config::MODEL_REPLY_MAX_SECONDS);
+                assert!(timeout(&cmd).as_secs() > meapet_config::MODEL_REPLY_MAX_SECONDS);
             }
         }
     }
@@ -459,16 +493,34 @@ mod tests {
     #[test]
     fn onebot_save_decodes_paths_and_credentials_as_static_fields_only() {
         let failed = |detail: &str| PetToPanel::JsonResponse {
-            id: 1, ok: false, detail: detail.into(), payload: Value::Null,
+            id: 1,
+            ok: false,
+            detail: detail.into(),
+            payload: Value::Null,
         };
         let raw = "onebot.forward_ws.url 必须是合法的 ws:// 或 wss:// 地址。。onebot.reverse_ws.access_token 引用的环境变量 '${SYNTHETIC_PRIVATE}' 未设置。";
-        assert_eq!(decode_settings_save(failed(raw)).unwrap_err(),
-            "onebot.forward_ws.url\nonebot.reverse_ws.access_token");
-        assert_eq!(decode(failed(raw)).unwrap_err(), "操作未完成，请检查相关设置。");
-        assert_eq!(decode_settings_save(failed("failed to atomically replace config 'C:\\synthetic\\onebot.json': denied")).unwrap_err(),
-            "failed to atomically replace config");
-        assert_eq!(decode_settings_save(failed("onebot.hub.push_urls 包含非法的 http(s) 地址: https://private.test/?token=fake")).unwrap_err(),
-            "onebot.hub.push_urls");
+        assert_eq!(
+            decode_settings_save(failed(raw)).unwrap_err(),
+            "onebot.forward_ws.url\nonebot.reverse_ws.access_token"
+        );
+        assert_eq!(
+            decode(failed(raw)).unwrap_err(),
+            "操作未完成，请检查相关设置。"
+        );
+        assert_eq!(
+            decode_settings_save(failed(
+                "failed to atomically replace config 'C:\\synthetic\\onebot.json': denied"
+            ))
+            .unwrap_err(),
+            "failed to atomically replace config"
+        );
+        assert_eq!(
+            decode_settings_save(failed(
+                "onebot.hub.push_urls 包含非法的 http(s) 地址: https://private.test/?token=fake"
+            ))
+            .unwrap_err(),
+            "onebot.hub.push_urls"
+        );
     }
 
     #[test]
@@ -487,7 +539,7 @@ mod tests {
                 request: json!({"action":action,"enabled":enabled}),
             };
             assert_eq!(background(&cmd), expected, "{action} enabled={enabled}");
-            assert_eq!(dialogue_turn(&cmd),action=="match_chat");
+            assert_eq!(dialogue_turn(&cmd), action == "match_chat");
         }
     }
 
@@ -567,17 +619,35 @@ mod tests {
         assert!(
             matches!(next(), Message::Reply(page,tag,Ok(data)) if page=="chat" && tag=="quick" && data["value"]==42)
         );
-        bridge.request("chat","match",PanelCommand::SkillTask{request:json!({"action":"match_chat","text":"模拟输入"})});
+        bridge.request(
+            "chat",
+            "match",
+            PanelCommand::SkillTask {
+                request: json!({"action":"match_chat","text":"模拟输入"}),
+            },
+        );
         // Only the packaged panel can issue privileged commands. The privileged
         // command must return promptly but must not reach the host handler.
-        assert!(matches!(next(), Message::Reply(page,tag,Err(e)) if page=="chat" && tag=="match" && e=="此操作需要本机控制面板确认。"));
+        assert!(
+            matches!(next(), Message::Reply(page,tag,Err(e)) if page=="chat" && tag=="match" && e=="此操作需要本机控制面板确认。")
+        );
         // Exercise the same lane with a permitted request while the other
         // secondary connection is still waiting on the memory operation.
-        bridge.dialogue.get().unwrap().as_ref().unwrap().send(Job {
-            page: "chat".into(), tag:"independent".into(),
-            cmd: PanelCommand::GetTimeline { limit: Some(1) }
-        }).unwrap();
-        assert!(matches!(next(), Message::Reply(page,tag,Ok(data)) if page=="chat" && tag=="independent" && data["value"]==42));
+        bridge
+            .dialogue
+            .get()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .send(Job {
+                page: "chat".into(),
+                tag: "independent".into(),
+                cmd: PanelCommand::GetTimeline { limit: Some(1) },
+            })
+            .unwrap();
+        assert!(
+            matches!(next(), Message::Reply(page,tag,Ok(data)) if page=="chat" && tag=="independent" && data["value"]==42)
+        );
         resume.send(()).unwrap();
         assert!(matches!(next(), Message::Reply(page,tag,Ok(_)) if page=="memory" && tag=="long"));
         host.shutdown();

@@ -39,24 +39,26 @@ impl LocalWorkflowServer {
         prompt: &str,
         allow_load: bool,
     ) -> Result<String, String> {
-        self.propose_with_budget(model,prompt,allow_load,Duration::from_secs(60)).await
+        self.propose_with_budget(model, prompt, allow_load, Duration::from_secs(60))
+            .await
     }
 
     pub async fn propose_with_budget(
         self,
-        model:&str,
-        prompt:&str,
-        allow_load:bool,
-        budget:Duration,
-    ) -> Result<String,String> {
+        model: &str,
+        prompt: &str,
+        allow_load: bool,
+        budget: Duration,
+    ) -> Result<String, String> {
         self.validate_model(model)?;
         let protocol = match self {
             Self::Ollama => DirectProtocol::OllamaChat,
             Self::Strata => DirectProtocol::OpenaiChat,
         };
-        let mut config = DirectClientConfig::new(protocol, &format!("http://{}", self.endpoint()), "")
-            .map_err(|_| "本机模型配置错误")?;
-        config.timeout_seconds=budget.as_secs().clamp(1,86400);
+        let mut config =
+            DirectClientConfig::new(protocol, &format!("http://{}", self.endpoint()), "")
+                .map_err(|_| "本机模型配置错误")?;
+        config.timeout_seconds = budget.as_secs().clamp(1, 86400);
         self.generate(&config, model, prompt, allow_load).await
     }
 
@@ -180,13 +182,17 @@ pub(super) async fn bounded(
     request: reqwest::RequestBuilder,
     limit: usize,
 ) -> Result<Value, String> {
-    bounded_json(request, limit).await.map_err(|error| match error {
-        MetadataError::Http(code) => format!("本地模型返回 HTTP {code}，未重试"),
-        MetadataError::TooLarge => "本地响应超过限制".into(),
-        MetadataError::Format => "本地响应不是 JSON".into(),
-        MetadataError::Incomplete => "回执不完整，未重试".into(),
-        MetadataError::Timeout | MetadataError::Transport(_) => super::DirectClient::METADATA_OFFLINE.into(),
-    })
+    bounded_json(request, limit)
+        .await
+        .map_err(|error| match error {
+            MetadataError::Http(code) => format!("本地模型返回 HTTP {code}，未重试"),
+            MetadataError::TooLarge => "本地响应超过限制".into(),
+            MetadataError::Format => "本地响应不是 JSON".into(),
+            MetadataError::Incomplete => "回执不完整，未重试".into(),
+            MetadataError::Timeout | MetadataError::Transport(_) => {
+                super::DirectClient::METADATA_OFFLINE.into()
+            }
+        })
 }
 
 pub(super) enum MetadataError {
@@ -226,7 +232,9 @@ fn transport_error(e: reqwest::Error) -> MetadataError {
             if io.kind() == std::io::ErrorKind::ConnectionRefused {
                 return MetadataError::Transport("refused");
             }
-            if io.kind() == std::io::ErrorKind::UnexpectedEof && io.to_string() == "tls handshake eof" {
+            if io.kind() == std::io::ErrorKind::UnexpectedEof
+                && io.to_string() == "tls handshake eof"
+            {
                 return MetadataError::Transport("tls");
             }
             // hyper-rustls wraps Tokio's io::Error inside a second io::Error.
@@ -257,7 +265,11 @@ pub(super) async fn bounded_json(
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| {
-        if e.is_timeout() { MetadataError::Timeout } else { MetadataError::Incomplete }
+        if e.is_timeout() {
+            MetadataError::Timeout
+        } else {
+            MetadataError::Incomplete
+        }
     })? {
         if bytes.len() + chunk.len() > limit {
             return Err(MetadataError::TooLarge);

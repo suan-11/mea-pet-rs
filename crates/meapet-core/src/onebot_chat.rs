@@ -1,8 +1,8 @@
 //! Only the authenticated owner conversation may offer outbound OneBot calls.
 //! The owner's selected chat model chooses a private registered tool. The
 //! host alone binds the authenticated submission and single-use transport seal.
-mod plugin;
 mod native;
+mod plugin;
 pub(super) use native::Bridge;
 mod dialogue;
 mod intent;
@@ -83,7 +83,7 @@ enum Pending {
 pub(super) struct State {
     pending: Option<(String, Instant, Pending)>,
     next_choice: Option<Choice>,
-    native_follow: Option<(String,String)>,
+    native_follow: Option<(String, String)>,
     // Only an explicit owner designation, including the answer to “你的哪个 QQ”.
     // Never derive it from a test address, chat history, bot or a group.
     owner: Option<i64>,
@@ -120,15 +120,14 @@ impl State {
         }
         self.pending.take().map(|p| p.2)
     }
-    fn post(&mut self, id:String, text: String) {
+    fn post(&mut self, id: String, text: String) {
         if self.closed {
             return;
         }
         if self.events.len() >= 24 {
             self.events.pop_front();
         }
-        self.events
-            .push_back(json!({"id":id,"text":text}));
+        self.events.push_back(json!({"id":id,"text":text}));
     }
 }
 
@@ -192,8 +191,10 @@ fn who(to: &Target) -> String {
 // The ordinary / unprivileged conversation path has no action receipt.
 // Reuse exactly the same envelope check without granting tool access.
 pub(super) fn direct_request(text: &str) -> bool {
-    matches!(intent::parse(text),
-        Some(Intent::Message { .. } | Intent::Personal(_) | Intent::Notify { .. }))
+    matches!(
+        intent::parse(text),
+        Some(Intent::Message { .. } | Intent::Personal(_) | Intent::Notify { .. })
+    )
 }
 
 impl AppRuntime {
@@ -293,7 +294,6 @@ impl AppRuntime {
             "private":ready && allow.private,"groups":ready && allow.groups,
             "notification":ready && allow.private,"id":"builtin.onebot","category":"platform_bridge",
             "tools":if cfg.onebot.enabled {plugin::TOOLS.iter().map(|v|v.0).collect::<Vec<_>>()} else {vec![]}})
-
     }
 
     // Attachments belong to vision chat. A mention of QQ or an unfinished
@@ -303,7 +303,9 @@ impl AppRuntime {
     }
 
     pub fn floating_qq_request(&self, text: &str) -> bool {
-        if !self.config_snapshot().onebot.enabled { return false; }
+        if !self.config_snapshot().onebot.enabled {
+            return false;
+        }
         if intent::parse(text).is_some() || text.to_ascii_lowercase().contains("qq") {
             return true;
         }
@@ -497,7 +499,11 @@ impl AppRuntime {
         if choices.len() == 1 {
             return self.choose_qq_job(choices.remove(0), owner, revoke);
         }
-        self.question(Question::Which { choices, owner, revoke })
+        self.question(Question::Which {
+            choices,
+            owner,
+            revoke,
+        })
     }
     fn qq_new_job(&self, task: String, owner: Option<i64>) -> Value {
         let (title, body) = task.split_once('\n').unwrap_or((&task, ""));
@@ -550,13 +556,24 @@ impl AppRuntime {
                 if let [(_, job)] = matched.as_slice() {
                     return self.choose_qq_job((*job).clone(), owner, revoke);
                 }
-                self.question(Question::Which { choices, owner, revoke })
+                self.question(Question::Which {
+                    choices,
+                    owner,
+                    revoke,
+                })
             }
-            _=>blocked(EXPIRED),
+            _ => blocked(EXPIRED),
         }
     }
 
-    fn execute_selected(&self,req:&Value,parsed:Option<Intent>,follow:Option<Question>,mode:&str,start:&str)->Option<Value>{
+    fn execute_selected(
+        &self,
+        req: &Value,
+        parsed: Option<Intent>,
+        follow: Option<Question>,
+        mode: &str,
+        start: &str,
+    ) -> Option<Value> {
         let text = req["text"].as_str()?.trim();
         if let Some(Intent::Status | Intent::TrialStatus) = parsed {
             let ability = self.qq_ability();
@@ -574,10 +591,14 @@ impl AppRuntime {
                 return Some(v);
             }
             return Some(if ability["ready"] == true {
-                let mut value=report(Fact::Connected, "QQ 已连接。");
+                let mut value = report(Fact::Connected, "QQ 已连接。");
                 if !intent::withdrawal(text) {
-                    let key=self.onebot_chat.lock().unwrap().save(Pending::Need(Question::TrialContext));
-                    value["qq_next"]=json!(format!("topic.{key}"));
+                    let key = self
+                        .onebot_chat
+                        .lock()
+                        .unwrap()
+                        .save(Pending::Need(Question::TrialContext));
+                    value["qq_next"] = json!(format!("topic.{key}"));
                 }
                 value
             } else {
@@ -701,7 +722,7 @@ impl AppRuntime {
     ) {
         let mut turn = Turn::default();
         turn.choice = choice.clone();
-        let notice_id=format!("owner:notice:{}",generate_hex_id(12));
+        let notice_id = format!("owner:notice:{}", generate_hex_id(12));
         self.owner_dialogue.register_wait(&mut turn, &notice_id);
         turn.without_material("已委托提醒的任务到达终态");
         let terminal = match end {
@@ -769,7 +790,10 @@ impl AppRuntime {
         let mut state = self.onebot_chat.lock().unwrap();
         state.sending = state.sending.saturating_sub(1);
         if !state.closed {
-            state.post(notice_id,v["output"].as_str().unwrap_or_default().to_owned());
+            state.post(
+                notice_id,
+                v["output"].as_str().unwrap_or_default().to_owned(),
+            );
         }
     }
 
@@ -821,15 +845,26 @@ impl AppRuntime {
                 }
                 let code = service.send_confirmed_text(&pin, &to, &body).await;
                 {
-                    let mut state=self.onebot_chat.lock().unwrap();
-                    if code=="rejected" && state.recent.as_ref().is_some_and(|(_,last)| *last==digest) {
+                    let mut state = self.onebot_chat.lock().unwrap();
+                    if code == "rejected"
+                        && state
+                            .recent
+                            .as_ref()
+                            .is_some_and(|(_, last)| *last == digest)
+                    {
                         // Only an explicit new owner request can try again. A
                         // missing receipt is never evidence that a retry is safe.
-                        state.recent=None;
+                        state.recent = None;
                     }
-                    if remember && matches!(code,"accepted"|"rejected") && !state.closed
-                        && state.owner.is_none() && self.config_snapshot().onebot.enabled {
-                        if let Target::Private{user_id}=to {state.owner=Some(user_id);}
+                    if remember
+                        && matches!(code, "accepted" | "rejected")
+                        && !state.closed
+                        && state.owner.is_none()
+                        && self.config_snapshot().onebot.enabled
+                    {
+                        if let Target::Private { user_id } = to {
+                            state.owner = Some(user_id);
+                        }
                     }
                 }
                 let mut out = if code == "accepted" {
@@ -889,10 +924,9 @@ impl AppRuntime {
                 }
                 Some(json!({"kind":"stopping"}))
             }
-            "match_chat" => {
-                self.select_bridge(req).await.or_else(|| (req["qq_only"]==true).then(||
-                    blocked("已有服务任务正在处理，已保留这条输入。")))
-            }
+            "match_chat" => self.select_bridge(req).await.or_else(|| {
+                (req["qq_only"] == true).then(|| blocked("已有服务任务正在处理，已保留这条输入。"))
+            }),
             "onebot_confirm" | "onebot_cancel" => {
                 let seal = req["seal"].as_str().unwrap_or_default();
                 if req.as_object()?.len() != 2 || seal.is_empty() {

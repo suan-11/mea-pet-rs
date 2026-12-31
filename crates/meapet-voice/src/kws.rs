@@ -43,10 +43,18 @@ pub struct KwsModelFiles {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum KwsDoctorStatus {
     Disabled,
-    MissingLibrary { searched_paths: Vec<String> },
-    MissingModel { model_dir: String },
-    MissingKeywordsFile { model_dir: String },
-    LoadFailed { reason: String },
+    MissingLibrary {
+        searched_paths: Vec<String>,
+    },
+    MissingModel {
+        model_dir: String,
+    },
+    MissingKeywordsFile {
+        model_dir: String,
+    },
+    LoadFailed {
+        reason: String,
+    },
     Ready {
         variant: String,
         is_int8: bool,
@@ -124,7 +132,8 @@ pub fn find_kws_model_files(model_dir: &Path) -> Option<KwsModelFiles> {
 
     // The upstream WenetSpeech mobile pack quantizes the encoder and joiner
     // but ships only an FP32 decoder. Match the exact epoch/chunk variant.
-    let shared_decoders: BTreeMap<_,_> = groups.iter()
+    let shared_decoders: BTreeMap<_, _> = groups
+        .iter()
         .filter(|((_, int8), _)| !int8)
         .filter_map(|((variant, _), slot)| Some((variant.clone(), slot.decoder.clone()?)))
         .collect();
@@ -149,7 +158,11 @@ pub fn find_kws_model_files(model_dir: &Path) -> Option<KwsModelFiles> {
         .collect();
 
     // Deterministically prefer int8 first, then lexicographically stable variant name.
-    complete.sort_by(|a, b| b.is_int8.cmp(&a.is_int8).then_with(|| a.variant.cmp(&b.variant)));
+    complete.sort_by(|a, b| {
+        b.is_int8
+            .cmp(&a.is_int8)
+            .then_with(|| a.variant.cmp(&b.variant))
+    });
     complete.into_iter().next()
 }
 
@@ -266,9 +279,8 @@ struct SherpaOnnxKeywordSpotter {
     _opaque: [u8; 0],
 }
 
-type CreateKwsFn = unsafe extern "C" fn(
-    *const SherpaOnnxKeywordSpotterConfig,
-) -> *const SherpaOnnxKeywordSpotter;
+type CreateKwsFn =
+    unsafe extern "C" fn(*const SherpaOnnxKeywordSpotterConfig) -> *const SherpaOnnxKeywordSpotter;
 type DestroyKwsFn = unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter);
 type CreateKwsStreamFn =
     unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter) -> *const SherpaOnnxOnlineStream;
@@ -380,7 +392,10 @@ impl SherpaKwsDetector {
         let destroy_spotter = kws_sym!("SherpaOnnxDestroyKeywordSpotter", DestroyKwsFn);
         let create_stream = kws_sym!("SherpaOnnxCreateKeywordStream", CreateKwsStreamFn);
         let destroy_stream = kws_sym!("SherpaOnnxDestroyOnlineStream", DestroyOnlineStreamFn);
-        let accept_waveform = kws_sym!("SherpaOnnxOnlineStreamAcceptWaveform", OnlineAcceptWaveformFn);
+        let accept_waveform = kws_sym!(
+            "SherpaOnnxOnlineStreamAcceptWaveform",
+            OnlineAcceptWaveformFn
+        );
         let is_ready = kws_sym!("SherpaOnnxIsKeywordStreamReady", IsKwsReadyFn);
         let decode_stream = kws_sym!("SherpaOnnxDecodeKeywordStream", DecodeKwsStreamFn);
         let reset_stream = kws_sym!("SherpaOnnxResetKeywordStream", ResetKwsStreamFn);
@@ -604,7 +619,8 @@ impl LiveKwsListener {
                         )
                     }
                     other => {
-                        let _ = ready_tx.send(Err(format!("KWS 不支持的麦克风采样格式: {other:?}")));
+                        let _ =
+                            ready_tx.send(Err(format!("KWS 不支持的麦克风采样格式: {other:?}")));
                         return;
                     }
                 };
@@ -694,7 +710,12 @@ mod tests {
     fn mobile_pack_accepts_only_a_matching_fp32_decoder() {
         let dir = std::env::temp_dir().join(format!("mea-mobile-kws-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
-        for name in ["tokens.txt","encoder-epoch-12.int8.onnx","joiner-epoch-12.int8.onnx","decoder-epoch-11.onnx"] {
+        for name in [
+            "tokens.txt",
+            "encoder-epoch-12.int8.onnx",
+            "joiner-epoch-12.int8.onnx",
+            "decoder-epoch-11.onnx",
+        ] {
             std::fs::write(dir.join(name), []).unwrap();
         }
         assert!(find_kws_model_files(&dir).is_none());
@@ -733,9 +754,7 @@ mod tests {
         // Feed 0.5s silence + 0.5s sine wave -> must decode cleanly and return 0 false triggers
         let silence = vec![0.0f32; 8000];
         assert!(detector.feed_samples(&silence).is_empty());
-        let tone: Vec<f32> = (0..8000)
-            .map(|i| ((i as f32) * 0.1).sin() * 0.25)
-            .collect();
+        let tone: Vec<f32> = (0..8000).map(|i| ((i as f32) * 0.1).sin() * 0.25).collect();
         let _ = detector.feed_samples(&tone);
         detector.reset();
 

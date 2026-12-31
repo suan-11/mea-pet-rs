@@ -282,7 +282,11 @@ mod tests {
         cfg.sleep_consolidation.model_override.api_key = "sk-plain-secret-12345".into();
         cfg.embedding.api_key = "$EMBED_API_KEY".into();
         let red = cfg.redacted();
-        assert!(!red.sleep_consolidation.model_override.api_key.contains("plain-secret"));
+        assert!(!red
+            .sleep_consolidation
+            .model_override
+            .api_key
+            .contains("plain-secret"));
         assert_eq!(red.embedding.api_key, "$EMBED_API_KEY");
     }
 }

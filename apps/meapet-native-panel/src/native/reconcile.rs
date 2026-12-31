@@ -420,8 +420,10 @@ impl Window {
                 })
                 .and_then(|c| {
                     if (c.item.kind == item.kind
-                        || matches!((&c.item.kind, &item.kind),
-                            (Kind::Select(_, true), Kind::Select(_, true))))
+                        || matches!(
+                            (&c.item.kind, &item.kind),
+                            (Kind::Select(_, true), Kind::Select(_, true))
+                        ))
                         && c.item.scroll == item.scroll
                         && bubble::selectable(&c.item) == bubble::selectable(&item)
                     {
@@ -493,7 +495,9 @@ impl Window {
                         let sel = SendMessageW(win, CB_GETEDITSEL, 0, 0);
                         SendMessageW(win, CB_RESETCONTENT, 0, 0);
                         Some(sel)
-                    } else { None };
+                    } else {
+                        None
+                    };
                     if fresh || refill {
                         for (_, title) in entries {
                             SendMessageW(win, CB_ADDSTRING, 0, w(title).as_ptr() as isize);

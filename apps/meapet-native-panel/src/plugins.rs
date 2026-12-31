@@ -296,17 +296,23 @@ impl Screen {
                     self.plugin_list.clear();
                 }
                 if action.starts_with("bridge_") {
-                    self.tell("未能应用开关，请在消息接入设置里检查已开启的通道。",true);
-                    self.expanded="@onebot".into();
-                }else{self.tell(safe_error(action, message), true);}
+                    self.tell("未能应用开关，请在消息接入设置里检查已开启的通道。", true);
+                    self.expanded = "@onebot".into();
+                } else {
+                    self.tell(safe_error(action, message), true);
+                }
                 return;
             }
         };
-        if data["onebot_chat"].is_object(){self.bridge=data["onebot_chat"].clone();}
-        if matches!(action,"bridge_enable"|"bridge_disable"){
-            if self.bridge["enabled"].as_bool()!=Some(action=="bridge_enable"){
-                self.tell("开关没有生效，请刷新后检查消息接入。",true);
-            } else {self.expanded="@onebot".into();}
+        if data["onebot_chat"].is_object() {
+            self.bridge = data["onebot_chat"].clone();
+        }
+        if matches!(action, "bridge_enable" | "bridge_disable") {
+            if self.bridge["enabled"].as_bool() != Some(action == "bridge_enable") {
+                self.tell("开关没有生效，请刷新后检查消息接入。", true);
+            } else {
+                self.expanded = "@onebot".into();
+            }
             return;
         }
         if action == "set_chat_tool_enabled" {
@@ -382,9 +388,7 @@ impl Screen {
                 "approve_cli" => "连接器已启用。",
                 "remove" => "已卸载插件及其回滚副本。",
                 "rollback" => "已回滚到上一版本。",
-                "update" | "online" | "apply_update" if updated_cli => {
-                    "连接器已更新。"
-                }
+                "update" | "online" | "apply_update" if updated_cli => "连接器已更新。",
                 "update" | "online" | "apply_update" => "插件已更新。",
                 "install" => "插件已安装。",
                 "disable" => "插件已停用。",
@@ -393,8 +397,8 @@ impl Screen {
             };
             self.tell(msg, false);
         }
-        if let Some(item)=self.plugin(&self.expanded) {
-            self.category=category(item).to_owned();
+        if let Some(item) = self.plugin(&self.expanded) {
+            self.category = category(item).to_owned();
             cx.focus(&format!("open_{}", self.expanded));
         }
     }
@@ -412,11 +416,7 @@ impl Screen {
             .and_then(|h| h["label"].as_str())
             .unwrap_or(id);
         let open = self.expanded == id;
-        let action = if open {
-            "收起"
-        } else {
-            "管理"
-        };
+        let action = if open { "收起" } else { "管理" };
         let detail = match text(&p["kind"]) {
             "cli" if !enabled => "启用后，Mea 可以在聊天中使用。",
             "cli" => "可在聊天中调用。",
@@ -466,8 +466,13 @@ impl Screen {
             let digest = text(&p["sha256"]);
             if p["cli"].is_object() && digest_ok(digest) {
                 let show = self.parameters_for == id;
-                ui.button(&format!("params_{id}"), if show {"收起参数"} else {"启动参数"});
-                if show {show_rules(ui, &p["cli"], digest);}
+                ui.button(
+                    &format!("params_{id}"),
+                    if show { "收起参数" } else { "启动参数" },
+                );
+                if show {
+                    show_rules(ui, &p["cli"], digest);
+                }
             } else {
                 ui.warn("连接器未通过校验，请重新安装。");
             }
@@ -537,11 +542,18 @@ impl Screen {
             };
             let inspect = format!("inspect_{id}");
             let add = format!("template_{id}");
-            let mut actions = vec![(inspect.as_str(), if info.is_none() {"检查入口"} else {"重新检查"})];
+            let mut actions = vec![(
+                inspect.as_str(),
+                if info.is_none() {
+                    "检查入口"
+                } else {
+                    "重新检查"
+                },
+            )];
             if digest_ok(text(&h["sha256"])) || info.is_some() {
-                actions.insert(0,(add.as_str(),"添加并启用"));
+                actions.insert(0, (add.as_str(), "添加并启用"));
             }
-            ui.entry(text(&h["label"]),detail,state,&actions);
+            ui.entry(text(&h["label"]), detail, state, &actions);
         }
         if !any {
             ui.muted("没有其他待接入的模板。");
@@ -555,29 +567,48 @@ impl Screen {
         match key {
             "mcp" | "permissions" => cx.go(key, ""),
             "pet" => cx.go("settings", "pet"),
-            "back_tools"=>cx.go("tools",""),
-            "plugin_search"=>self.query=cx.get("plugin_query").trim().to_lowercase(),
-            "plugin_clear"=>{self.query.clear();cx.reset("plugin_query");}
-            "show_templates"=>self.templates_open=!self.templates_open,
-            "bridge_preset"=>cx.go("settings","messages_preset"),
-            "bridge_settings"=>cx.go("settings","messages"),
-            "bridge_details"=>self.expanded=if self.expanded=="@onebot"{String::new()}else{"@onebot".into()},
-            "bridge_switch" if self.bridge["enabled"].is_boolean()=>{
-                let op=if self.bridge["enabled"]==true {"bridge_disable"}else{"bridge_enable"};
-                self.start(op,"builtin.onebot","",cx);
+            "back_tools" => cx.go("tools", ""),
+            "plugin_search" => self.query = cx.get("plugin_query").trim().to_lowercase(),
+            "plugin_clear" => {
+                self.query.clear();
+                cx.reset("plugin_query");
             }
-            _ if key.starts_with("category_")=>{
-                let id=key.trim_start_matches("category_");
-                if !CATEGORIES.iter().any(|(name,_)|*name==id){return;}
-                self.category=if self.category==id{String::new()}else{id.to_owned()};
+            "show_templates" => self.templates_open = !self.templates_open,
+            "bridge_preset" => cx.go("settings", "messages_preset"),
+            "bridge_settings" => cx.go("settings", "messages"),
+            "bridge_details" => {
+                self.expanded = if self.expanded == "@onebot" {
+                    String::new()
+                } else {
+                    "@onebot".into()
+                }
+            }
+            "bridge_switch" if self.bridge["enabled"].is_boolean() => {
+                let op = if self.bridge["enabled"] == true {
+                    "bridge_disable"
+                } else {
+                    "bridge_enable"
+                };
+                self.start(op, "builtin.onebot", "", cx);
+            }
+            _ if key.starts_with("category_") => {
+                let id = key.trim_start_matches("category_");
+                if !CATEGORIES.iter().any(|(name, _)| *name == id) {
+                    return;
+                }
+                self.category = if self.category == id {
+                    String::new()
+                } else {
+                    id.to_owned()
+                };
                 self.expanded.clear();
-                self.templates_open=false;
+                self.templates_open = false;
                 self.parameters_for.clear();
-                self.online=false;
+                self.online = false;
             }
             "all" | "connectors" | "platform_bridge" | "appearance" => {
                 self.category.clear();
-                self.templates_open=false;
+                self.templates_open = false;
                 let next = match key {
                     "connectors" => Filter::Connectors,
                     "platform_bridge" => Filter::Bridges,
@@ -593,12 +624,9 @@ impl Screen {
                 self.online = false;
                 self.parameters_for.clear();
             }
-            _ if self.pending.is_some() || self.file.is_some() => return,
+            _ if self.pending.is_some() || self.file.is_some() => (),
             _ if !self.inventory_tag.is_empty()
-                && (key.starts_with("inspect_") || key.starts_with("template_")) =>
-            {
-                return
-            }
+                && (key.starts_with("inspect_") || key.starts_with("template_")) => {}
             "refresh" => self.refresh(cx),
             "install" => cx.pick_file("install"),
             "check" => self.start("check", "", "", cx),
@@ -641,13 +669,25 @@ impl Screen {
                     return;
                 }
                 if op == "template" {
-                    if let Some(t)=self.templates.iter().find(|t|t["id"]==id && self.candidate(t)) {
-                        let digest=text(&t["sha256"]);
-                        let sha=if digest_ok(digest) {digest} else {
-                            self.inspected.get(id).filter(|i|i["template"]["id"]==id)
-                                .map(|i|text(&i["template"]["sha256"])).unwrap_or("")
-                        }.to_owned();
-                        if digest_ok(&sha){self.start("install_cli_template",id,&sha,cx);}
+                    if let Some(t) = self
+                        .templates
+                        .iter()
+                        .find(|t| t["id"] == id && self.candidate(t))
+                    {
+                        let digest = text(&t["sha256"]);
+                        let sha = if digest_ok(digest) {
+                            digest
+                        } else {
+                            self.inspected
+                                .get(id)
+                                .filter(|i| i["template"]["id"] == id)
+                                .map(|i| text(&i["template"]["sha256"]))
+                                .unwrap_or("")
+                        }
+                        .to_owned();
+                        if digest_ok(&sha) {
+                            self.start("install_cli_template", id, &sha, cx);
+                        }
                     }
                     return;
                 }
@@ -656,9 +696,7 @@ impl Screen {
                 };
                 let digest = text(&p["sha256"]).to_owned();
                 match op {
-                    "params"
-                        if self.expanded == id && p["kind"] == "cli" =>
-                    {
+                    "params" if self.expanded == id && p["kind"] == "cli" => {
                         self.parameters_for = if self.parameters_for == id {
                             String::new()
                         } else {
@@ -675,11 +713,7 @@ impl Screen {
                     {
                         self.start("approve_cli", id, &digest, cx)
                     }
-                    "chat"
-                        if p["enabled"] == true
-                            && p["kind"] == "cli"
-                            && digest_ok(&digest) =>
-                    {
+                    "chat" if p["enabled"] == true && p["kind"] == "cli" && digest_ok(&digest) => {
                         let next = cx.checked(key);
                         let req = json!({
                             "action": "set_chat_tool_enabled",
@@ -736,91 +770,174 @@ pub(crate) const PLUGIN_FILTERS: &[(&str, &str)] = &[
     ("appearance", "形象"),
 ];
 
-const CATEGORIES:&[(&str,&str)]=&[
-    ("cli","模型连接器"),("platform_bridge","平台桥接器"),("appearance","形象"),
-    ("model","对话模型"),("voice","语音"),("interaction","互动"),("growth","养成"),("other","其他"),
+const CATEGORIES: &[(&str, &str)] = &[
+    ("cli", "模型连接器"),
+    ("platform_bridge", "平台桥接器"),
+    ("appearance", "形象"),
+    ("model", "对话模型"),
+    ("voice", "语音"),
+    ("interaction", "互动"),
+    ("growth", "养成"),
+    ("other", "其他"),
 ];
 
-fn category(p:&Value)->&'static str{
-    CATEGORIES.iter().find(|(id,_)|p["kind"]==*id).map_or("other",|v|v.0)
+fn category(p: &Value) -> &'static str {
+    CATEGORIES
+        .iter()
+        .find(|(id, _)| p["kind"] == *id)
+        .map_or("other", |v| v.0)
 }
 
-impl Screen{
-    fn search_matches(&self,id:&str,label:&str)->bool{
-        self.query.is_empty() || id.to_lowercase().contains(&self.query)
+impl Screen {
+    fn search_matches(&self, id: &str, label: &str) -> bool {
+        self.query.is_empty()
+            || id.to_lowercase().contains(&self.query)
             || label.to_lowercase().contains(&self.query)
     }
-    fn show_groups(&self,ui:&mut Ui) {
-        let mut any=false;
-        for &(id,title) in CATEGORIES{
-            if (self.filter==Filter::Connectors && id!="cli") ||
-                (self.filter==Filter::Bridges && id!="platform_bridge") ||
-                (self.filter==Filter::Appearance && id!="appearance"){continue;}
-            let category_hit=self.search_matches(id,title);
-            let mut members:Vec<_>=self.plugin_list.iter().filter(|p|{
-                if category(p)!=id {return false;}
-                let name=text(&p["id"]);
-                category_hit || self.search_matches(name,kind(p)) || self.templates.iter()
-                    .any(|h|h["id"]==name && self.search_matches(name,text(&h["label"])))
-            }).collect();
-            members.sort_by_key(|p|p["enabled"]!=true);
-            let built_in=id=="platform_bridge" && self.bridge.is_object()
-                && (category_hit || self.search_matches("OneBot","QQ 消息与任务通知"));
-            let n=members.len()+usize::from(built_in);
-            let enabled=members.iter().filter(|p|p["enabled"]==true).count()
-                +usize::from(built_in && self.bridge["enabled"]==true);
-            let proposed=if id=="cli"{self.templates.iter().filter(|t|self.candidate(t)).count()}else{0};
-            if n==0 && proposed==0 && !category_hit {continue;}
-            any=true;
-            let open=self.filter!=Filter::All || self.category==id || !self.query.is_empty()
-                || members.iter().any(|item|item["id"]==self.expanded.as_str());
-            let count=if self.query.is_empty(){format!("{enabled} 已启用 / {n} 已接入")}
-                else{format!("匹配 {n} 个")};
+    fn show_groups(&self, ui: &mut Ui) {
+        let mut any = false;
+        for &(id, title) in CATEGORIES {
+            if (self.filter == Filter::Connectors && id != "cli")
+                || (self.filter == Filter::Bridges && id != "platform_bridge")
+                || (self.filter == Filter::Appearance && id != "appearance")
+            {
+                continue;
+            }
+            let category_hit = self.search_matches(id, title);
+            let mut members: Vec<_> = self
+                .plugin_list
+                .iter()
+                .filter(|p| {
+                    if category(p) != id {
+                        return false;
+                    }
+                    let name = text(&p["id"]);
+                    category_hit
+                        || self.search_matches(name, kind(p))
+                        || self.templates.iter().any(|h| {
+                            h["id"] == name && self.search_matches(name, text(&h["label"]))
+                        })
+                })
+                .collect();
+            members.sort_by_key(|p| p["enabled"] != true);
+            let built_in = id == "platform_bridge"
+                && self.bridge.is_object()
+                && (category_hit || self.search_matches("OneBot", "QQ 消息与任务通知"));
+            let n = members.len() + usize::from(built_in);
+            let enabled = members.iter().filter(|p| p["enabled"] == true).count()
+                + usize::from(built_in && self.bridge["enabled"] == true);
+            let proposed = if id == "cli" {
+                self.templates.iter().filter(|t| self.candidate(t)).count()
+            } else {
+                0
+            };
+            if n == 0 && proposed == 0 && !category_hit {
+                continue;
+            }
+            any = true;
+            let open = self.filter != Filter::All
+                || self.category == id
+                || !self.query.is_empty()
+                || members
+                    .iter()
+                    .any(|item| item["id"] == self.expanded.as_str());
+            let count = if self.query.is_empty() {
+                format!("{enabled} 已启用 / {n} 已接入")
+            } else {
+                format!("匹配 {n} 个")
+            };
             if self.filter != Filter::All {
                 ui.muted(&count);
             } else {
-                let key=format!("category_{id}");
-                let tip=match id{
-                    "appearance"=>"管理桌宠外观",
-                    "other"=>"尚未分类的插件",
-                    _=>"",
+                let key = format!("category_{id}");
+                let tip = match id {
+                    "appearance" => "管理桌宠外观",
+                    "other" => "尚未分类的插件",
+                    _ => "",
                 };
-                let actions=[(key.as_str(),if open {"收起"}else{"展开"})];
-                ui.entry(title,tip,&count,if self.query.is_empty(){&actions}else{&[]});
+                let actions = [(key.as_str(), if open { "收起" } else { "展开" })];
+                ui.entry(
+                    title,
+                    tip,
+                    &count,
+                    if self.query.is_empty() { &actions } else { &[] },
+                );
             }
-            if !open {continue;}
+            if !open {
+                continue;
+            }
             if built_in {
-                let expanded=self.expanded=="@onebot";
-                let on=self.bridge["enabled"]==true;
-                let ready=self.bridge["ready"]==true;
-                ui.entry("OneBot v11","QQ 私聊、群消息和任务通知",
-                    if !on {"已停用"} else if ready {"聊天可用"}else{"已启用 · 未就绪"},
-                    &[("bridge_details",if expanded{"收起"}else{"管理"}),("bridge_switch",if on{"停用"}else{"启用"})]);
+                let expanded = self.expanded == "@onebot";
+                let on = self.bridge["enabled"] == true;
+                let ready = self.bridge["ready"] == true;
+                ui.entry(
+                    "OneBot v11",
+                    "QQ 私聊、群消息和任务通知",
+                    if !on {
+                        "已停用"
+                    } else if ready {
+                        "聊天可用"
+                    } else {
+                        "已启用 · 未就绪"
+                    },
+                    &[
+                        ("bridge_details", if expanded { "收起" } else { "管理" }),
+                        ("bridge_switch", if on { "停用" } else { "启用" }),
+                    ],
+                );
                 if expanded {
-                    if on {ui.text(text(&self.bridge["detail"]));}
-                    else {ui.muted("已保留连接设置。启用后按消息接入中的通道和范围工作。");}
+                    if on {
+                        ui.text(text(&self.bridge["detail"]));
+                    } else {
+                        ui.muted("已保留连接设置。启用后按消息接入中的通道和范围工作。");
+                    }
                     ui.actions(&[
                         ("bridge_preset", "一键配置本机 OneBot"),
                         ("bridge_settings", "消息接入设置"),
                     ]);
                 }
             }
-            for p in &members {self.render_plugin(ui,p);}
-            if n==0 {ui.muted(if id=="cli"{"还没有安装模型连接器。"}else{"此类别暂无插件。"});}
-            if id=="cli" {
-                ui.entry("待接入","只列出尚未安装的模板。",
-                    &format!("{proposed} 个"),&[("show_templates",if self.templates_open {"收起"}else{"查看模板"})]);
-                if self.templates_open || (!self.query.is_empty() && proposed>0) {self.render_templates(ui);}
+            for p in &members {
+                self.render_plugin(ui, p);
+            }
+            if n == 0 {
+                ui.muted(if id == "cli" {
+                    "还没有安装模型连接器。"
+                } else {
+                    "此类别暂无插件。"
+                });
+            }
+            if id == "cli" {
+                ui.entry(
+                    "待接入",
+                    "只列出尚未安装的模板。",
+                    &format!("{proposed} 个"),
+                    &[(
+                        "show_templates",
+                        if self.templates_open {
+                            "收起"
+                        } else {
+                            "查看模板"
+                        },
+                    )],
+                );
+                if self.templates_open || (!self.query.is_empty() && proposed > 0) {
+                    self.render_templates(ui);
+                }
             }
             ui.divider();
         }
-        if !any {ui.muted("没有找到匹配的插件。");}
+        if !any {
+            ui.muted("没有找到匹配的插件。");
+        }
     }
 
-    fn candidate(&self, h:&Value)->bool {
-        let id=text(&h["id"]);
-        !id.is_empty() && self.plugin(id).is_none() &&
-            (self.search_matches(id,text(&h["label"])) || self.search_matches("cli","模型连接器"))
+    fn candidate(&self, h: &Value) -> bool {
+        let id = text(&h["id"]);
+        !id.is_empty()
+            && self.plugin(id).is_none()
+            && (self.search_matches(id, text(&h["label"]))
+                || self.search_matches("cli", "模型连接器"))
     }
 }
 
@@ -850,7 +967,9 @@ impl Page for Screen {
             .into(),
         );
         ui.toolbar(PLUGIN_FILTERS, &primary);
-        if self.from_tools {ui.button("back_tools","返回工具");}
+        if self.from_tools {
+            ui.button("back_tools", "返回工具");
+        }
         if self.filter == Filter::Connectors {
             external_services(ui);
         }
@@ -873,8 +992,11 @@ impl Page for Screen {
                 }
             }
             if self.loaded {
-                ui.input("plugin_query","查找插件或类别",&self.query);
-                ui.toolbar(&[("plugin_search","查找"),("plugin_clear","清除")],&[("check","检查本地更新")]);
+                ui.input("plugin_query", "查找插件或类别", &self.query);
+                ui.toolbar(
+                    &[("plugin_search", "查找"), ("plugin_clear", "清除")],
+                    &[("check", "检查本地更新")],
+                );
                 self.show_groups(ui);
             }
         }
@@ -895,22 +1017,26 @@ impl Page for Screen {
     fn on(&mut self, event: &Event, cx: &mut Ctx) {
         match event {
             Event::Open(target) => {
-                self.from_tools=target=="from_tools";
+                self.from_tools = target == "from_tools";
                 self.parameters_for.clear();
                 self.filter = match target.as_str() {
                     "appearance" => Filter::Appearance,
-                    "connectors"|"from_tools" => Filter::Connectors,
+                    "connectors" | "from_tools" => Filter::Connectors,
                     "platform_bridge" => Filter::Bridges,
                     _ => Filter::All,
                 };
                 self.category.clear();
-                self.expanded=if self.filter==Filter::All && !target.is_empty() && target!="open_plugins" {
-                    target.clone()
-                }else{ String::new() };
-                self.templates_open=false;
+                self.expanded =
+                    if self.filter == Filter::All && !target.is_empty() && target != "open_plugins"
+                    {
+                        target.clone()
+                    } else {
+                        String::new()
+                    };
+                self.templates_open = false;
                 self.query.clear();
                 cx.reset("plugin_query");
-                self.online=false;
+                self.online = false;
                 self.refresh(cx);
             }
             Event::Action(key) => self.handle_action(key, cx),
@@ -1002,64 +1128,122 @@ mod tests {
     #[test]
     fn grouped_overview_filters_unknown_legacy_and_toggles_the_real_bridge() {
         use crate::ui::Node;
-        let render=|screen:&Screen|{let mut u=Ui::default();screen.render(&mut u);u};
-        let has=|ui:&Ui,name:&str|ui.rows.iter().any(|n|matches!(n,Node::Entry(t,_,_,_) if t==name));
-        let (mut screen,mut cx)=(Screen::default(),Ctx::default());
-        screen.on(&Event::Open("open_plugins".into()),&mut cx);
-        let c_tag=take_request(&mut cx).0;
-        let t=take_request(&mut cx).0; let p=take_request(&mut cx).0;
-        reply(&mut screen,&mut cx,c_tag,json!({"access":{}}));
-        reply(&mut screen,&mut cx,t,json!({"harness_templates":[{"id":"other-cli","label":"待接入样例"},{"id":"app","label":"已接入样例"}]}));
-        reply(&mut screen,&mut cx,p,json!({"plugins":[{"id":"app","kind":"cli","enabled":true},{"id":"old","kind":"legacy","enabled":false},{"id":"face","kind":"appearance"}],"onebot_chat":{"enabled":true,"ready":false,"detail":"等待本机连接"}}));
-        let u=render(&screen);
-        let check_tabs=|ui:&Ui,selected:&str|{
-            let Some(Node::Toolbar(left,_))=ui.rows.first() else {panic!("missing plugin tabs")};
-            assert_eq!(ui.active_filter.as_deref(),Some(selected));
-            assert_eq!(left.iter().map(|(id,name)|(id.as_str(),name.as_str())).collect::<Vec<_>>(),PLUGIN_FILTERS);
+        let render = |screen: &Screen| {
+            let mut u = Ui::default();
+            screen.render(&mut u);
+            u
         };
-        check_tabs(&u,"all");
-        for name in ["模型连接器","平台桥接器","其他","形象","互动"]{assert!(has(&u,name),"{name}");}
-        for name in ["已接入样例","待接入样例","old","face","OneBot v11"]{assert!(!has(&u,name),"{name}");}
-        assert!(u.rows.iter().any(|n|matches!(n,Node::Entry(t,_,v,_) if t=="平台桥接器" && v=="1 已启用 / 1 已接入")));
-        click(&mut screen,&mut cx,"category_platform_bridge");
-        assert_eq!(render(&screen).rows.iter().filter(|n|matches!(n,Node::Entry(t,_,_,_) if t=="OneBot v11")).count(),1);
-        click(&mut screen,&mut cx,"bridge_details");
-        click(&mut screen,&mut cx,"bridge_switch");
-        let (tag,c)=take_request(&mut cx);
-        assert!(matches!(c,PanelCommand::ManagePlugin{action,plugin_id,package} if action=="bridge_disable" && plugin_id=="builtin.onebot" && package.is_empty()));
-        reply(&mut screen,&mut cx,tag,json!({"onebot_chat":{"enabled":false,"ready":false}}));
-        assert!(render(&screen).rows.iter().any(|n|matches!(n,Node::Entry(t,_,v,_) if t=="OneBot v11" && v=="已停用")));
-        click(&mut screen,&mut cx,"category_other");
-        assert!(has(&render(&screen),"old"));
-        click(&mut screen,&mut cx,"category_other");
-        assert!(!has(&render(&screen),"old"));
-        click(&mut screen,&mut cx,"category_cli");
-        assert!(has(&render(&screen),"已接入样例"));
-        assert!(!has(&render(&screen),"待接入样例"));
-        click(&mut screen,&mut cx,"show_templates");
-        assert!(has(&render(&screen),"待接入样例"));
-        click(&mut screen,&mut cx,"platform_bridge");
-        check_tabs(&render(&screen),"platform_bridge");
-        assert!(has(&render(&screen),"OneBot v11") && !has(&render(&screen),"已接入样例"));
-        click(&mut screen,&mut cx,"connectors");
-        check_tabs(&render(&screen),"connectors");
-        assert!(has(&render(&screen),"已接入样例") && !has(&render(&screen),"OneBot v11"));
-        click(&mut screen,&mut cx,"all");
-        for (query,title) in [("OneBot","OneBot v11"),("已接入样例","已接入样例")] {
-            cx.set("plugin_query",query);click(&mut screen,&mut cx,"plugin_search");
-            assert_eq!(render(&screen).rows.iter().filter(|n|matches!(n,Node::Entry(t,_,_,_) if t==title)).count(),1);
+        let has = |ui: &Ui, name: &str| {
+            ui.rows
+                .iter()
+                .any(|n| matches!(n,Node::Entry(t,_,_,_) if t==name))
+        };
+        let (mut screen, mut cx) = (Screen::default(), Ctx::default());
+        screen.on(&Event::Open("open_plugins".into()), &mut cx);
+        let c_tag = take_request(&mut cx).0;
+        let t = take_request(&mut cx).0;
+        let p = take_request(&mut cx).0;
+        reply(&mut screen, &mut cx, c_tag, json!({"access":{}}));
+        reply(
+            &mut screen,
+            &mut cx,
+            t,
+            json!({"harness_templates":[{"id":"other-cli","label":"待接入样例"},{"id":"app","label":"已接入样例"}]}),
+        );
+        reply(
+            &mut screen,
+            &mut cx,
+            p,
+            json!({"plugins":[{"id":"app","kind":"cli","enabled":true},{"id":"old","kind":"legacy","enabled":false},{"id":"face","kind":"appearance"}],"onebot_chat":{"enabled":true,"ready":false,"detail":"等待本机连接"}}),
+        );
+        let u = render(&screen);
+        let check_tabs = |ui: &Ui, selected: &str| {
+            let Some(Node::Toolbar(left, _)) = ui.rows.first() else {
+                panic!("missing plugin tabs")
+            };
+            assert_eq!(ui.active_filter.as_deref(), Some(selected));
+            assert_eq!(
+                left.iter()
+                    .map(|(id, name)| (id.as_str(), name.as_str()))
+                    .collect::<Vec<_>>(),
+                PLUGIN_FILTERS
+            );
+        };
+        check_tabs(&u, "all");
+        for name in ["模型连接器", "平台桥接器", "其他", "形象", "互动"] {
+            assert!(has(&u, name), "{name}");
         }
-        click(&mut screen,&mut cx,"platform_bridge");
-        assert!(has(&render(&screen),"OneBot v11"));
-        click(&mut screen,&mut cx,"all");
+        for name in ["已接入样例", "待接入样例", "old", "face", "OneBot v11"] {
+            assert!(!has(&u, name), "{name}");
+        }
+        assert!(u.rows.iter().any(
+            |n| matches!(n,Node::Entry(t,_,v,_) if t=="平台桥接器" && v=="1 已启用 / 1 已接入")
+        ));
+        click(&mut screen, &mut cx, "category_platform_bridge");
+        assert_eq!(
+            render(&screen)
+                .rows
+                .iter()
+                .filter(|n| matches!(n,Node::Entry(t,_,_,_) if t=="OneBot v11"))
+                .count(),
+            1
+        );
+        click(&mut screen, &mut cx, "bridge_details");
+        click(&mut screen, &mut cx, "bridge_switch");
+        let (tag, c) = take_request(&mut cx);
+        assert!(
+            matches!(c,PanelCommand::ManagePlugin{action,plugin_id,package} if action=="bridge_disable" && plugin_id=="builtin.onebot" && package.is_empty())
+        );
+        reply(
+            &mut screen,
+            &mut cx,
+            tag,
+            json!({"onebot_chat":{"enabled":false,"ready":false}}),
+        );
+        assert!(render(&screen)
+            .rows
+            .iter()
+            .any(|n| matches!(n,Node::Entry(t,_,v,_) if t=="OneBot v11" && v=="已停用")));
+        click(&mut screen, &mut cx, "category_other");
+        assert!(has(&render(&screen), "old"));
+        click(&mut screen, &mut cx, "category_other");
+        assert!(!has(&render(&screen), "old"));
+        click(&mut screen, &mut cx, "category_cli");
+        assert!(has(&render(&screen), "已接入样例"));
+        assert!(!has(&render(&screen), "待接入样例"));
+        click(&mut screen, &mut cx, "show_templates");
+        assert!(has(&render(&screen), "待接入样例"));
+        click(&mut screen, &mut cx, "platform_bridge");
+        check_tabs(&render(&screen), "platform_bridge");
+        assert!(has(&render(&screen), "OneBot v11") && !has(&render(&screen), "已接入样例"));
+        click(&mut screen, &mut cx, "connectors");
+        check_tabs(&render(&screen), "connectors");
+        assert!(has(&render(&screen), "已接入样例") && !has(&render(&screen), "OneBot v11"));
+        click(&mut screen, &mut cx, "all");
+        for (query, title) in [("OneBot", "OneBot v11"), ("已接入样例", "已接入样例")] {
+            cx.set("plugin_query", query);
+            click(&mut screen, &mut cx, "plugin_search");
+            assert_eq!(
+                render(&screen)
+                    .rows
+                    .iter()
+                    .filter(|n| matches!(n,Node::Entry(t,_,_,_) if t==title))
+                    .count(),
+                1
+            );
+        }
+        click(&mut screen, &mut cx, "platform_bridge");
+        assert!(has(&render(&screen), "OneBot v11"));
+        click(&mut screen, &mut cx, "all");
         assert!(screen.query.is_empty());
-        cx.set("plugin_query","old"); click(&mut screen,&mut cx,"plugin_search");
-        assert!(!has(&render(&screen),"已接入样例"));
-        assert!(has(&render(&screen),"old"));
-        click(&mut screen,&mut cx,"plugin_clear");
-        screen.on(&Event::Open("from_tools".into()),&mut cx);
-        assert!(screen.filter==Filter::Connectors && !screen.templates_open);
-        click(&mut screen,&mut cx,"back_tools");
+        cx.set("plugin_query", "old");
+        click(&mut screen, &mut cx, "plugin_search");
+        assert!(!has(&render(&screen), "已接入样例"));
+        assert!(has(&render(&screen), "old"));
+        click(&mut screen, &mut cx, "plugin_clear");
+        screen.on(&Event::Open("from_tools".into()), &mut cx);
+        assert!(screen.filter == Filter::Connectors && !screen.templates_open);
+        click(&mut screen, &mut cx, "back_tools");
         assert!(matches!(cx.effects.last(),Some(Effect::Go(k,_)) if k=="tools"));
     }
 
@@ -1215,7 +1399,9 @@ mod tests {
         cx.set("url_sample", "https://invalid.test/version");
         click(&mut screen, &mut cx, "download");
         let (dl_tag, dl_cmd) = take_request(&mut cx);
-        assert!(matches!(dl_cmd, PanelCommand::ManagePlugin{action, plugin_id, ..} if action == "online" && plugin_id == "sample"));
+        assert!(
+            matches!(dl_cmd, PanelCommand::ManagePlugin{action, plugin_id, ..} if action == "online" && plugin_id == "sample")
+        );
         screen.on(&Event::Reply(dl_tag, Err("network".into())), &mut cx);
         assert_eq!(cx.get("url_sample"), "https://invalid.test/version");
         click(&mut screen, &mut cx, "remove_sample");
@@ -1233,23 +1419,32 @@ mod tests {
         let mut screen = Screen {
             loaded: true,
             filter: Filter::Connectors,
-            plugin_list: vec![json!({"id":"deepseek","kind":"cli","enabled":true,"sha256":sha,"cli":{"detect":["dsh"]}})],
+            plugin_list: vec![
+                json!({"id":"deepseek","kind":"cli","enabled":true,"sha256":sha,"cli":{"detect":["dsh"]}}),
+            ],
             chat_state: json!({"access":{"deepseek":{"sha256":sha}}}),
             bridge: json!({"enabled":false,"ready":false}),
             ..Screen::default()
         };
         let mut ui = Ui::default();
         screen.render(&mut ui);
-        assert!(ui.rows.iter().any(|r| matches!(r, Node::Check(k, _, true) if k == "chat_deepseek")));
+        assert!(ui
+            .rows
+            .iter()
+            .any(|r| matches!(r, Node::Check(k, _, true) if k == "chat_deepseek")));
         let mut cx = Ctx::default();
         cx.set("chat_deepseek", "false");
         click(&mut screen, &mut cx, "chat_deepseek");
         let (_, cmd) = take_request(&mut cx);
-        assert!(matches!(cmd, PanelCommand::SkillTask { request } if request == json!({
-            "action":"set_chat_tool_enabled","id":"deepseek","sha256":sha,"enabled":false
-        })));
+        assert!(
+            matches!(cmd, PanelCommand::SkillTask { request } if request == json!({
+                "action":"set_chat_tool_enabled","id":"deepseek","sha256":sha,"enabled":false
+            }))
+        );
         screen.pending = None;
         click(&mut screen, &mut cx, "bridge_preset");
-        assert!(matches!(cx.effects.pop(), Some(Effect::Go(p, a)) if p == "settings" && a == "messages_preset"));
+        assert!(
+            matches!(cx.effects.pop(), Some(Effect::Go(p, a)) if p == "settings" && a == "messages_preset")
+        );
     }
 }

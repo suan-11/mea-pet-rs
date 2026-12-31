@@ -51,7 +51,10 @@ impl fmt::Display for SurfaceError {
                 write!(f, "invalid sprite dimensions: {width}x{height}")
             }
             SurfaceError::InvalidScale(scale) => {
-                write!(f, "invalid sprite scale factor: {scale} (must be finite and > 0)")
+                write!(
+                    f,
+                    "invalid sprite scale factor: {scale} (must be finite and > 0)"
+                )
             }
             SurfaceError::InvalidBufferLength { expected, actual } => {
                 write!(
@@ -121,10 +124,12 @@ impl PremultipliedFrame {
             path: path.display().to_string(),
             source,
         })?;
-        let mut reader = reader.with_guessed_format().map_err(|source| SurfaceError::Io {
-            path: path.display().to_string(),
-            source,
-        })?;
+        let mut reader = reader
+            .with_guessed_format()
+            .map_err(|source| SurfaceError::Io {
+                path: path.display().to_string(),
+                source,
+            })?;
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(8192);
         limits.max_image_height = Some(8192);
@@ -192,7 +197,10 @@ impl PremultipliedFrame {
             }
             (Some(w), None) => {
                 if w == 0 {
-                    return Err(SurfaceError::InvalidDimensions { width: 0, height: src_h });
+                    return Err(SurfaceError::InvalidDimensions {
+                        width: 0,
+                        height: src_h,
+                    });
                 }
                 let h = ((w as f32) * (src_h as f32 / src_w as f32))
                     .round()
@@ -201,7 +209,10 @@ impl PremultipliedFrame {
             }
             (None, Some(h)) => {
                 if h == 0 {
-                    return Err(SurfaceError::InvalidDimensions { width: src_w, height: 0 });
+                    return Err(SurfaceError::InvalidDimensions {
+                        width: src_w,
+                        height: 0,
+                    });
                 }
                 let w = ((h as f32) * (src_w as f32 / src_h as f32))
                     .round()
@@ -217,7 +228,10 @@ impl PremultipliedFrame {
 
         // Bound the target before allocating the three presentation buffers.
         if dst_w > 8192 || dst_h > 8192 || u64::from(dst_w) * u64::from(dst_h) > 16 * 1024 * 1024 {
-            return Err(SurfaceError::InvalidDimensions { width: dst_w, height: dst_h });
+            return Err(SurfaceError::InvalidDimensions {
+                width: dst_w,
+                height: dst_h,
+            });
         }
         if dst_w == src_w && dst_h == src_h {
             Self::from_straight_rgba(rgba.into_raw(), src_w, src_h)

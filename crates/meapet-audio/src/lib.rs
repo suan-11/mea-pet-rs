@@ -176,7 +176,8 @@ pub fn parse_wav_info(wav_bytes: &[u8]) -> Result<WavInfo, AudioError> {
             wav_bytes[offset + 7],
         ]) as usize;
         let payload_start = offset + 8;
-        let payload_end = payload_start.checked_add(chunk_size)
+        let payload_end = payload_start
+            .checked_add(chunk_size)
             .filter(|&end| end <= wav_bytes.len())
             .ok_or_else(|| AudioError::DecodeFailed("truncated WAV chunk".into()))?;
 
@@ -187,20 +188,29 @@ pub fn parse_wav_info(wav_bytes: &[u8]) -> Result<WavInfo, AudioError> {
                 ));
             }
             let fmt = &wav_bytes[payload_start..payload_end];
-            let tag = u16::from_le_bytes([fmt[0],fmt[1]]);
-            let channels = u16::from_le_bytes([fmt[2],fmt[3]]);
+            let tag = u16::from_le_bytes([fmt[0], fmt[1]]);
+            let channels = u16::from_le_bytes([fmt[2], fmt[3]]);
             let rate = u32::from_le_bytes(fmt[4..8].try_into().unwrap());
-            let align = u16::from_le_bytes([fmt[12],fmt[13]]);
-            let bits = u16::from_le_bytes([fmt[14],fmt[15]]);
-            if !matches!(tag, 1 | 3 | 0xfffe) || channels == 0 || rate == 0 || align == 0
-                || bits == 0 || channels.checked_mul(bits.div_ceil(8)) != Some(align) {
-                return Err(AudioError::DecodeFailed("invalid or unsupported WAV format".into()));
+            let align = u16::from_le_bytes([fmt[12], fmt[13]]);
+            let bits = u16::from_le_bytes([fmt[14], fmt[15]]);
+            if !matches!(tag, 1 | 3 | 0xfffe)
+                || channels == 0
+                || rate == 0
+                || align == 0
+                || bits == 0
+                || channels.checked_mul(bits.div_ceil(8)) != Some(align)
+            {
+                return Err(AudioError::DecodeFailed(
+                    "invalid or unsupported WAV format".into(),
+                ));
             }
             format = Some((channels, rate, usize::from(align)));
         } else if chunk_id == b"data" {
             data_size = Some(chunk_size as u32);
         }
-        if format.is_some() && data_size.is_some() { break; }
+        if format.is_some() && data_size.is_some() {
+            break;
+        }
 
         // RIFF chunks are 2-byte aligned.
         let padded = chunk_size.saturating_add(chunk_size & 1);
@@ -211,14 +221,22 @@ pub fn parse_wav_info(wav_bytes: &[u8]) -> Result<WavInfo, AudioError> {
         offset = next;
     }
 
-    let (channels, sample_rate, align) = format.ok_or_else(|| AudioError::DecodeFailed("WAV missing format".into()))?;
-    let bytes = data_size.ok_or_else(|| AudioError::DecodeFailed("WAV missing data".into()))? as usize;
-    if bytes == 0 || bytes % align != 0 {
-        return Err(AudioError::DecodeFailed("empty or incomplete WAV frames".into()));
+    let (channels, sample_rate, align) =
+        format.ok_or_else(|| AudioError::DecodeFailed("WAV missing format".into()))?;
+    let bytes =
+        data_size.ok_or_else(|| AudioError::DecodeFailed("WAV missing data".into()))? as usize;
+    if bytes == 0 || !bytes.is_multiple_of(align) {
+        return Err(AudioError::DecodeFailed(
+            "empty or incomplete WAV frames".into(),
+        ));
     }
     let frames = bytes / align;
-    Ok(WavInfo { channels, sample_rate, num_samples: frames * usize::from(channels),
-        duration_ms: frames as u64 * 1000 / u64::from(sample_rate) })
+    Ok(WavInfo {
+        channels,
+        sample_rate,
+        num_samples: frames * usize::from(channels),
+        duration_ms: frames as u64 * 1000 / u64::from(sample_rate),
+    })
 }
 
 /// Generates a gentle 16-bit mono PCM WAV sine wave with short fade-in/fade-out edges.
@@ -261,7 +279,9 @@ pub fn generate_sine_wav(
             }
         }
         let sample = ((i as f32) * two_pi_f).sin() * amp * env;
-        let q = (sample * i16::MAX as f32).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+        let q = (sample * i16::MAX as f32)
+            .round()
+            .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
         out.extend_from_slice(&q.to_le_bytes());
     }
     out
@@ -574,13 +594,17 @@ fn validate_pcm(sample_count: usize, channels: u16, sample_rate: u32) -> Result<
         return Err(AudioError::InvalidPcm("channels must be > 0".to_string()));
     }
     if sample_rate == 0 {
-        return Err(AudioError::InvalidPcm("sample_rate must be > 0".to_string()));
+        return Err(AudioError::InvalidPcm(
+            "sample_rate must be > 0".to_string(),
+        ));
     }
     if sample_count == 0 {
-        return Err(AudioError::InvalidPcm("PCM sample buffer is empty".to_string()));
+        return Err(AudioError::InvalidPcm(
+            "PCM sample buffer is empty".to_string(),
+        ));
     }
     let ch = channels as usize;
-    if sample_count % ch != 0 {
+    if !sample_count.is_multiple_of(ch) {
         return Err(AudioError::InvalidPcm(format!(
             "sample count {sample_count} is not a multiple of channels {channels}"
         )));
@@ -810,15 +834,24 @@ mod tests {
 
         gate.finish_playback();
         assert!(!gate.is_actively_playing());
-        assert!(gate.is_gated(), "echo gate must remain active during hangover");
+        assert!(
+            gate.is_gated(),
+            "echo gate must remain active during hangover"
+        );
 
         thread::sleep(Duration::from_millis(110));
-        assert!(!gate.is_gated(), "echo gate must clear after hangover elapses");
+        assert!(
+            !gate.is_gated(),
+            "echo gate must clear after hangover elapses"
+        );
 
         gate.begin_playback();
         gate.stop_immediately();
         assert!(!gate.is_actively_playing());
-        assert!(!gate.is_gated(), "explicit stop must clear hangover immediately");
+        assert!(
+            !gate.is_gated(),
+            "explicit stop must clear hangover immediately"
+        );
     }
 
     #[test]
@@ -861,10 +894,16 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         assert!(!player.is_playing(), "playback should complete naturally");
-        assert!(player.is_echo_gated(), "hangover should keep echo gate true");
+        assert!(
+            player.is_echo_gated(),
+            "hangover should keep echo gate true"
+        );
 
         thread::sleep(Duration::from_millis(140));
-        assert!(!player.is_echo_gated(), "echo gate should release after hangover");
+        assert!(
+            !player.is_echo_gated(),
+            "echo gate should release after hangover"
+        );
 
         // Verify immediate stop() interruption latency on a longer clip.
         let long_wav = generate_sine_wav(330.0, 1500, 24_000, 0.04);

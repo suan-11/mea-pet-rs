@@ -155,7 +155,10 @@ pub fn export_scope_markdown_conn(
         lines.push("（暂无记录）".to_string());
     } else {
         for m in active {
-            let mut badges = vec![format_unix_date(m.valid_from.unwrap_or(m.created)), m.kind.clone()];
+            let mut badges = vec![
+                format_unix_date(m.valid_from.unwrap_or(m.created)),
+                m.kind.clone(),
+            ];
             if !m.emotion.trim().is_empty() {
                 badges.push(m.emotion.trim().to_string());
             }
@@ -163,7 +166,12 @@ pub fn export_scope_markdown_conn(
                 badges.push(m.tags.join(", "));
             }
             let lock = if m.locked { " 🔒" } else { "" };
-            lines.push(format!("- [{}]{} {}", badges.join(" · "), lock, m.content.trim()));
+            lines.push(format!(
+                "- [{}]{} {}",
+                badges.join(" · "),
+                lock,
+                m.content.trim()
+            ));
         }
     }
     lines.push(String::new());

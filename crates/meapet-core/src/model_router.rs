@@ -4,8 +4,8 @@ use super::{
     json, AppRuntime, Arc, CancellationToken, CanonicalChatRequest, CanonicalMessage, ConfigV2,
     DirectClient, DirectClientConfig, DirectProtocol, Duration, Instant, MemoryScope, Value,
 };
-use meapet_config::router::{Billing, Capability, Choice, Model, Scene, Strategy, Use};
 use meapet_config::providers::Provider;
+use meapet_config::router::{Billing, Capability, Choice, Model, Scene, Strategy, Use};
 use meapet_direct::{ContentPart, MessageContent};
 use serde::Deserialize;
 use std::collections::VecDeque;
@@ -79,15 +79,18 @@ pub(super) fn mark_local_choices(cfg: &mut ConfigV2) {
 /// the tool checkbox for skill_generation alone.
 pub(super) fn upgrade_chat_tool_defaults(cfg: &mut ConfigV2) {
     for m in &mut cfg.model_router.models {
-        if !m.authorized || !m.capability_enabled(Capability::Tools)
-            || !m.allows_usage(Use::Chat) || m.uses.contains(&Use::ToolRouting)
+        if !m.authorized
+            || !m.capability_enabled(Capability::Tools)
+            || !m.allows_usage(Use::Chat)
+            || m.uses.contains(&Use::ToolRouting)
         {
             continue;
         }
-        let old_form = m.id.starts_with("model-") && m.provider_id.starts_with("provider-")
+        let old_form = m.id.starts_with("model-")
+            && m.provider_id.starts_with("provider-")
             && m.uses == [Use::Chat];
-        let old_local = m.local_controls() && m.uses.contains(&Use::SkillGeneration)
-            && m.uses.len() < 12;
+        let old_local =
+            m.local_controls() && m.uses.contains(&Use::SkillGeneration) && m.uses.len() < 12;
         if old_form || old_local {
             m.uses.push(Use::ToolRouting);
         }
@@ -204,7 +207,10 @@ enum Request {
 impl AppRuntime {
     pub(super) async fn route_control(self: &Arc<Self>, request: Value) -> Result<Value, String> {
         // Unavailable optional services must not hold the settings lock.
-        if matches!(request["action"].as_str(), Some("context_window" | "list_local_models")) {
+        if matches!(
+            request["action"].as_str(),
+            Some("context_window" | "list_local_models")
+        ) {
             return metadata::handle(request).await;
         }
         let action: Request = serde_json::from_value(request).map_err(|_| "模型选择参数无效")?;
@@ -335,16 +341,20 @@ impl AppRuntime {
         let choice = state.choice(&cfg, &MemoryScope::Owner, None);
         // Keep accounts distinct in the picker, even if the display name and
         // endpoint are identical. Never serialize a provider record here.
-        let providers: Vec<_> = r.providers.iter().map(|p| {
-            let host = reqwest::Url::parse(&p.api_base).ok().and_then(|url| {
-                let h = url.host_str()?;
-                Some(match url.port() {
-                    Some(port) => format!("{h}:{port}"),
-                    None => h.to_owned(),
-                })
-            });
-            json!({"id":p.id, "name":p.name, "host":host})
-        }).collect();
+        let providers: Vec<_> = r
+            .providers
+            .iter()
+            .map(|p| {
+                let host = reqwest::Url::parse(&p.api_base).ok().and_then(|url| {
+                    let h = url.host_str()?;
+                    Some(match url.port() {
+                        Some(port) => format!("{h}:{port}"),
+                        None => h.to_owned(),
+                    })
+                });
+                json!({"id":p.id, "name":p.name, "host":host})
+            })
+            .collect();
         let pool: Vec<_> = r
             .models
             .iter()
@@ -534,7 +544,9 @@ async fn provider_catalog(cfg: &ConfigV2, id: &str, draft: Option<Box<Provider>>
             None => return json!({"state":"save_first"}),
         },
     };
-    if (router.local_only || router.default_choice.local_only) && !meapet_config::router::loopback(&p.api_base) {
+    if (router.local_only || router.default_choice.local_only)
+        && !meapet_config::router::loopback(&p.api_base)
+    {
         return json!({"state":"private"});
     }
     let Ok(protocol) = DirectProtocol::parse(&p.protocol) else {
@@ -553,17 +565,20 @@ async fn provider_catalog(cfg: &ConfigV2, id: &str, draft: Option<Box<Provider>>
     } else if !p.legacy_model.is_empty() {
         // A legacy account is bound to the exact original model, never the catalog.
         return json!({"state":"legacy"});
-    } else { String::new() };
-    let client = match DirectClientConfig::new(protocol, &p.api_base, key).and_then(DirectClient::new) {
-        Ok(client) => client,
-        Err(e) if e.category == meapet_protocol::ErrorCategory::Authentication => {
-            return json!({"state":"key_format"});
-        }
-        Err(e) if e.category == meapet_protocol::ErrorCategory::InternalError => {
-            return json!({"state":"client_init"});
-        }
-        Err(_) => return json!({"state":"invalid"}),
+    } else {
+        String::new()
     };
+    let client =
+        match DirectClientConfig::new(protocol, &p.api_base, key).and_then(DirectClient::new) {
+            Ok(client) => client,
+            Err(e) if e.category == meapet_protocol::ErrorCategory::Authentication => {
+                return json!({"state":"key_format"});
+            }
+            Err(e) if e.category == meapet_protocol::ErrorCategory::InternalError => {
+                return json!({"state":"client_init"});
+            }
+            Err(_) => return json!({"state":"invalid"}),
+        };
     match client.catalog_details().await {
         Ok(rows) => {
             use meapet_config::router::CatalogInfo;
@@ -609,12 +624,15 @@ fn checked_client(cfg: &ConfigV2, m: &Model, usage: Use) -> Result<DirectClient,
     let current = &cfg.llm.direct;
     let memory = &cfg.memory.sleep_consolidation.model_override;
     let legacy = cfg.model_router.uses_legacy_credentials(m);
-    let dedicated = legacy && usage == Use::Memory
+    let dedicated = legacy
+        && usage == Use::Memory
         && memory.enabled
         && m.matches(&memory.protocol, &memory.api_base, &memory.model);
     let primary = legacy && m.matches(&current.protocol, &current.api_base, &current.model);
-    let provider = cfg.model_router.providers.iter()
-        .find(|p| p.id == m.provider_id && p.api_base == m.api_base && p.protocol == m.protocol);
+    let provider =
+        cfg.model_router.providers.iter().find(|p| {
+            p.id == m.provider_id && p.api_base == m.api_base && p.protocol == m.protocol
+        });
     let key = if let Some(p) = provider.filter(|p| !p.sealed_key.is_empty()) {
         p.open_api_key()?
     } else if !m.key_env.is_empty() {
@@ -637,7 +655,12 @@ fn checked_client(cfg: &ConfigV2, m: &Model, usage: Use) -> Result<DirectClient,
     // connecting to a user's running Strata or Ollama instance.
     #[cfg(test)]
     if m.id == "compact-loopback-fixture" {
-        let port = m.model.strip_prefix("fixture-").ok_or(invalid)?.parse::<u16>().map_err(|_| invalid)?;
+        let port = m
+            .model
+            .strip_prefix("fixture-")
+            .ok_or(invalid)?
+            .parse::<u16>()
+            .map_err(|_| invalid)?;
         c.base_url = format!("http://127.0.0.1:{port}/v1");
     }
     if dedicated {
@@ -652,13 +675,15 @@ fn checked_client(cfg: &ConfigV2, m: &Model, usage: Use) -> Result<DirectClient,
     if !c.verify_tls && !m.is_local() {
         return Err(invalid);
     }
-    DirectClient::new(c).map_err(|e| {
-        if e.category == meapet_protocol::ErrorCategory::Authentication {
-            "API 密钥含有无效字符，请在「模型提供商」检查粘贴内容。"
-        } else {
-            invalid
-        }
-    }).map(DirectClient::single_attempt)
+    DirectClient::new(c)
+        .map_err(|e| {
+            if e.category == meapet_protocol::ErrorCategory::Authentication {
+                "API 密钥含有无效字符，请在「模型提供商」检查粘贴内容。"
+            } else {
+                invalid
+            }
+        })
+        .map(DirectClient::single_attempt)
 }
 
 /// Never passes history, files or memory to the optional local classifier.
@@ -750,9 +775,17 @@ pub(super) fn preflight_chat(
 
 fn chat_refusal(cfg: &ConfigV2, n: &Need<'_>) -> String {
     let router = &cfg.model_router;
-    let selected: Vec<_> = router.models.iter().filter(|m| !priority::locked(n) || n.choice.model == m.id).collect();
+    let selected: Vec<_> = router
+        .models
+        .iter()
+        .filter(|m| !priority::locked(n) || n.choice.model == m.id)
+        .collect();
     let enabled: Vec<_> = selected.iter().copied().filter(|m| m.authorized).collect();
-    let text: Vec<_> = enabled.iter().copied().filter(|m| m.allows_usage(Use::Chat)).collect();
+    let text: Vec<_> = enabled
+        .iter()
+        .copied()
+        .filter(|m| m.allows_usage(Use::Chat))
+        .collect();
     let why = if router.models.is_empty() {
         "还没有聊天模型，请到「设置 → 模型与费用 → 模型提供商」填写服务地址和模型名。"
     } else if selected.is_empty() {
@@ -763,9 +796,13 @@ fn chat_refusal(cfg: &ConfigV2, n: &Need<'_>) -> String {
         "没有开启文字对话的模型，请在「模型顺序与费用」勾选「文字」。"
     } else if (router.local_only || n.choice.local_only) && !text.iter().any(|m| m.is_local()) {
         "当前只允许本机模型，外部服务不会收到消息。请选本机文字模型，或检查「仅本机」设置。"
-    } else if text.iter().any(|m| router.rank(m, Use::Chat, n.choice).is_some() && n.tokens > m.context_ceiling() as usize) {
+    } else if text.iter().any(|m| {
+        router.rank(m, Use::Chat, n.choice).is_some() && n.tokens > m.context_ceiling() as usize
+    }) {
         "文字超出模型上下文，请缩短消息或选择更大上下文的模型。"
-    } else if text.iter().any(|m| m.billing == Billing::PayAsYouGo) && (router.free_mode || n.choice.free_mode) {
+    } else if text.iter().any(|m| m.billing == Billing::PayAsYouGo)
+        && (router.free_mode || n.choice.free_mode)
+    {
         "已开启「仅免费」。请切换到标为免费的模型，或在「模型顺序与费用」关闭这项限制。"
     } else {
         "当前文字模型不可用，请在「模型信息」检查服务协议和可用范围。"
@@ -785,8 +822,15 @@ fn vision_refusal(cfg: &ConfigV2, n: &Need<'_>, cold_ollama: bool) -> String {
         ""
     };
     let action = if let Some(i) = pool.iter().position(|m| vision(m) && !m.authorized) {
-        let which = if pool[i].local_controls() { "本机模型" } else { "模型" };
-        format!("{which}已关闭，请在「模型顺序与费用」第 {} 项的「模型信息」打开「启用模型」。", i + 1)
+        let which = if pool[i].local_controls() {
+            "本机模型"
+        } else {
+            "模型"
+        };
+        format!(
+            "{which}已关闭，请在「模型顺序与费用」第 {} 项的「模型信息」打开「启用模型」。",
+            i + 1
+        )
     } else if !pool.iter().any(vision) {
         "请在「模型顺序与费用」为支持图片的模型打开「视觉」。".into()
     } else if (cfg.model_router.local_only || n.choice.local_only)
@@ -796,8 +840,7 @@ fn vision_refusal(cfg: &ConfigV2, n: &Need<'_>, cold_ollama: bool) -> String {
     } else if cold_ollama {
         "请先加载支持图片的模型，或在「模型信息」允许按需加载。".into()
     } else {
-        "请在「模型顺序与费用」检查视觉模型是否可用。"
-            .into()
+        "请在「模型顺序与费用」检查视觉模型是否可用。".into()
     };
     format!("图片未发送。{cold}{action}发送图片无需开启屏幕识图。")
 }
@@ -825,7 +868,10 @@ fn ranks(cfg: &ConfigV2, n: &Need<'_>, scene: Scene) -> Vec<usize> {
             (Strategy::Deep, _) => Scene::Deep,
             _ => scene,
         };
-        let sticky = !matches!(n.usage, Use::Chat | Use::Vision) && c.model.is_empty() && n.previous.as_ref() == Some(&m.id) && follow_up(n.text);
+        let sticky = !matches!(n.usage, Use::Chat | Use::Vision)
+            && c.model.is_empty()
+            && n.previous.as_ref() == Some(&m.id)
+            && follow_up(n.text);
         let tier = if r.free_mode || c.free_mode { rank } else { 0 };
         let score = if ordered || sticky {
             0
@@ -922,7 +968,10 @@ pub(super) async fn select_for_turn(
         }
         let client = match checked_client(cfg, m, n.usage) {
             Ok(client) => client,
-            Err(reason) => { record(reason); continue; }
+            Err(reason) => {
+                record(reason);
+                continue;
+            }
         };
         let (limit, output_limit) = match client
             .ready_limits(
@@ -939,10 +988,16 @@ pub(super) async fn select_for_turn(
                 cold_ollama |= cold;
                 record(match reason.as_str() {
                     _ if cold => "Ollama 模型还没运行，请先加载它或在「模型信息」打开按需加载。",
-                    DirectClient::API_AUTH => "服务没有接受 API 密钥，请在「模型提供商」检查密钥和服务地址。",
-                    DirectClient::NOT_LISTED => "服务中没有找到这个模型，请核对模型名和所选提供商。",
+                    DirectClient::API_AUTH => {
+                        "服务没有接受 API 密钥，请在「模型提供商」检查密钥和服务地址。"
+                    }
+                    DirectClient::NOT_LISTED => {
+                        "服务中没有找到这个模型，请核对模型名和所选提供商。"
+                    }
                     DirectClient::MODEL_IDLE => "服务报告所选模型还没就绪，请先在服务里加载它。",
-                    DirectClient::METADATA_OFFLINE => "连不上模型服务，请检查服务地址和网络，或确认本机服务已启动。",
+                    DirectClient::METADATA_OFFLINE => {
+                        "连不上模型服务，请检查服务地址和网络，或确认本机服务已启动。"
+                    }
                     _ if m.ollama() => "无法读取 Ollama 模型信息，请检查模型名和安装状态。",
                     _ => "无法读取模型信息，请检查服务地址、协议和模型名。",
                 });
@@ -955,7 +1010,10 @@ pub(super) async fn select_for_turn(
         // A live reading affects this invocation only. Keep the saved override
         // separate even if the endpoint now advertises a smaller window.
         if let Some(n) = limit {
-            resolved.catalog_info.get_or_insert_with(Default::default).context_window = Some(n);
+            resolved
+                .catalog_info
+                .get_or_insert_with(Default::default)
+                .context_window = Some(n);
         }
         if resolved.context_mode.is_none() {
             resolved.context_mode = Some(if m.manual_context() {
@@ -966,7 +1024,11 @@ pub(super) async fn select_for_turn(
         }
         resolved.context_window = window;
         if required > window as usize {
-            record(if n.usage == Use::Memory { "模型当前可用上下文不足，请减少单批整理条数或增加上下文。" } else { "当前对话超过了模型上下文，请缩短内容或更换模型。" });
+            record(if n.usage == Use::Memory {
+                "模型当前可用上下文不足，请减少单批整理条数或增加上下文。"
+            } else {
+                "当前对话超过了模型上下文，请缩短内容或更换模型。"
+            });
             continue;
         }
         if m.billing == Billing::FreeQuota
@@ -980,7 +1042,10 @@ pub(super) async fn select_for_turn(
             "手动指定"
         } else if priority::fixed_order(r, n.usage) {
             "按能力优先级"
-        } else if !matches!(n.usage, Use::Chat | Use::Vision) && n.previous.as_ref() == Some(&m.id) && follow_up(n.text) {
+        } else if !matches!(n.usage, Use::Chat | Use::Vision)
+            && n.previous.as_ref() == Some(&m.id)
+            && follow_up(n.text)
+        {
             "沿用上一轮"
         } else if n.choice.strategy == Strategy::Custom {
             "自定义顺序"
@@ -1002,7 +1067,9 @@ pub(super) async fn select_for_turn(
         let reason = unavailable.unwrap_or("请检查记忆模型的上下文和连接状态。");
         return Err(format!("记忆整理未执行，{reason}未发送记忆。"));
     }
-    let why = configured_failure.or(unavailable).unwrap_or("当前没有可用模型，请检查模型设置。");
+    let why = configured_failure
+        .or(unavailable)
+        .unwrap_or("当前没有可用模型，请检查模型设置。");
     Err(format!("{why}未提交对话。"))
 }
 
@@ -1041,18 +1108,25 @@ mod guard_tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn external_same_name_accounts_with_mock_transport() {
-        use axum::{http::{HeaderMap,StatusCode}, routing::post, Json, Router};
+        use axum::{
+            http::{HeaderMap, StatusCode},
+            routing::post,
+            Json, Router,
+        };
         let mut cfg = ConfigV2::default();
         cfg.model_router.models.clear();
-        cfg.model_router.free_mode=false;
+        cfg.model_router.free_mode = false;
         cfg.llm.direct.api_key.clear();
-        let key = format!("synthetic-{}",std::process::id());
-        for site in ["a","b"] {
-            let addr=format!("https://{site}.invalid/v1");
-            let mut p: meapet_config::providers::Provider=serde_json::from_value(json!({
+        let key = format!("synthetic-{}", std::process::id());
+        for site in ["a", "b"] {
+            let addr = format!("https://{site}.invalid/v1");
+            let mut p: meapet_config::providers::Provider = serde_json::from_value(json!({
                 "id":site,"name":site,"api_base":addr,"protocol":"openai_chat","key_env":""
-            })).unwrap();
-            if site=="a" { p.protect_api_key(&key).unwrap(); }
+            }))
+            .unwrap();
+            if site == "a" {
+                p.protect_api_key(&key).unwrap();
+            }
             cfg.model_router.providers.push(p);
             cfg.model_router.models.push(serde_json::from_value(json!({
                 "id":site,"model":"shared","provider_id":site,"api_base":addr,
@@ -1060,59 +1134,106 @@ mod guard_tests {
             })).unwrap());
         }
         cfg.model_router.validate().unwrap();
-        let handler=post(move |headers:HeaderMap,Json(req):Json<Value>| {
-            let key=key.clone();
+        let handler = post(move |headers: HeaderMap, Json(req): Json<Value>| {
+            let key = key.clone();
             async move {
-                let account=req["messages"][0]["content"].as_str().unwrap_or_default();
-                let header=headers.get("authorization").and_then(|h|h.to_str().ok());
-                let correct=if account=="a" { header==Some(format!("Bearer {key}").as_str()) } else {header.is_none()};
-                let status=if correct && req["model"]=="shared" {StatusCode::OK} else {StatusCode::UNAUTHORIZED};
-                (status,Json(json!({"choices":[{"message":{"content":account}}]})))
+                let account = req["messages"][0]["content"].as_str().unwrap_or_default();
+                let header = headers.get("authorization").and_then(|h| h.to_str().ok());
+                let correct = if account == "a" {
+                    header == Some(format!("Bearer {key}").as_str())
+                } else {
+                    header.is_none()
+                };
+                let status = if correct && req["model"] == "shared" {
+                    StatusCode::OK
+                } else {
+                    StatusCode::UNAUTHORIZED
+                };
+                (
+                    status,
+                    Json(json!({"choices":[{"message":{"content":account}}]})),
+                )
             }
         });
-        let app=Router::new().route("/v1/chat/completions",handler);
-        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr=listener.local_addr().unwrap();
-        let server=tokio::spawn(async move {let _=axum::serve(listener,app).await;});
-        for site in ["a","b","a"] {
-            let choice=Choice{model:site.into(),..Default::default()};
-            let need=Need{choice:&choice,usage:Use::Chat,tokens:600,text:"hi",previous:None};
-            let ranked=ranks(&cfg,&need,Scene::Quick);
-            assert_eq!(ranked.len(),1);
-            let m=&cfg.model_router.models[ranked[0]];
-            assert_eq!(m.id,site);
+        let app = Router::new().route("/v1/chat/completions", handler);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        for site in ["a", "b", "a"] {
+            let choice = Choice {
+                model: site.into(),
+                ..Default::default()
+            };
+            let need = Need {
+                choice: &choice,
+                usage: Use::Chat,
+                tokens: 600,
+                text: "hi",
+                previous: None,
+            };
+            let ranked = ranks(&cfg, &need, Scene::Quick);
+            assert_eq!(ranked.len(), 1);
+            let m = &cfg.model_router.models[ranked[0]];
+            assert_eq!(m.id, site);
             assert!(!m.is_local());
-            for restriction in [Choice{local_only:true,..choice.clone()},Choice{free_mode:true,..choice.clone()}] {
-                assert!(cfg.model_router.rank(m,Use::Chat,&restriction).is_none());
+            for restriction in [
+                Choice {
+                    local_only: true,
+                    ..choice.clone()
+                },
+                Choice {
+                    free_mode: true,
+                    ..choice.clone()
+                },
+            ] {
+                assert!(cfg.model_router.rank(m, Use::Chat, &restriction).is_none());
             }
-            let remote=checked_client(&cfg,m,Use::Chat).unwrap();
-            let mut wire=remote.config().clone();
-            assert_eq!(wire.base_url,format!("https://{site}.invalid/v1"));
+            let remote = checked_client(&cfg, m, Use::Chat).unwrap();
+            let mut wire = remote.config().clone();
+            assert_eq!(wire.base_url, format!("https://{site}.invalid/v1"));
             assert!(wire.verify_tls);
             // Only the socket destination is changed, after policy checks
             // and decryption, so no test ever contacts a real cloud account.
-            wire.base_url=format!("http://{addr}/v1");
-            let client=DirectClient::new(wire).unwrap();
-            assert!(client.check_ready("shared",false,false,false).await.is_ok());
-            let req=CanonicalChatRequest::new("shared",vec![CanonicalMessage::text("user",site)]);
-            assert_eq!(client.complete_text(&req, CancellationToken::new()).await.unwrap(),site);
+            wire.base_url = format!("http://{addr}/v1");
+            let client = DirectClient::new(wire).unwrap();
+            assert!(client
+                .check_ready("shared", false, false, false)
+                .await
+                .is_ok());
+            let req =
+                CanonicalChatRequest::new("shared", vec![CanonicalMessage::text("user", site)]);
+            assert_eq!(
+                client
+                    .complete_text(&req, CancellationToken::new())
+                    .await
+                    .unwrap(),
+                site
+            );
         }
         server.abort();
     }
 
     #[test]
     fn model_reply_wait_reaches_nonlegacy_chat_and_vision_clients() {
-        let mut cfg=ConfigV2::default();
+        let mut cfg = ConfigV2::default();
         cfg.llm.direct.api_key.clear();
-        let mut row=cfg.model_router.models.iter().find(|m|m.strata()).unwrap().clone();
-        row.api_base="http://127.0.0.1:1/v1".into();
+        let mut row = cfg
+            .model_router
+            .models
+            .iter()
+            .find(|m| m.strata())
+            .unwrap()
+            .clone();
+        row.api_base = "http://127.0.0.1:1/v1".into();
         row.key_env.clear();
-        assert_ne!(cfg.llm.direct.api_base,row.api_base);
-        for n in [1,60,120,180,300,600,1800,86400] {
-            cfg.llm.direct.timeout_seconds=n;
-            for kind in [Use::Chat,Use::Vision] {
-                let client=client_for(&cfg,&row,kind).unwrap();
-                assert_eq!(client.config().timeout_seconds,n);
+        assert_ne!(cfg.llm.direct.api_base, row.api_base);
+        for n in [1, 60, 120, 180, 300, 600, 1800, 86400] {
+            cfg.llm.direct.timeout_seconds = n;
+            for kind in [Use::Chat, Use::Vision] {
+                let client = client_for(&cfg, &row, kind).unwrap();
+                assert_eq!(client.config().timeout_seconds, n);
             }
         }
     }
@@ -1124,12 +1245,16 @@ mod guard_tests {
         m.id = "model-existing".into();
         m.provider_id = "provider-existing".into();
         m.uses = vec![Use::Chat];
-        cfg.model_router.models[1].uses.retain(|u| *u != Use::ToolRouting);
+        cfg.model_router.models[1]
+            .uses
+            .retain(|u| *u != Use::ToolRouting);
         let mut off = cfg.model_router.models[0].clone();
         off.disabled_capabilities.push(Capability::Tools);
         let mut disabled = cfg.model_router.models[0].clone();
         disabled.authorized = false;
-        cfg.model_router.models.extend([off.clone(), disabled.clone()]);
+        cfg.model_router
+            .models
+            .extend([off.clone(), disabled.clone()]);
         upgrade_chat_tool_defaults(&mut cfg);
         upgrade_chat_tool_defaults(&mut cfg);
         let models = &cfg.model_router.models;
@@ -1441,8 +1566,12 @@ mod guard_tests {
             ..choice
         };
         assert!(preflight_chat(&cfg, &locked, "测试", true).is_ok());
-        cfg.model_router.models[1].uses.retain(|u| *u != Use::Vision);
-        assert!(preflight_chat(&cfg, &locked, "测试", true).unwrap_err().contains("视觉"));
+        cfg.model_router.models[1]
+            .uses
+            .retain(|u| *u != Use::Vision);
+        assert!(preflight_chat(&cfg, &locked, "测试", true)
+            .unwrap_err()
+            .contains("视觉"));
     }
     #[test]
     fn preflight_preserves_impossible_drafts_but_does_not_require_a_running_model() {
@@ -1461,7 +1590,9 @@ mod guard_tests {
         // The text lock has no image permission. Only the other visual
         // candidate can serve this attachment, and no caption is forwarded.
         assert!(preflight_chat(&cfg, &named, "图片", true).is_ok());
-        cfg.model_router.models[0].uses.retain(|u| *u != Use::Vision);
+        cfg.model_router.models[0]
+            .uses
+            .retain(|u| *u != Use::Vision);
         assert!(preflight_chat(&cfg, &named, "图片", true).is_err());
         assert!(preflight_chat(&cfg, &named, "聊天", false).is_ok());
         // Legacy Unknown on loopback normalizes to local; remote Unknown/PayAsYouGo respects free_mode.

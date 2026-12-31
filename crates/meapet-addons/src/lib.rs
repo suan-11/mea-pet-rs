@@ -142,10 +142,12 @@ impl Registry {
                 "ALTER TABLE plugins ADD COLUMN kind TEXT NOT NULL DEFAULT 'interaction';",
             )?;
         }
-        tx.execute_batch("UPDATE plugins SET kind='appearance' WHERE kind='live2d';
+        tx.execute_batch(
+            "UPDATE plugins SET kind='appearance' WHERE kind='live2d';
             DROP INDEX IF EXISTS active_profile;
             CREATE UNIQUE INDEX IF NOT EXISTS active_profile_v2 ON plugins(kind)
-            WHERE enabled=1 AND kind NOT IN ('interaction','cli');")?;
+            WHERE enabled=1 AND kind NOT IN ('interaction','cli');",
+        )?;
         tx.commit()?;
         Ok(Self {
             db,
@@ -167,9 +169,17 @@ impl Registry {
                 previous: row.get(3)?,
                 sha256: row.get(4)?,
                 cli: if let Some(raw) = row.get::<_, Option<Vec<u8>>>(7)? {
-                    cli::verified(&raw, &row.get::<_, String>(0)?, &row.get::<_, String>(1)?, &row.get::<_, String>(4)?)
-                        .ok().map(|c| c.preview())
-                } else { None },
+                    cli::verified(
+                        &raw,
+                        &row.get::<_, String>(0)?,
+                        &row.get::<_, String>(1)?,
+                        &row.get::<_, String>(4)?,
+                    )
+                    .ok()
+                    .map(|c| c.preview())
+                } else {
+                    None
+                },
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -213,8 +223,8 @@ impl Registry {
             )?;
         } else {
             // An explicit local appearance install replaces the current selection atomically.
-            if p.kind()=="appearance" {
-                tx.execute("UPDATE plugins SET enabled=0 WHERE kind='appearance'",[])?;
+            if p.kind() == "appearance" {
+                tx.execute("UPDATE plugins SET enabled=0 WHERE kind='appearance'", [])?;
             }
             tx.execute(
                 "INSERT INTO plugins(id,version,body,sha,kind,enabled)

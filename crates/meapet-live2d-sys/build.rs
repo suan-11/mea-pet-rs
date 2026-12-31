@@ -42,9 +42,18 @@ fn main() {
         .join("Standard");
 
     for (label, path) in [
-        ("Core/include/Live2DCubismCore.h", core_include.join("Live2DCubismCore.h")),
-        ("Framework/src/CubismFramework.cpp", framework_src.join("CubismFramework.cpp")),
-        ("Samples/OpenGL/thirdParty/stb/stb_image.h", stb_include.join("stb_image.h")),
+        (
+            "Core/include/Live2DCubismCore.h",
+            core_include.join("Live2DCubismCore.h"),
+        ),
+        (
+            "Framework/src/CubismFramework.cpp",
+            framework_src.join("CubismFramework.cpp"),
+        ),
+        (
+            "Samples/OpenGL/thirdParty/stb/stb_image.h",
+            stb_include.join("stb_image.h"),
+        ),
         ("Framework OpenGL Standard shaders", shaders_dir.clone()),
     ] {
         assert!(
@@ -69,9 +78,7 @@ fn main() {
         framework_src.display()
     );
 
-    let use_static_crt = target_features
-        .split(',')
-        .any(|f| f.trim() == "crt-static");
+    let use_static_crt = target_features.split(',').any(|f| f.trim() == "crt-static");
 
     // 1. Build Cubism Framework static library (third-party code; suppress upstream warnings).
     let mut fw_build = cc::Build::new();
@@ -158,7 +165,10 @@ fn main() {
                 // library and stage the matching DLL beside the Windows executable.
                 let dll_dir = sdk_dir.join("Core/dll/windows").join(win_arch);
                 let import = dll_dir.join("Live2DCubismCore.lib");
-                assert!(dll_dir.join("Live2DCubismCore.dll").is_file(), "Missing Cubism Core DLL");
+                assert!(
+                    dll_dir.join("Live2DCubismCore.dll").is_file(),
+                    "Missing Cubism Core DLL"
+                );
                 println!("cargo:rerun-if-changed={}", import.display());
                 fs::copy(import, out_dir.join("libLive2DCubismCore.dll.a"))
                     .expect("copy Cubism Native import library");
@@ -170,7 +180,11 @@ fn main() {
             let crt_suffix = if use_static_crt { "MT" } else { "MD" };
             let lib_base = format!("Live2DCubismCore_{crt_suffix}");
             let lib_file = format!("{lib_base}.lib");
-            let base_dir = sdk_dir.join("Core").join("lib").join("windows").join(win_arch);
+            let base_dir = sdk_dir
+                .join("Core")
+                .join("lib")
+                .join("windows")
+                .join(win_arch);
             let toolset_dir = ["143", "142", "141"]
                 .iter()
                 .map(|ts| base_dir.join(ts))
@@ -187,7 +201,11 @@ fn main() {
         }
         "linux" => {
             let lib_dir = match target_arch.as_str() {
-                "x86_64" => sdk_dir.join("Core").join("lib").join("linux").join("x86_64"),
+                "x86_64" => sdk_dir
+                    .join("Core")
+                    .join("lib")
+                    .join("linux")
+                    .join("x86_64"),
                 "aarch64" => sdk_dir
                     .join("Core")
                     .join("lib")
@@ -297,7 +315,11 @@ fn main() {
             table_entries.push((format!("FrameworkShaders/{file_name}"), sym, bytes.len()));
         }
 
-        writeln!(f, "static const MeapetEmbeddedShader kMeapetEmbeddedShaders[] = {{").unwrap();
+        writeln!(
+            f,
+            "static const MeapetEmbeddedShader kMeapetEmbeddedShaders[] = {{"
+        )
+        .unwrap();
         for (vpath, sym, len) in &table_entries {
             writeln!(f, "    {{ \"{vpath}\", {sym}, {len} }},").unwrap();
         }

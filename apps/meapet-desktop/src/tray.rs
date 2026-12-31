@@ -259,13 +259,48 @@ mod win32_tray {
                 if event == WM_RBUTTONUP {
                     let menu = CreatePopupMenu();
                     if !menu.is_null() {
-                        AppendMenuW(menu, MF_STRING, CMD_SHOW_PANEL, to_wide("打开 MeaPet 交互面板").as_ptr());
-                        AppendMenuW(menu, MF_STRING, CMD_TOGGLE_PET, to_wide("显示 / 隐藏桌宠").as_ptr());
-                        AppendMenuW(menu, MF_STRING, CMD_TOGGLE_VOICE, to_wide("语音输入开始 / 停止").as_ptr());
-                        AppendMenuW(menu, MF_STRING, CMD_WATCH_NOW, to_wide("立即看屏观察").as_ptr());
-                        AppendMenuW(menu, MF_STRING, CMD_TOGGLE_STANDBY, to_wide("切换待机点击穿透").as_ptr());
-                        AppendMenuW(menu, MF_STRING, CMD_CANCEL_TURN, to_wide("取消当前回复").as_ptr());
-                        AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATES, to_wide("检查更新").as_ptr());
+                        AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            CMD_SHOW_PANEL,
+                            to_wide("打开 MeaPet 交互面板").as_ptr(),
+                        );
+                        AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            CMD_TOGGLE_PET,
+                            to_wide("显示 / 隐藏桌宠").as_ptr(),
+                        );
+                        AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            CMD_TOGGLE_VOICE,
+                            to_wide("语音输入开始 / 停止").as_ptr(),
+                        );
+                        AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            CMD_WATCH_NOW,
+                            to_wide("立即看屏观察").as_ptr(),
+                        );
+                        AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            CMD_TOGGLE_STANDBY,
+                            to_wide("切换待机点击穿透").as_ptr(),
+                        );
+                        AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            CMD_CANCEL_TURN,
+                            to_wide("取消当前回复").as_ptr(),
+                        );
+                        AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            CMD_CHECK_UPDATES,
+                            to_wide("检查更新").as_ptr(),
+                        );
                         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
                         AppendMenuW(menu, MF_STRING, CMD_QUIT, to_wide("退出 MeaPet").as_ptr());
                         let mut pt = POINT { x: 0, y: 0 };
@@ -337,10 +372,7 @@ mod win32_tray {
         }
     }
 
-    fn run_tray_thread(
-        shared: Arc<TrayShared>,
-        ready_tx: mpsc::Sender<Result<isize, String>>,
-    ) {
+    fn run_tray_thread(shared: Arc<TrayShared>, ready_tx: mpsc::Sender<Result<isize, String>>) {
         unsafe {
             let hinst: HINSTANCE = GetModuleHandleW(ptr::null());
             let class_name = to_wide("MeaPetTrayMessageClass");

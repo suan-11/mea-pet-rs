@@ -148,7 +148,9 @@ fn resolve_candidate_open_path(candidate: &Path) -> Option<(PathBuf, bool)> {
         if !candidate.is_file() {
             return None;
         }
-        let canonical = candidate.canonicalize().unwrap_or_else(|_| candidate.to_path_buf());
+        let canonical = candidate
+            .canonicalize()
+            .unwrap_or_else(|_| candidate.to_path_buf());
         Some((canonical, true))
     } else {
         // NEVER canonicalize a bare filename against CWD (prevents Windows CWE-427 DLL hijacking).
@@ -156,7 +158,9 @@ fn resolve_candidate_open_path(candidate: &Path) -> Option<(PathBuf, bool)> {
     }
 }
 
-pub fn probe_sherpa_library(explicit: Option<&Path>) -> Result<(NativeLibrary, PathBuf), (Vec<String>, Option<String>)> {
+pub fn probe_sherpa_library(
+    explicit: Option<&Path>,
+) -> Result<(NativeLibrary, PathBuf), (Vec<String>, Option<String>)> {
     let candidates = default_sherpa_candidates(explicit);
     let mut searched = Vec::new();
     for c in &candidates {

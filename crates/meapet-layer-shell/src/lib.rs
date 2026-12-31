@@ -108,7 +108,9 @@ impl fmt::Display for LayerShellError {
                 f,
                 "RGBA pixel buffer length mismatch: expected {expected} bytes, got {actual}"
             ),
-            LayerShellError::OperationFailed(msg) => write!(f, "layer-shell operation failed: {msg}"),
+            LayerShellError::OperationFailed(msg) => {
+                write!(f, "layer-shell operation failed: {msg}")
+            }
         }
     }
 }
@@ -294,28 +296,44 @@ impl LayerSurface {
     #[cfg(target_os = "linux")]
     pub fn set_input_rects(&self, rects: Vec<InputRect>) -> Result<(), LayerShellError> {
         use crate::state::{guarded, sticky_text, Phase};
-        guarded("LayerSurface::set_input_rects", |b|{
-            let h = self.handle.raw();
-            b.guard_ctx(h).map_err(|s| LayerShellError::OperationFailed(s.into()))?;
-            let ctx = &mut b.live_entry_mut(h).unwrap().ctx;
-            if ctx.input_rects.as_ref() == Some(&rects) { return Ok(()) }
-            ctx.input_rects = Some(rects);
-            if !ctx.click_through { b.refresh_input_region(h); }
-            if b.phase == Phase::Poisoned { return Err(LayerShellError::Internal(sticky_text())) }
-            Ok(())
-        }, |_| Err(LayerShellError::Internal(sticky_text())))
+        guarded(
+            "LayerSurface::set_input_rects",
+            |b| {
+                let h = self.handle.raw();
+                b.guard_ctx(h)
+                    .map_err(|s| LayerShellError::OperationFailed(s.into()))?;
+                let ctx = &mut b.live_entry_mut(h).unwrap().ctx;
+                if ctx.input_rects.as_ref() == Some(&rects) {
+                    return Ok(());
+                }
+                ctx.input_rects = Some(rects);
+                if !ctx.click_through {
+                    b.refresh_input_region(h);
+                }
+                if b.phase == Phase::Poisoned {
+                    return Err(LayerShellError::Internal(sticky_text()));
+                }
+                Ok(())
+            },
+            |_| Err(LayerShellError::Internal(sticky_text())),
+        )
     }
 
     /// Forward events from this surface's Wayland connection to a UI event loop.
     #[cfg(target_os = "linux")]
     pub fn listen(&self, tx: std::sync::mpsc::Sender<PointerEvent>) -> Result<(), LayerShellError> {
         use crate::state::{guarded, sticky_text};
-        guarded("LayerSurface::listen", |b|{
-            let h = self.handle.raw();
-            b.guard_ctx(h).map_err(|s| LayerShellError::OperationFailed(s.into()))?;
-            b.live_entry_mut(h).unwrap().ctx.pointer_tx = Some(tx);
-            Ok(())
-        }, |_| Err(LayerShellError::Internal(sticky_text())))
+        guarded(
+            "LayerSurface::listen",
+            |b| {
+                let h = self.handle.raw();
+                b.guard_ctx(h)
+                    .map_err(|s| LayerShellError::OperationFailed(s.into()))?;
+                b.live_entry_mut(h).unwrap().ctx.pointer_tx = Some(tx);
+                Ok(())
+            },
+            |_| Err(LayerShellError::Internal(sticky_text())),
+        )
     }
 
     /// Creates a new layer surface via [`LayerShell::create_surface`].
@@ -383,7 +401,11 @@ mod platform {
     use crate::{LayerShellCounters, LayerShellError, LayerSurfaceHandle};
 
     pub(crate) fn init() -> Result<(), LayerShellError> {
-        let stale = guarded("LayerShell::init", |b| b.begin_init(), |_| StalePump::Took(None));
+        let stale = guarded(
+            "LayerShell::init",
+            |b| b.begin_init(),
+            |_| StalePump::Took(None),
+        );
         match stale {
             StalePump::AlreadyReady => return Ok(()),
             StalePump::Took(pump) => {
@@ -741,7 +763,10 @@ mod tests {
     #[test]
     fn non_linux_stubs_return_unsupported_platform_safely() {
         assert!(!LayerShell::is_supported_platform());
-        assert_eq!(LayerShell::init(), Err(LayerShellError::UnsupportedPlatform));
+        assert_eq!(
+            LayerShell::init(),
+            Err(LayerShellError::UnsupportedPlatform)
+        );
         LayerShell::cleanup();
         assert_eq!(
             LayerShell::create_surface(400, 400, 0, 0),

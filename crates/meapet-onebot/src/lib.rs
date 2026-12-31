@@ -72,14 +72,18 @@ pub struct OneBotStats {
 pub enum OneBotDoctorStatus {
     Disabled,
     Idle,
-    InvalidConfig { issues: Vec<String> },
+    InvalidConfig {
+        issues: Vec<String>,
+    },
     Running {
         reply_mode: String,
         upstream_senders: usize,
         listening_endpoints: Vec<String>,
         stats: OneBotStats,
     },
-    Failed { reason: String },
+    Failed {
+        reason: String,
+    },
 }
 
 struct TurnQueueState {
@@ -152,9 +156,7 @@ impl OneBotService {
         }
 
         let push_client = reqwest::Client::builder()
-            .timeout(Duration::from_secs_f64(
-                config.hub.push_timeout_s,
-            ))
+            .timeout(Duration::from_secs_f64(config.hub.push_timeout_s))
             .build()
             .map_err(|e| format!("failed to build OneBot push client: {e}"))?;
 
@@ -199,7 +201,10 @@ impl OneBotService {
         let mut groups: BTreeMap<(String, u16), Vec<InboundEndpoint>> = BTreeMap::new();
         if config.reverse_ws.enabled {
             groups
-                .entry((validation::bind_host(&config.reverse_ws.host), config.reverse_ws.port))
+                .entry((
+                    validation::bind_host(&config.reverse_ws.host),
+                    config.reverse_ws.port,
+                ))
                 .or_default()
                 .push(InboundEndpoint::ReverseWs {
                     path: normalize_http_path(&config.reverse_ws.path),
@@ -208,7 +213,10 @@ impl OneBotService {
         }
         if config.http_post.enabled {
             groups
-                .entry((validation::bind_host(&config.http_post.host), config.http_post.port))
+                .entry((
+                    validation::bind_host(&config.http_post.host),
+                    config.http_post.port,
+                ))
                 .or_default()
                 .push(InboundEndpoint::HttpPost {
                     path: normalize_http_path(&config.http_post.path),
@@ -294,16 +302,21 @@ impl OneBotService {
 
         if config.forward_ws.enabled {
             let inner_fwd = Arc::clone(&inner);
-            tasks.push(tokio::spawn(async move { run_forward_ws_loop(inner_fwd).await }));
+            tasks.push(tokio::spawn(
+                async move { run_forward_ws_loop(inner_fwd).await },
+            ));
         }
         for (listener, router) in servers {
             let sd = shutdown.clone();
             tasks.push(tokio::spawn(async move {
-                let _ = axum::serve(listener, router.into_make_service_with_connect_info::<LocalDestination>())
-                    .with_graceful_shutdown(async move {
-                        sd.cancelled().await;
-                    })
-                    .await;
+                let _ = axum::serve(
+                    listener,
+                    router.into_make_service_with_connect_info::<LocalDestination>(),
+                )
+                .with_graceful_shutdown(async move {
+                    sd.cancelled().await;
+                })
+                .await;
             }));
         }
 
@@ -320,26 +333,45 @@ impl OneBotService {
     /// Only the verified native panel can initiate this operation. Enforces an
     /// in-flight guard and a short cooldown that resets on reload or reconnect.
     pub async fn private_test(
-        &self, recipient: i64, in_flight: &std::sync::atomic::AtomicBool,
-        compose: impl std::future::Future<Output=Result<String,&'static str>>,
+        &self,
+        recipient: i64,
+        in_flight: &std::sync::atomic::AtomicBool,
+        compose: impl std::future::Future<Output = Result<String, &'static str>>,
     ) -> &'static str {
-        self.private_test_with_cooldown(recipient, in_flight, Self::PRIVATE_TEST_COOLDOWN, compose).await
+        self.private_test_with_cooldown(recipient, in_flight, Self::PRIVATE_TEST_COOLDOWN, compose)
+            .await
     }
 
     pub async fn private_test_with_cooldown(
-        &self, recipient: i64, in_flight: &std::sync::atomic::AtomicBool, cooldown: Duration,
-        compose: impl std::future::Future<Output=Result<String,&'static str>>,
+        &self,
+        recipient: i64,
+        in_flight: &std::sync::atomic::AtomicBool,
+        cooldown: Duration,
+        compose: impl std::future::Future<Output = Result<String, &'static str>>,
     ) -> &'static str {
-        if !(10_000..=999_999_999_999).contains(&recipient) {return "invalid";}
-        if in_flight.load(Ordering::Acquire) {return "already";}
-        if self.inner.private_probe_last.lock().unwrap_or_else(|e| e.into_inner())
+        if !(10_000..=999_999_999_999).contains(&recipient) {
+            return "invalid";
+        }
+        if in_flight.load(Ordering::Acquire) {
+            return "already";
+        }
+        if self
+            .inner
+            .private_probe_last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
             .is_some_and(|at| at.elapsed() < cooldown)
         {
             return "already";
         }
-        let to=ConversationTarget::Private {user_id:recipient};
-        let pin=match self.owner_connection(Some(&to)){Ok(pin)=>pin,Err(code)=>return code};
-        if in_flight.swap(true,Ordering::AcqRel){return "already";}
+        let to = ConversationTarget::Private { user_id: recipient };
+        let pin = match self.owner_connection(Some(&to)) {
+            Ok(pin) => pin,
+            Err(code) => return code,
+        };
+        if in_flight.swap(true, Ordering::AcqRel) {
+            return "already";
+        }
         struct Release<'a>(&'a std::sync::atomic::AtomicBool);
         impl Drop for Release<'_> {
             fn drop(&mut self) {
@@ -347,66 +379,109 @@ impl OneBotService {
             }
         }
         let _guard = Release(in_flight);
-        let message=match compose.await{
-            Ok(body) if !body.trim().is_empty()=>body,
-            error=>{
+        let message = match compose.await {
+            Ok(body) if !body.trim().is_empty() => body,
+            error => {
                 // The network action was never attempted. No automatic retry.
                 return error.err().unwrap_or("not_composed");
             }
         };
-        *self.inner.private_probe_last.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
-        self.send_confirmed_text(&pin,&to,&message).await
+        *self
+            .inner
+            .private_probe_last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        self.send_confirmed_text(&pin, &to, &message).await
     }
 
     // This is not a Hub action. Only the owner's trusted chat controller has
     // access to the opaque connection pin. Never repick a fallback sender.
-    fn owner_sender(&self, target: Option<&ConversationTarget>) -> Result<Arc<dyn UpstreamSender>, &'static str> {
+    fn owner_sender(
+        &self,
+        target: Option<&ConversationTarget>,
+    ) -> Result<Arc<dyn UpstreamSender>, &'static str> {
         let cfg = &self.inner.config;
         if !cfg.enabled || !cfg.reverse_ws.enabled || self.inner.shutdown.is_cancelled() {
             return Err("disconnected");
         }
-        if cfg.reverse_ws.access_token.trim().is_empty() { return Err("unauthenticated"); }
+        if cfg.reverse_ws.access_token.trim().is_empty() {
+            return Err("unauthenticated");
+        }
         let sender = self.inner.senders.single_reverse()?;
-        if sender.bot_id().is_some_and(|bot| !cfg.self_ids.is_empty() && !cfg.self_ids.contains(&bot)) {
+        if sender
+            .bot_id()
+            .is_some_and(|bot| !cfg.self_ids.is_empty() && !cfg.self_ids.contains(&bot))
+        {
             return Err("identity");
         }
         let allow = &cfg.allow;
         match target {
             Some(ConversationTarget::Private { user_id }) => {
-                if !allow.private { return Err("private_off"); }
-                if !allow.users.is_empty() && !allow.users.contains(user_id) { return Err("restricted"); }
-                if cfg.self_ids.contains(user_id) || sender.bot_id() == Some(*user_id) { return Err("self"); }
-                if !(10_000..=999_999_999_999i64).contains(user_id) { return Err("invalid"); }
+                if !allow.private {
+                    return Err("private_off");
+                }
+                if !allow.users.is_empty() && !allow.users.contains(user_id) {
+                    return Err("restricted");
+                }
+                if cfg.self_ids.contains(user_id) || sender.bot_id() == Some(*user_id) {
+                    return Err("self");
+                }
+                if !(10_000..=999_999_999_999i64).contains(user_id) {
+                    return Err("invalid");
+                }
             }
             Some(ConversationTarget::Group { group_id }) => {
-                if !allow.groups { return Err("group_off"); }
-                if !allow.group_ids.is_empty() && !allow.group_ids.contains(group_id) { return Err("restricted"); }
-                if !(10_000..=999_999_999_999i64).contains(group_id) { return Err("invalid"); }
+                if !allow.groups {
+                    return Err("group_off");
+                }
+                if !allow.group_ids.is_empty() && !allow.group_ids.contains(group_id) {
+                    return Err("restricted");
+                }
+                if !(10_000..=999_999_999_999i64).contains(group_id) {
+                    return Err("invalid");
+                }
             }
             None => {}
         }
         Ok(sender)
     }
 
-    pub fn owner_connection(&self, target: Option<&ConversationTarget>) -> Result<String, &'static str> {
+    pub fn owner_connection(
+        &self,
+        target: Option<&ConversationTarget>,
+    ) -> Result<String, &'static str> {
         self.owner_sender(target).map(|s| s.source_id().to_owned())
     }
 
-    pub async fn send_confirmed_text(&self, pin: &str, target: &ConversationTarget, text: &str) -> &'static str {
-        if text.trim().is_empty() || text.len() > 8192 { return "invalid"; }
+    pub async fn send_confirmed_text(
+        &self,
+        pin: &str,
+        target: &ConversationTarget,
+        text: &str,
+    ) -> &'static str {
+        if text.trim().is_empty() || text.len() > 8192 {
+            return "invalid";
+        }
         match self.owner_sender(Some(target)) {
-            Ok(sender) if sender.source_id() == pin => Self::submit_text(sender, target, text).await,
+            Ok(sender) if sender.source_id() == pin => {
+                Self::submit_text(sender, target, text).await
+            }
             Ok(_) => "changed",
             Err(reason) => reason,
         }
     }
 
-    async fn submit_text(sender: Arc<dyn UpstreamSender>, target: &ConversationTarget, text: &str) -> &'static str {
+    async fn submit_text(
+        sender: Arc<dyn UpstreamSender>,
+        target: &ConversationTarget,
+        text: &str,
+    ) -> &'static str {
         let (action, params) = text_action(target, text);
         let reply = sender.call(action, params).await;
         // Do not return platform data, identifiers, or upstream error messages.
         let message_id = &reply.data["message_id"];
-        let valid_id = message_id.as_i64()
+        let valid_id = message_id
+            .as_i64()
             .or_else(|| message_id.as_str()?.parse::<i64>().ok())
             .is_some_and(|n| n != 0);
         match (reply.status.as_str(), reply.retcode) {
@@ -498,7 +573,8 @@ impl OneBotService {
                 None
             }
         };
-        if let (Some(turn), Some(text)) = (active, fallback_reply.filter(|s| !s.trim().is_empty())) {
+        if let (Some(turn), Some(text)) = (active, fallback_reply.filter(|s| !s.trim().is_empty()))
+        {
             let _ = self
                 .inner
                 .send_target_reply(&turn.target, text.trim(), Some(&turn.source))
@@ -765,7 +841,11 @@ async fn read_bounded_json_object(body: Body) -> Result<Value, (StatusCode, Json
         .map_err(|_| {
             (
                 StatusCode::PAYLOAD_TOO_LARGE,
-                Json(ApiResponse::failed(102, "request body exceeds 8 MiB limit", None)),
+                Json(ApiResponse::failed(
+                    102,
+                    "request body exceeds 8 MiB limit",
+                    None,
+                )),
             )
         })?;
     let val: Value = serde_json::from_slice(&bytes).map_err(|_| {
@@ -777,7 +857,11 @@ async fn read_bounded_json_object(body: Body) -> Result<Value, (StatusCode, Json
     if !val.is_object() {
         return Err((
             StatusCode::BAD_REQUEST,
-            Json(ApiResponse::failed(100, "JSON root must be an object", None)),
+            Json(ApiResponse::failed(
+                100,
+                "JSON root must be an object",
+                None,
+            )),
         ));
     }
     Ok(val)
@@ -894,7 +978,11 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_>> for
     }
 }
 
-fn reverse_headers_ok(headers: &HeaderMap, listener: SocketAddr, local: Option<SocketAddr>) -> bool {
+fn reverse_headers_ok(
+    headers: &HeaderMap,
+    listener: SocketAddr,
+    local: Option<SocketAddr>,
+) -> bool {
     let destination = if listener.ip().is_unspecified() {
         let Some(addr) = local else { return false };
         if addr.ip().is_unspecified() || addr.port() != listener.port() {
@@ -917,7 +1005,10 @@ fn text_action(target: &ConversationTarget, text: &str) -> (&'static str, Map<St
     };
     let mut params = Map::new();
     params.insert(key.into(), json!(id));
-    params.insert("message".into(), json!([{"type":"text","data":{"text":text}}]));
+    params.insert(
+        "message".into(),
+        json!([{"type":"text","data":{"text":text}}]),
+    );
     (action, params)
 }
 
@@ -945,7 +1036,9 @@ async fn handle_reverse_ws(
             .into_response();
     }
     let inner = Arc::clone(&st.inner);
-    let bot = headers.get("x-self-id").and_then(|v| v.to_str().ok()?.parse::<i64>().ok());
+    let bot = headers
+        .get("x-self-id")
+        .and_then(|v| v.to_str().ok()?.parse::<i64>().ok());
     ws.on_upgrade(move |socket| serve_reverse_ws_session(socket, inner, bot))
 }
 
@@ -958,7 +1051,10 @@ async fn serve_reverse_ws_session(socket: WebSocket, inner: Arc<ServiceInner>, b
         transport::WsSessionSender::new(source_id.clone(), out_tx, Duration::from_secs(15));
     sender.observe_identity(bot.unwrap_or_default());
     inner.senders.register(sender.clone());
-    *inner.private_probe_last.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *inner
+        .private_probe_last
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
 
     let shutdown = inner.shutdown.clone();
     loop {
@@ -1097,11 +1193,8 @@ async fn run_forward_ws_loop(inner: Arc<ServiceInner>) {
             backoff_ms = initial;
             let (mut ws_tx, mut ws_rx) = ws.split();
             let (out_tx, mut out_rx) = mpsc::channel::<String>(64);
-            let (sender, pending) = transport::WsSessionSender::new(
-                source_id.clone(),
-                out_tx,
-                Duration::from_secs(15),
-            );
+            let (sender, pending) =
+                transport::WsSessionSender::new(source_id.clone(), out_tx, Duration::from_secs(15));
             inner.senders.register(sender);
 
             loop {
@@ -1160,7 +1253,9 @@ mod tests {
         assert_eq!(cq_unescape("a&#91;b&#93;c&#44;d&amp;e"), "a[b]c,d&e");
 
         let segs = normalize_message(
-            Some(&json!("[CQ:at,qq=10001] 你好 [CQ:image,url=https://evil.invalid/ssrf.png]")),
+            Some(&json!(
+                "[CQ:at,qq=10001] 你好 [CQ:image,url=https://evil.invalid/ssrf.png]"
+            )),
             None,
         );
         let (text, mentions, _) = segments_to_plain_text_and_mentions(&segs);
@@ -1208,7 +1303,11 @@ mod tests {
         }
         headers.remove("origin");
         headers.insert("host", "127.0.0.1:6199".parse().unwrap());
-        assert!(reverse_headers_ok(&headers, any, Some("127.0.0.1:6199".parse().unwrap())));
+        assert!(reverse_headers_ok(
+            &headers,
+            any,
+            Some("127.0.0.1:6199".parse().unwrap())
+        ));
     }
 
     #[test]
@@ -1242,18 +1341,23 @@ mod tests {
 
     #[tokio::test]
     async fn master_switch_without_channels_is_idle() {
-        let mut cfg=OneBotConfig {enabled:true,..OneBotConfig::default()};
-        cfg.allow.private=false;
-        cfg.allow.groups=false;
-        cfg.forward_ws.url="not a valid ws endpoint".to_string();
+        let mut cfg = OneBotConfig {
+            enabled: true,
+            ..OneBotConfig::default()
+        };
+        cfg.allow.private = false;
+        cfg.allow.groups = false;
+        cfg.forward_ws.url = "not a valid ws endpoint".to_string();
         assert!(!cfg.has_transport());
         assert!(validate_onebot_config(&cfg).is_empty());
-        let service=OneBotService::start(cfg.clone()).await.unwrap();
-        assert_eq!(service.doctor_status(),OneBotDoctorStatus::Idle);
+        let service = OneBotService::start(cfg.clone()).await.unwrap();
+        assert_eq!(service.doctor_status(), OneBotDoctorStatus::Idle);
         assert!(service.listening_addrs().is_empty());
         service.shutdown();
-        cfg.forward_ws.enabled=true;
-        assert!(validate_onebot_config(&cfg).iter().any(|s|s.contains("onebot.forward_ws.url")));
+        cfg.forward_ws.enabled = true;
+        assert!(validate_onebot_config(&cfg)
+            .iter()
+            .any(|s| s.contains("onebot.forward_ws.url")));
     }
 
     #[tokio::test]
@@ -1372,9 +1476,8 @@ mod tests {
         let srv_for_reply = Arc::clone(&service);
         let tid = turn.turn_id.clone();
         let reply_payload = "你好呀，主人！[CQ:image,file=file:///etc/passwd][CQ:at,qq=all]";
-        let reply_task = tokio::spawn(async move {
-            srv_for_reply.complete_turn(&tid, reply_payload).await
-        });
+        let reply_task =
+            tokio::spawn(async move { srv_for_reply.complete_turn(&tid, reply_payload).await });
 
         let api_call_raw = tokio::time::timeout(Duration::from_secs(2), rev_rx.next())
             .await
@@ -1464,7 +1567,9 @@ mod tests {
         cfg.hub.enabled = true;
         cfg.hub.port = 0;
         cfg.hub.access_token = "$MEAPET_TEST_ONEBOT_TOK".to_string();
-        let service = OneBotService::start(cfg).await.expect("start with env token");
+        let service = OneBotService::start(cfg)
+            .await
+            .expect("start with env token");
         let addr = service.listening_addrs()[0].clone();
         let http = reqwest::Client::new();
 
@@ -1507,9 +1612,10 @@ mod tests {
         cswsh_req
             .headers_mut()
             .insert("Origin", "https://evil.example".parse().unwrap());
-        cswsh_req
-            .headers_mut()
-            .insert("Authorization", "Bearer resolved-secret-42".parse().unwrap());
+        cswsh_req.headers_mut().insert(
+            "Authorization",
+            "Bearer resolved-secret-42".parse().unwrap(),
+        );
         assert!(tokio_tungstenite::connect_async(cswsh_req).await.is_err());
 
         // Legitimate JSON request with resolved env token succeeds

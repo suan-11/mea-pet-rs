@@ -82,7 +82,11 @@ impl DoctorReport {
         use BackendDoctorStatus::*;
         let chat = if cfg.llm.mode == "agent" {
             match &self.backend {
-                Ready { .. } if super::model_router::preflight_chat(cfg, choice, "", false).is_ok() => "ready",
+                Ready { .. }
+                    if super::model_router::preflight_chat(cfg, choice, "", false).is_ok() =>
+                {
+                    "ready"
+                }
                 AgentConnecting { .. } => "connecting",
                 MissingApiKey { .. } => "missing",
                 _ => "failed",
@@ -91,9 +95,12 @@ impl DoctorReport {
             "missing"
         } else if super::model_router::preflight_chat(cfg, choice, "", false).is_ok() {
             "configured"
-        } else if cfg.model_router.models.iter().all(|m| {
-            !m.authorized || !m.allows_usage(meapet_config::router::Use::Chat)
-        }) {
+        } else if cfg
+            .model_router
+            .models
+            .iter()
+            .all(|m| !m.authorized || !m.allows_usage(meapet_config::router::Use::Chat))
+        {
             "missing"
         } else {
             "failed"

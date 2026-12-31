@@ -183,7 +183,8 @@ impl VisionService {
         if cloud_target && !vision.allow_cloud {
             return Ok(VisionCaptureResult::Denied {
                 status: "cloud_disallowed",
-                safe_message: "未开启允许云端识图（allow_cloud=false），已拒绝外发截图。".to_string(),
+                safe_message: "未开启允许云端识图（allow_cloud=false），已拒绝外发截图。"
+                    .to_string(),
             });
         }
 
@@ -266,7 +267,8 @@ impl VisionService {
         if cloud_target && !vision.allow_cloud {
             return Ok(VisionCaptureResult::Denied {
                 status: "cloud_disallowed",
-                safe_message: "未开启允许云端识图（allow_cloud=false），已拒绝外发截图。".to_string(),
+                safe_message: "未开启允许云端识图（allow_cloud=false），已拒绝外发截图。"
+                    .to_string(),
             });
         }
 
@@ -363,7 +365,10 @@ mod tests {
     impl ScreenCapturer for FakeCapturer {
         fn capture(&self, _scope: &CaptureScope) -> Result<CapturedImage, CaptureError> {
             // 2x2 opaque sakura pixel block encoded strictly in memory
-            let rgba = vec![0xFF, 0x9D, 0xBE, 0xFF, 0xFF, 0x9D, 0xBE, 0xFF, 0x2E, 0x24, 0x40, 0xFF, 0x2E, 0x24, 0x40, 0xFF];
+            let rgba = vec![
+                0xFF, 0x9D, 0xBE, 0xFF, 0xFF, 0x9D, 0xBE, 0xFF, 0x2E, 0x24, 0x40, 0xFF, 0x2E, 0x24,
+                0x40, 0xFF,
+            ];
             CapturedImage::from_rgba8(2, 2, &rgba)
         }
     }
@@ -468,7 +473,13 @@ mod tests {
         };
 
         let res = service
-            .request_capture(&vis, &llm, "slow-1".to_string(), CaptureScope::FullScreen, "test".to_string())
+            .request_capture(
+                &vis,
+                &llm,
+                "slow-1".to_string(),
+                CaptureScope::FullScreen,
+                "test".to_string(),
+            )
             .await
             .unwrap();
         assert!(matches!(
@@ -520,7 +531,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn watcher_session_consent_reuses_within_session_without_weakening_per_shot_mcp_capture() {
+    async fn watcher_session_consent_reuses_within_session_without_weakening_per_shot_mcp_capture()
+    {
         let prompter = Arc::new(CountingPrompter {
             calls: AtomicUsize::new(0),
             delay: Duration::ZERO,
@@ -546,14 +558,26 @@ mod tests {
         // First watcher tick prompts once; second watcher tick reuses session approval.
         assert!(matches!(
             service
-                .request_watcher_capture(&vis, &llm, "w-1".into(), CaptureScope::FullScreen, "watch".into())
+                .request_watcher_capture(
+                    &vis,
+                    &llm,
+                    "w-1".into(),
+                    CaptureScope::FullScreen,
+                    "watch".into()
+                )
                 .await
                 .unwrap(),
             VisionCaptureResult::Captured { .. }
         ));
         assert!(matches!(
             service
-                .request_watcher_capture(&vis, &llm, "w-2".into(), CaptureScope::FullScreen, "watch".into())
+                .request_watcher_capture(
+                    &vis,
+                    &llm,
+                    "w-2".into(),
+                    CaptureScope::FullScreen,
+                    "watch".into()
+                )
                 .await
                 .unwrap(),
             VisionCaptureResult::Captured { .. }
@@ -563,7 +587,13 @@ mod tests {
         // External/MCP per-shot capture NEVER reuses watcher session approval.
         assert!(matches!(
             service
-                .request_capture(&vis, &llm, "mcp-1".into(), CaptureScope::FullScreen, "mcp".into())
+                .request_capture(
+                    &vis,
+                    &llm,
+                    "mcp-1".into(),
+                    CaptureScope::FullScreen,
+                    "mcp".into()
+                )
                 .await
                 .unwrap(),
             VisionCaptureResult::Captured { .. }
@@ -574,15 +604,30 @@ mod tests {
         llm.direct.api_base = "https://api.openai.com/v1".to_string();
         assert!(matches!(
             service
-                .request_watcher_capture(&vis, &llm, "w-3".into(), CaptureScope::FullScreen, "watch".into())
+                .request_watcher_capture(
+                    &vis,
+                    &llm,
+                    "w-3".into(),
+                    CaptureScope::FullScreen,
+                    "watch".into()
+                )
                 .await
                 .unwrap(),
-            VisionCaptureResult::Denied { status: "blocked", .. }
+            VisionCaptureResult::Denied {
+                status: "blocked",
+                ..
+            }
         ));
         vis.allow_cloud = true;
         assert!(matches!(
             service
-                .request_watcher_capture(&vis, &llm, "w-4".into(), CaptureScope::FullScreen, "watch".into())
+                .request_watcher_capture(
+                    &vis,
+                    &llm,
+                    "w-4".into(),
+                    CaptureScope::FullScreen,
+                    "watch".into()
+                )
                 .await
                 .unwrap(),
             VisionCaptureResult::Captured { .. }
@@ -593,7 +638,13 @@ mod tests {
         service.clear_watcher_consent();
         assert!(matches!(
             service
-                .request_watcher_capture(&vis, &llm, "w-5".into(), CaptureScope::FullScreen, "watch".into())
+                .request_watcher_capture(
+                    &vis,
+                    &llm,
+                    "w-5".into(),
+                    CaptureScope::FullScreen,
+                    "watch".into()
+                )
                 .await
                 .unwrap(),
             VisionCaptureResult::Captured { .. }

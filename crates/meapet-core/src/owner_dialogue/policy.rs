@@ -66,13 +66,16 @@ impl Claims {
             }
             let negative = UNSENT.is_match(part);
             r.unsent |= negative;
-            r.sent |= !negative && SENT.find_iter(part).any(|m| {
-                // 出发 is a single verb about travelling, not a send action.
-                !(m.as_str().starts_with('发') && part[..m.start()].ends_with('出'))
-            });
+            r.sent |= !negative
+                && SENT.find_iter(part).any(|m| {
+                    // 出发 is a single verb about travelling, not a send action.
+                    !(m.as_str().starts_with('发') && part[..m.start()].ends_with('出'))
+                });
             // "如果收到了" / "看到的话" invite a response. They are not
             // evidence of delivery. Standalone delivery claims stay invalid.
-            let conditional = ["如果", "要是", "假如", "倘若"].iter().any(|p|part.trim_start().starts_with(*p))
+            let conditional = ["如果", "要是", "假如", "倘若"]
+                .iter()
+                .any(|p| part.trim_start().starts_with(*p))
                 || part.ends_with("的话")
                 || part.contains("收到了就")
                 || part.contains("看到了就");
@@ -288,11 +291,12 @@ impl Fact {
         use Fact::*;
         // Registering a one-shot notice and finishing the underlying job
         // are separate events. No conversational cue can grant either.
-        if !matches!(self,Scheduled|AlreadyScheduled) && crate::turn_facts::notice_promise(s) {
+        if !matches!(self, Scheduled | AlreadyScheduled) && crate::turn_facts::notice_promise(s) {
             return false;
         }
-        if !matches!(self,CompletedSent|CompletedUnknown|CompletedUnsent)
-            && crate::turn_facts::finished_job(s) {
+        if !matches!(self, CompletedSent | CompletedUnknown | CompletedUnsent)
+            && crate::turn_facts::finished_job(s)
+        {
             return false;
         }
         let c = Claims::in_text(s);

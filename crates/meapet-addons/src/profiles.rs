@@ -38,7 +38,9 @@ pub struct Profiles {
 
 impl Plugin {
     pub(crate) fn kind(&self) -> &'static str {
-        if self.cli.is_some() { return "cli"; }
+        if self.cli.is_some() {
+            return "cli";
+        }
         match &self.profile {
             Some(p) if p.voice.is_some() => "voice",
             Some(p) if p.model.is_some() => "model",
@@ -210,21 +212,29 @@ impl Profiles {
 
 /// An API 2 appearance or an explicit desktop file choice. Legacy directories,
 /// the working directory and ambient environment are never searched for art.
-#[derive(Clone,Debug,Default,PartialEq,Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Appearance {
     pub sprite: Option<std::path::PathBuf>,
     pub model: Option<std::path::PathBuf>,
     pub revision: Option<String>,
 }
 
-fn regular(path:&Path,dir:bool)->bool{
-    let Ok(m)=std::fs::symlink_metadata(path) else {return false};
+fn regular(path: &Path, dir: bool) -> bool {
+    let Ok(m) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if m.file_attributes() & 0x400!=0 {return false;}
+        if m.file_attributes() & 0x400 != 0 {
+            return false;
+        }
     }
-    if dir {m.is_dir()}else{m.is_file() && m.len()>0 && m.len()<=32*1024*1024}
+    if dir {
+        m.is_dir()
+    } else {
+        m.is_file() && m.len() > 0 && m.len() <= 32 * 1024 * 1024
+    }
 }
 
 impl Appearance {
@@ -238,7 +248,8 @@ impl Appearance {
         }
         #[cfg(windows)]
         if !matches!(path.components().next(), Some(Component::Prefix(p))
-            if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))) {
+            if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
+        {
             return Err(local);
         }
         let parent = path.parent().ok_or(local)?;
@@ -251,13 +262,19 @@ impl Appearance {
                 _ => return Err("找不到本机形象目录，或目录包含文件链接。"),
             }
         }
-        let name = path.file_name().and_then(|s| s.to_str()).ok_or(local)?.to_ascii_lowercase();
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or(local)?
+            .to_ascii_lowercase();
         if name.contains(':') || !regular(path, false) {
             return Err("找不到形象文件，或文件为空、是链接、超过 32 MB。");
         }
         if live {
             if !name.ends_with(".model3.json") || !model_references_local(parent, path) {
-                return Err("无法读取 Live2D 模型。请检查 .model3.json 及同目录下的模型和贴图文件。");
+                return Err(
+                    "无法读取 Live2D 模型。请检查 .model3.json 及同目录下的模型和贴图文件。",
+                );
             }
         } else if !name.ends_with(".png") && !name.ends_with(".webp") {
             return Err("请选择 PNG 或 WebP 立绘。");
@@ -267,51 +284,89 @@ impl Appearance {
 }
 
 impl Profiles {
-    pub fn appearance(&self,dir:&Path)->Appearance {
-        let mut found=Appearance{revision:self.appearance_revision.clone(),..Default::default()};
-        let Some(id)=self.sprite.as_ref().or(self.live2d.as_ref()).filter(|s|valid_id(s)) else{return found};
-        let mut folder=dir.to_owned();
-        for component in ["addons","appearances",id.as_str()] {
+    pub fn appearance(&self, dir: &Path) -> Appearance {
+        let mut found = Appearance {
+            revision: self.appearance_revision.clone(),
+            ..Default::default()
+        };
+        let Some(id) = self
+            .sprite
+            .as_ref()
+            .or(self.live2d.as_ref())
+            .filter(|s| valid_id(s))
+        else {
+            return found;
+        };
+        let mut folder = dir.to_owned();
+        for component in ["addons", "appearances", id.as_str()] {
             folder.push(component);
-            if !regular(&folder,true){return found;}
+            if !regular(&folder, true) {
+                return found;
+            }
         }
-        found.sprite=["sprite.png","sprite.webp"].iter().map(|name|folder.join(name)).find(|p|regular(p,false));
-        if self.live2d.is_some(){
-            let model=folder.join("model.model3.json");
-            if regular(&model,false) && model_references_local(&folder,&model){found.model=Some(model);}
+        found.sprite = ["sprite.png", "sprite.webp"]
+            .iter()
+            .map(|name| folder.join(name))
+            .find(|p| regular(p, false));
+        if self.live2d.is_some() {
+            let model = folder.join("model.model3.json");
+            if regular(&model, false) && model_references_local(&folder, &model) {
+                found.model = Some(model);
+            }
         }
         found
     }
 }
 
-fn model_references_local(dir:&Path,path:&Path)->bool{
-    fn valid(dir:&Path,name:&str)->bool{
+fn model_references_local(dir: &Path, path: &Path) -> bool {
+    fn valid(dir: &Path, name: &str) -> bool {
         let name = name.strip_prefix("./").unwrap_or(name);
-        if name.is_empty() || name.contains(['\\',':']) || name.starts_with('/') || name.chars().any(char::is_control) {return false;}
-        let mut path=dir.to_owned();
-        let mut parts=name.split('/').peekable();
-        while let Some(part)=parts.next(){
-            if part.is_empty() || part=="." || part==".." || part.ends_with([' ','.']){return false;}
+        if name.is_empty()
+            || name.contains(['\\', ':'])
+            || name.starts_with('/')
+            || name.chars().any(char::is_control)
+        {
+            return false;
+        }
+        let mut path = dir.to_owned();
+        let mut parts = name.split('/').peekable();
+        while let Some(part) = parts.next() {
+            if part.is_empty() || part == "." || part == ".." || part.ends_with([' ', '.']) {
+                return false;
+            }
             path.push(part);
-            if !regular(&path,parts.peek().is_some()){return false;}
+            if !regular(&path, parts.peek().is_some()) {
+                return false;
+            }
         }
         true
     }
-    fn visit(dir:&Path,node:&serde_json::Value)->bool{
+    fn visit(dir: &Path, node: &serde_json::Value) -> bool {
         match node {
-            serde_json::Value::Array(items)=>items.iter().all(|v|visit(dir,v)),
-            serde_json::Value::Object(map)=>map.iter().all(|(key,v)|match key.as_str(){
-                "Moc"|"Physics"|"Pose"|"UserData"|"DisplayInfo"|"File"|"Sound"=>v.as_str().is_some_and(|s|valid(dir,s)),
-                "Textures"=>v.as_array().is_some_and(|a|a.iter().all(|v|v.as_str().is_some_and(|s|valid(dir,s)))),
-                _=>visit(dir,v),
+            serde_json::Value::Array(items) => items.iter().all(|v| visit(dir, v)),
+            serde_json::Value::Object(map) => map.iter().all(|(key, v)| match key.as_str() {
+                "Moc" | "Physics" | "Pose" | "UserData" | "DisplayInfo" | "File" | "Sound" => {
+                    v.as_str().is_some_and(|s| valid(dir, s))
+                }
+                "Textures" => v
+                    .as_array()
+                    .is_some_and(|a| a.iter().all(|v| v.as_str().is_some_and(|s| valid(dir, s)))),
+                _ => visit(dir, v),
             }),
-            _=>true,
+            _ => true,
         }
     }
-    if !path.metadata().is_ok_and(|m|m.len()<=1024*1024){return false;}
-    let Some(value)=std::fs::read(path).ok().and_then(|bytes| {
-        serde_json::from_slice::<serde_json::Value>(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()
-    }) else {return false};
-    let files=&value["FileReferences"];
-    files["Moc"].is_string() && visit(dir,files)
+    if !path.metadata().is_ok_and(|m| m.len() <= 1024 * 1024) {
+        return false;
+    }
+    let Some(value) = std::fs::read(path).ok().and_then(|bytes| {
+        serde_json::from_slice::<serde_json::Value>(
+            bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes),
+        )
+        .ok()
+    }) else {
+        return false;
+    };
+    let files = &value["FileReferences"];
+    files["Moc"].is_string() && visit(dir, files)
 }

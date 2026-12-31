@@ -154,18 +154,29 @@ async fn disabled_bridge_uses_the_current_model_in_panel_and_floating_chat() {
         ("帮我给 QQ 发一条消息", false),
         ("再试试发一下qq消息", true),
         ("QQ 的界面设计，图标和文字如何对比？", false),
-    ].into_iter().enumerate() {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let got = f.say(text, float).await;
         assert_eq!(got.answer, replies[i], "{got:?}");
         assert!(got.failure.is_empty() && !got.stream.is_empty(), "{got:?}");
         let calls = f.calls.lock().unwrap();
         assert_eq!(calls.len(), i + 1);
         let system = calls[i]["messages"][0]["content"].as_str().unwrap();
-        let raw = system.split_once("本轮通信状态 ").unwrap().1.lines().next().unwrap();
+        let raw = system
+            .split_once("本轮通信状态 ")
+            .unwrap()
+            .1
+            .lines()
+            .next()
+            .unwrap();
         let facts: Value = serde_json::from_str(raw).unwrap();
         assert_eq!(facts["state"], "disabled");
         assert_eq!(facts["entry"], "插件 → 平台桥接器 → OneBot");
-        assert!(["enabled", "sent", "queued", "connected"].iter().all(|k| facts[*k] == false));
+        assert!(["enabled", "sent", "queued", "connected"]
+            .iter()
+            .all(|k| facts[*k] == false));
         assert_eq!(calls[i]["stream"], true);
     }
     assert!(f.rt.onebot_service().is_none());

@@ -185,7 +185,9 @@ pub fn verify_json_content_type(headers: &HeaderMap) -> bool {
 /// Abstract upstream OneBot API sender (HTTP API, Forward WS, or Reverse WS).
 pub trait UpstreamSender: Send + Sync {
     fn source_id(&self) -> &str;
-    fn bot_id(&self) -> Option<i64> { None }
+    fn bot_id(&self) -> Option<i64> {
+        None
+    }
     fn call<'a>(
         &'a self,
         action: &'a str,
@@ -226,7 +228,9 @@ impl SenderRegistry {
     // account or a reconnected socket after the user clicks.
     pub(crate) fn single_reverse(&self) -> Result<Arc<dyn UpstreamSender>, &'static str> {
         let guard = self.senders.lock().unwrap_or_else(|e| e.into_inner());
-        let mut reverse = guard.iter().filter(|(name, _)| name.starts_with("reverse_ws:"));
+        let mut reverse = guard
+            .iter()
+            .filter(|(name, _)| name.starts_with("reverse_ws:"));
         let (_, sender) = reverse.next().ok_or("disconnected")?;
         if reverse.next().is_some() {
             return Err("ambiguous");
@@ -328,10 +332,13 @@ impl UpstreamSender for HttpApiSender {
                         .and_then(Value::as_str)
                         .unwrap_or(if status_code < 400 { "ok" } else { "failed" })
                         .to_string(),
-                    retcode: val
-                        .get("retcode")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(if status_code < 400 { 0 } else { status_code as i64 }),
+                    retcode: val.get("retcode").and_then(Value::as_i64).unwrap_or(
+                        if status_code < 400 {
+                            0
+                        } else {
+                            status_code as i64
+                        },
+                    ),
                     data: val.get("data").cloned().unwrap_or(Value::Null),
                     echo: val.get("echo").and_then(Value::as_str).map(String::from),
                 },
@@ -372,7 +379,8 @@ impl WsSessionSender {
     // A reverse connection must not silently change accounts under a preview.
     pub(crate) fn observe_identity(&self, id: i64) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
-        id <= 0 || self.bot.compare_exchange(0, id, Relaxed, Relaxed).is_ok()
+        id <= 0
+            || self.bot.compare_exchange(0, id, Relaxed, Relaxed).is_ok()
             || self.bot.load(Relaxed) == id
     }
 

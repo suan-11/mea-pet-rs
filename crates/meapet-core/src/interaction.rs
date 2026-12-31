@@ -74,9 +74,9 @@ pub struct InteractionOutcome {
 
 // A tap can animate immediately. Dialogue is generated separately by
 // the host; an unavailable model must never substitute a recorded line.
-const UPPER_MOODS: &[&str] = &["annoyed","curious","melancholy","shy"];
-const LOWER_LEFT_MOODS: &[&str] = &["annoyed","shy","curious"];
-const LOWER_RIGHT_MOODS: &[&str] = &["annoyed","angry","curious"];
+const UPPER_MOODS: &[&str] = &["annoyed", "curious", "melancholy", "shy"];
+const LOWER_LEFT_MOODS: &[&str] = &["annoyed", "shy", "curious"];
+const LOWER_RIGHT_MOODS: &[&str] = &["annoyed", "angry", "curious"];
 
 /// Stateful cooldown-protected body-zone interaction engine.
 pub struct PetInteractionEngine {
@@ -135,9 +135,14 @@ impl PetInteractionEngine {
         let seq = self.counter.fetch_add(1, Ordering::Relaxed) as usize;
         let min_bubble = interaction_bubble_ms.max(1500);
 
-        let reaction = base_dir.and_then(|dir| meapet_addons::matching_reaction(dir, zone.dir_name(), seq));
+        let reaction =
+            base_dir.and_then(|dir| meapet_addons::matching_reaction(dir, zone.dir_name(), seq));
         let preferred = matches!(reaction, Some((_, true)));
-        let clip = if preferred { None } else { pick_zone_audio_clip(zone, cfg, base_dir, seq) };
+        let clip = if preferred {
+            None
+        } else {
+            pick_zone_audio_clip(zone, cfg, base_dir, seq)
+        };
         if let Some((clip_path, text)) = clip {
             if let Ok(wav_bytes) = fs::read(&clip_path) {
                 let audio_ms = parse_wav_duration_ms(&wav_bytes).unwrap_or(0);
@@ -455,8 +460,23 @@ mod tests {
         assert!(second.display_text.is_empty()); // no canned fallback
 
         let mut reg = meapet_addons::Registry::open(&root).unwrap();
-        reg.apply(include_bytes!("../../../examples/plugins/greeting-1.json"), None, None).unwrap();
-        let click = |s| engine.trigger_at(BodyZone::Upper, &cfg, Some(&root), 3000, t0 + Duration::from_secs(s)).unwrap();
+        reg.apply(
+            include_bytes!("../../../examples/plugins/greeting-1.json"),
+            None,
+            None,
+        )
+        .unwrap();
+        let click = |s| {
+            engine
+                .trigger_at(
+                    BodyZone::Upper,
+                    &cfg,
+                    Some(&root),
+                    3000,
+                    t0 + Duration::from_secs(s),
+                )
+                .unwrap()
+        };
         assert_eq!(click(4).display_text, "自定义摸头");
         reg.set_preferred("greeting", true).unwrap();
         let line = click(6);

@@ -17,10 +17,10 @@ use crate::sherpa::{
     default_library_candidates, probe_sherpa, SherpaModelConfig, SherpaModelFamily, SherpaStatus,
     SherpaTtsEngine,
 };
-use crate::vits::Pronunciation;
 use crate::translation::{
     voice_text_language_relation, LanguageRelation, TranslationRouterConfig, TranslationService,
 };
+use crate::vits::Pronunciation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -129,7 +129,9 @@ pub struct TtsRouter {
 impl TtsRouter {
     pub fn new(config: TtsRouterConfig) -> Self {
         let translator = TranslationService::new(&config.translation);
-        let pronunciation = config.vits_model_dir.as_deref()
+        let pronunciation = config
+            .vits_model_dir
+            .as_deref()
             .filter(|_| config.enabled && config.engine == TtsEngineKind::VitsOnnx)
             .and_then(Pronunciation::discover)
             .map(Arc::new);
@@ -334,11 +336,13 @@ impl TtsRouter {
         let input = if mea {
             let lang = canonical_tts_language(language);
             normalized = if matches!(lang.as_str(), "jp" | "en") {
-                self.pronunciation.as_ref()
+                self.pronunciation
+                    .as_ref()
                     .ok_or("Mea VITS 缺少多语言词典")?
                     .encode(text, &lang)?
             } else {
-                text.replace("……", "，").replace('…', "，")
+                text.replace("……", "，")
+                    .replace('…', "，")
                     .replace(|c| ('\u{e001}'..='\u{e042}').contains(&c), " ")
             };
             &normalized

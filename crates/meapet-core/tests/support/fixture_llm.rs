@@ -21,33 +21,51 @@ pub struct Fixture {
 // Scripted choices for this suite's synthetic turns only. Assertions on
 // actions below test the host, never a production language model.
 fn example_choice(state: &Value) -> Value {
-    let raw=state["utterance"].as_str().unwrap_or("");
-    let s=raw.to_ascii_lowercase().replace(char::is_whitespace,"");
-    let pending=state["pending"].is_string();
-    let (tool,mode,start)=match s.as_str() {
-        "第二个"=>("onebot_continue","choose",""),
-        "撤销qq通知"=>("onebot_notify","revoke",""),
-        "清除我的通知qq"=>("onebot_address","forget",""),
-        "今天就不发这个了"|"先不发"|"算了"|"刚才不算，取消吧" =>("onebot_cancel","cancel",""),
-        "你能主动给qq发消息吗？"|"你能发qq吗？"=>("onebot_status","status",""),
-        "能不能给我发qq消息"|"你能不能给我的qq发消息？"=>("onebot_status","can_send",""),
-        "那试试看"=>("onebot_continue","trial",""),
-        "就发一句晚安吧"=>("onebot_continue","literal","晚安"),
-        "改成明天10点见"=>("onebot_continue","literal","明天"),
-        "给我发“今晚吃面”"=>("onebot_continue","literal","今晚"),
-        "给我发“明天见”"=>("onebot_continue","literal","明天"),
-        "[材料仅保留在宿主]"=>("onebot_continue","literal","开会"),
-        _ if s.starts_with("内容是")=>("onebot_continue","literal","给"),
-        _ if s.contains("做完")=>("onebot_notify","subscribe",""),
-        _ if s.contains("换成")=>("onebot_continue","replace",""),
-        _ if pending && s.contains("[号码已隐藏]") && !s.contains("发消息")=>("onebot_continue","number",""),
-        _ if s.contains("试") && s.contains("qq")=>("onebot_private","trial",""),
-        _ if s.contains("qq") || s.starts_with("私聊")=>{
-            let group=s.contains("群");
-            let mode=if s.contains("[原文]")||s.contains("说")||s.contains('：') {"literal"} else {"ask"};
-            (if group {"onebot_group"} else {"onebot_private"},mode,"")
+    let raw = state["utterance"].as_str().unwrap_or("");
+    let s = raw.to_ascii_lowercase().replace(char::is_whitespace, "");
+    let pending = state["pending"].is_string();
+    let (tool, mode, start) = match s.as_str() {
+        "第二个" => ("onebot_continue", "choose", ""),
+        "撤销qq通知" => ("onebot_notify", "revoke", ""),
+        "清除我的通知qq" => ("onebot_address", "forget", ""),
+        "今天就不发这个了" | "先不发" | "算了" | "刚才不算，取消吧" => {
+            ("onebot_cancel", "cancel", "")
         }
-        _=>("chat","",""),
+        "你能主动给qq发消息吗？" | "你能发qq吗？" => ("onebot_status", "status", ""),
+        "能不能给我发qq消息" | "你能不能给我的qq发消息？" => {
+            ("onebot_status", "can_send", "")
+        }
+        "那试试看" => ("onebot_continue", "trial", ""),
+        "就发一句晚安吧" => ("onebot_continue", "literal", "晚安"),
+        "改成明天10点见" => ("onebot_continue", "literal", "明天"),
+        "给我发“今晚吃面”" => ("onebot_continue", "literal", "今晚"),
+        "给我发“明天见”" => ("onebot_continue", "literal", "明天"),
+        "[材料仅保留在宿主]" => ("onebot_continue", "literal", "开会"),
+        _ if s.starts_with("内容是") => ("onebot_continue", "literal", "给"),
+        _ if s.contains("做完") => ("onebot_notify", "subscribe", ""),
+        _ if s.contains("换成") => ("onebot_continue", "replace", ""),
+        _ if pending && s.contains("[号码已隐藏]") && !s.contains("发消息") => {
+            ("onebot_continue", "number", "")
+        }
+        _ if s.contains("试") && s.contains("qq") => ("onebot_private", "trial", ""),
+        _ if s.contains("qq") || s.starts_with("私聊") => {
+            let group = s.contains("群");
+            let mode = if s.contains("[原文]") || s.contains("说") || s.contains('：') {
+                "literal"
+            } else {
+                "ask"
+            };
+            (
+                if group {
+                    "onebot_group"
+                } else {
+                    "onebot_private"
+                },
+                mode,
+                "",
+            )
+        }
+        _ => ("chat", "", ""),
     };
     json!({"tool":tool,"mode":mode,"start":start})
 }
@@ -56,8 +74,15 @@ async fn respond(fixture: Fixture, body: Value) -> Json<Value> {
     let state: Value = serde_json::from_str(v["content"].as_str().unwrap()).unwrap_or_default();
     if state["channel"] == "tool_selection" {
         fixture.selections.lock().unwrap().push(body);
-        let choice=fixture.decisions.lock().unwrap().pop_front().unwrap_or_else(||example_choice(&state));
-        return Json(json!({"choices":[{"message":{"role":"assistant","content":choice.to_string()},"finish_reason":"stop"}]}));
+        let choice = fixture
+            .decisions
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| example_choice(&state));
+        return Json(
+            json!({"choices":[{"message":{"role":"assistant","content":choice.to_string()},"finish_reason":"stop"}]}),
+        );
     }
     fixture.requests.lock().unwrap().push(body);
     let text = fixture

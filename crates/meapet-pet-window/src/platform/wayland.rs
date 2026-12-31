@@ -51,7 +51,9 @@ impl WaylandLayerBackend {
         // updates before the compositor acknowledges the initial configuration.
         wait_for_size(&surface, (width, height))?;
         set_silhouette(&surface, &initial_mask)?;
-        surface.set_click_through(false).map_err(|e| WindowError::Platform(e.to_string()))?;
+        surface
+            .set_click_through(false)
+            .map_err(|e| WindowError::Platform(e.to_string()))?;
 
         Ok(Self {
             surface,
@@ -62,28 +64,48 @@ impl WaylandLayerBackend {
 }
 
 fn set_silhouette(surface: &LayerSurface, mask: &AlphaHitMask) -> Result<(), WindowError> {
-    let rects = mask.to_rects().into_iter().map(|r| meapet_layer_shell::InputRect {
-        x:r.x, y:r.y, width:r.width as i32, height:r.height as i32,
-    }).collect();
-    surface.set_input_rects(rects).map_err(|e| WindowError::Platform(e.to_string()))
+    let rects = mask
+        .to_rects()
+        .into_iter()
+        .map(|r| meapet_layer_shell::InputRect {
+            x: r.x,
+            y: r.y,
+            width: r.width as i32,
+            height: r.height as i32,
+        })
+        .collect();
+    surface
+        .set_input_rects(rects)
+        .map_err(|e| WindowError::Platform(e.to_string()))
 }
 
 fn wait_for_size(surface: &LayerSurface, size: (u32, u32)) -> Result<(), WindowError> {
-    use std::time::{Instant, Duration};
+    use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        let actual = surface.logical_size().map_err(|e| WindowError::Platform(e.to_string()))?;
-        if actual == Some(size) { return Ok(()) }
+        let actual = surface
+            .logical_size()
+            .map_err(|e| WindowError::Platform(e.to_string()))?;
+        if actual == Some(size) {
+            return Ok(());
+        }
         if Instant::now() >= deadline {
-            return Err(WindowError::Platform(format!("Wayland configure expected {size:?}, got {actual:?}")));
+            return Err(WindowError::Platform(format!(
+                "Wayland configure expected {size:?}, got {actual:?}"
+            )));
         }
         std::thread::sleep(Duration::from_millis(2));
     }
 }
 
 impl PetRenderer for WaylandLayerBackend {
-    fn listen(&self, tx: std::sync::mpsc::Sender<meapet_layer_shell::PointerEvent>) -> Result<(), WindowError> {
-        self.surface.listen(tx).map_err(|e| WindowError::Platform(e.to_string()))
+    fn listen(
+        &self,
+        tx: std::sync::mpsc::Sender<meapet_layer_shell::PointerEvent>,
+    ) -> Result<(), WindowError> {
+        self.surface
+            .listen(tx)
+            .map_err(|e| WindowError::Platform(e.to_string()))
     }
 
     fn backend_kind(&self) -> RenderBackendKind {

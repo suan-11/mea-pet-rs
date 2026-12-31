@@ -1,9 +1,9 @@
 //! Host-owned routing grants. A profile plugin can replace the direct model,
 //! but can never create or transplant a billing grant.
+pub use crate::providers::Provider;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
-pub use crate::providers::Provider;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -218,7 +218,13 @@ impl Default for RouterConfig {
                     "ollama_chat",
                     "http://127.0.0.1:11434",
                     "qwen3.5:4b",
-                    vec![Use::Chat, Use::Memory, Use::Vision, Use::ToolRouting, Use::SkillGeneration],
+                    vec![
+                        Use::Chat,
+                        Use::Memory,
+                        Use::Vision,
+                        Use::ToolRouting,
+                        Use::SkillGeneration,
+                    ],
                     vec![Scene::Quick, Scene::Memory, Scene::Vision],
                 ),
                 local(
@@ -226,7 +232,12 @@ impl Default for RouterConfig {
                     "openai_chat",
                     "http://127.0.0.1:8085/v1",
                     "qwen4-35b-a3b-ud-iq4_xs",
-                    vec![Use::Chat, Use::Vision, Use::ToolRouting, Use::SkillGeneration],
+                    vec![
+                        Use::Chat,
+                        Use::Vision,
+                        Use::ToolRouting,
+                        Use::SkillGeneration,
+                    ],
                     vec![Scene::Deep, Scene::Code],
                 ),
             ],
@@ -259,10 +270,11 @@ impl Model {
             Some(ContextMode::Manual) => true,
             Some(ContextMode::Auto) => false,
             None => {
-                let preset = self.workflow_server() && matches!(
-                    (self.protocol.as_str(), self.model.as_str()),
-                    ("openai_chat", "qwen4-35b-a3b-ud-iq4_xs") | ("ollama_chat", "qwen3.5:4b")
-                );
+                let preset = self.workflow_server()
+                    && matches!(
+                        (self.protocol.as_str(), self.model.as_str()),
+                        ("openai_chat", "qwen4-35b-a3b-ud-iq4_xs") | ("ollama_chat", "qwen3.5:4b")
+                    );
                 !matches!(self.context_window, 8192 | Self::DEFAULT_CONTEXT)
                     && !(preset && self.context_window == 32768)
             }
@@ -272,12 +284,17 @@ impl Model {
     /// Upper bound for preflight only. The selected request is always checked
     /// again against the live model and never sent at this speculative limit.
     pub fn context_ceiling(&self) -> u32 {
-        if self.manual_context() { self.context_window } else { Self::MAX_CONTEXT }
+        if self.manual_context() {
+            self.context_window
+        } else {
+            Self::MAX_CONTEXT
+        }
     }
 
     pub fn effective_context(&self, reported: Option<u32>) -> u32 {
         let valid = |n: &u32| (1..=Self::MAX_CONTEXT).contains(n);
-        let limit = reported.filter(valid)
+        let limit = reported
+            .filter(valid)
             .or_else(|| self.catalog_info.as_ref()?.context_window.filter(valid));
         if self.manual_context() {
             self.context_window.min(limit.unwrap_or(Self::MAX_CONTEXT))
@@ -306,7 +323,8 @@ impl Model {
             && self.model == model
     }
     pub fn is_local(&self) -> bool {
-        (self.local_inference || self.billing == Billing::Local) && loopback(&self.api_base)
+        (self.local_inference || self.billing == Billing::Local)
+            && loopback(&self.api_base)
             && !self.model.to_ascii_lowercase().contains("cloud")
     }
     pub fn ollama(&self) -> bool {
@@ -360,7 +378,9 @@ impl Model {
             && ((!self.local_inference && self.billing != Billing::Local) || self.is_local())
             && (1..=Self::MAX_CONTEXT).contains(&self.context_window)
             && self.catalog_info.as_ref().is_none_or(|c| {
-                [c.context_window, c.max_output_tokens].into_iter().flatten()
+                [c.context_window, c.max_output_tokens]
+                    .into_iter()
+                    .flatten()
                     .all(|n| (1..=Self::MAX_CONTEXT).contains(&n))
             })
             && !self.model.trim().is_empty()
@@ -465,8 +485,7 @@ impl RouterConfig {
     pub fn permits(&self, usage: Use, proto: &str, base: &str, model: &str) -> bool {
         self.validate().is_ok()
             && self.models.iter().any(|m| {
-                m.matches(proto, base, model)
-                    && self.rank(m, usage, &Choice::default()).is_some()
+                m.matches(proto, base, model) && self.rank(m, usage, &Choice::default()).is_some()
             })
     }
 }
@@ -483,15 +502,15 @@ mod tests {
         assert!(m.is_local() && m.ollama() && m.local_controls());
         let c = Choice::default();
         r.local_only = true;
-        assert_eq!(r.rank(&m,Use::Chat,&c),None);
+        assert_eq!(r.rank(&m, Use::Chat, &c), None);
         r.free_mode = false;
-        assert!(r.rank(&m,Use::Chat,&c).is_some());
+        assert!(r.rank(&m, Use::Chat, &c).is_some());
         m.billing = Billing::Free;
         r.free_mode = true;
-        assert!(r.rank(&m,Use::Chat,&c).is_some());
+        assert!(r.rank(&m, Use::Chat, &c).is_some());
         m.api_base = "https://remote.invalid/v1".into();
         assert!(!m.is_local());
-        assert!(r.rank(&m,Use::Chat,&c).is_none());
+        assert!(r.rank(&m, Use::Chat, &c).is_none());
     }
     #[test]
     fn capability_orders_inherit_pool_and_remain_independent_after_restart() {

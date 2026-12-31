@@ -1,5 +1,6 @@
 //! Closed choices on the currently visible owner turn only. A subsequent
 //! message isn't an index unless it identifies exactly one displayed option.
+#![allow(dead_code)]
 pub(crate) fn short_reply(raw: &str) -> &str {
     raw.trim()
         .trim_end_matches(['。', '！', '!', '吧', '啦', '啊', '呗'])

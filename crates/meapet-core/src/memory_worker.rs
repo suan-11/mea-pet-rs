@@ -9,7 +9,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use meapet_config::{ConfigV2, router::{Choice, Model, Use}};
+use meapet_config::{
+    router::{Choice, Model, Use},
+    ConfigV2,
+};
 use meapet_direct::{
     CanonicalChatRequest, CanonicalMessage, DirectClient, DirectClientConfig, DirectProtocol,
     EmbeddingClient, EmbeddingClientConfig, EmbeddingProtocol,
@@ -85,11 +88,8 @@ pub async fn embed_query_best_effort(
     }
     let (client, model_name) = build_embedding_client(cfg)?;
     let input = vec![trimmed.chars().take(512).collect::<String>()];
-    let res = tokio::time::timeout(
-        Duration::from_secs(2),
-        client.embed_texts(&input, cancel),
-    )
-    .await;
+    let res =
+        tokio::time::timeout(Duration::from_secs(2), client.embed_texts(&input, cancel)).await;
     match res {
         Ok(Ok(mut vecs)) if !vecs.is_empty() => Some((model_name, vecs.remove(0))),
         _ => None,
@@ -157,8 +157,13 @@ pub(super) fn consolidation_rank(cfg: &ConfigV2, m: &Model, choice: &Choice) -> 
         return None;
     }
     let r = &cfg.model_router;
-    r.rank(m, Use::Memory, choice)
-        .or_else(|| if sc.enabled { r.rank(m, Use::Chat, choice) } else { None })
+    r.rank(m, Use::Memory, choice).or_else(|| {
+        if sc.enabled {
+            r.rank(m, Use::Chat, choice)
+        } else {
+            None
+        }
+    })
 }
 
 fn direct_override_client(cfg: &ConfigV2) -> Result<Option<(DirectClient, String)>, String> {
@@ -202,7 +207,12 @@ fn direct_override_client(cfg: &ConfigV2) -> Result<Option<(DirectClient, String
     c.verify_tls = ov.verify_tls;
     c.ca_file = ov.ca_file.clone();
     let client = DirectClient::new(c)
-        .map_err(|e| format!("专用记忆模型客户端初始化失败：{}未发送记忆。", e.safe_message))?
+        .map_err(|e| {
+            format!(
+                "专用记忆模型客户端初始化失败：{}未发送记忆。",
+                e.safe_message
+            )
+        })?
         .single_attempt();
     Ok(Some((client, model.to_string())))
 }
@@ -250,7 +260,9 @@ pub(super) fn consolidation_refusal(cfg: &ConfigV2, choice: &Choice, tokens: usi
         consolidation_rank(cfg, m, choice).is_some() && tokens > m.context_ceiling() as usize
     }) {
         return format!("{label}的上下文不足，本批至少需要 {tokens} 个词元。请减少单批整理条数或增加上下文。未发送记忆。");
-    } else if selected().any(|m| m.authorized && (m.allows_usage(Use::Memory) || m.allows_usage(Use::Chat))) {
+    } else if selected()
+        .any(|m| m.authorized && (m.allows_usage(Use::Memory) || m.allows_usage(Use::Chat)))
+    {
         if !cfg.memory.sleep_consolidation.enabled
             && !selected().any(|m| m.authorized && m.allows_usage(Use::Memory))
         {
@@ -275,7 +287,11 @@ pub async fn run_consolidation_for_scope(
     scope: &MemoryScope,
     cancel: CancellationToken,
 ) -> Result<Option<ConsolidationApplyReport>, String> {
-    let max_batch = cfg.memory.sleep_consolidation.max_batch_messages.clamp(2, 100);
+    let max_batch = cfg
+        .memory
+        .sleep_consolidation
+        .max_batch_messages
+        .clamp(2, 100);
     let Some(batch) = memory.load_pending_consolidation_batch(scope, max_batch)? else {
         return Ok(None);
     };
@@ -283,7 +299,7 @@ pub async fn run_consolidation_for_scope(
     let started_at = unix_now_f64();
     let (system_prompt, user_prompt) =
         memory.build_consolidation_prompts(&batch, &cfg.character.name)?;
-    let messages=vec![
+    let messages = vec![
         CanonicalMessage::text("system", system_prompt),
         CanonicalMessage::text("user", user_prompt),
     ];
@@ -306,7 +322,7 @@ pub async fn run_consolidation_for_scope(
         };
         (selected.client, selected.entry.model)
     };
-    let mut req=CanonicalChatRequest::new(model_name.clone(),messages);
+    let mut req = CanonicalChatRequest::new(model_name.clone(), messages);
     req.stream = false;
     req.temperature = 0.2;
     req.max_tokens = 2048;
@@ -314,12 +330,7 @@ pub async fn run_consolidation_for_scope(
     let raw_text = match client.complete_text(&req, cancel.clone()).await {
         Ok(text) => text,
         Err(err) => {
-            memory.record_consolidation_failure(
-                &batch,
-                &model_name,
-                started_at,
-                &err.safe_message,
-            );
+            memory.record_consolidation_failure(&batch, &model_name, started_at, &err.safe_message);
             return Err(err.safe_message);
         }
     };
@@ -383,7 +394,8 @@ pub async fn run_sleep_consolidation_tick(
             break;
         }
         let scope = MemoryScope::parse(&scope_str);
-        if let Ok(Some(rep)) = run_consolidation_for_scope(memory, cfg, &scope, cancel.clone()).await
+        if let Ok(Some(rep)) =
+            run_consolidation_for_scope(memory, cfg, &scope, cancel.clone()).await
         {
             reports.push(rep);
         }
@@ -511,7 +523,10 @@ mod tests {
         cfg.memory.embedding.api_base = "http://127.0.0.1:11434/v1".to_string();
         let (base, key, _) = resolve_embedding_endpoint(&cfg).unwrap();
         assert_eq!(base, "http://127.0.0.1:11434/v1");
-        assert!(key.is_empty(), "must not leak main LLM key to distinct host");
+        assert!(
+            key.is_empty(),
+            "must not leak main LLM key to distinct host"
+        );
 
         // 3. Ollama protocol even with empty emb.api_base -> NEVER leaks main LLM key
         cfg.memory.embedding.protocol = "ollama".to_string();

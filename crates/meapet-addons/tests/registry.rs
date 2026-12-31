@@ -26,7 +26,9 @@ fn shipped_cli_install_pins_exact_bytes_never_overwrites_and_auto_enables() {
     let template = include_str!("../../../cli-adapters/deepseek.json");
     let digest = format!("{:x}", Sha256::digest(template));
     assert!(reg.install_cli_template("dsh", &digest).is_err());
-    assert!(reg.install_cli_template("deepseek", &"0".repeat(64)).is_err());
+    assert!(reg
+        .install_cli_template("deepseek", &"0".repeat(64))
+        .is_err());
     assert!(reg.install_cli_template("workbuddy", &digest).is_err());
     assert!(reg.list().unwrap().is_empty());
     reg.install_cli_template("deepseek", &digest).unwrap();
@@ -36,9 +38,10 @@ fn shipped_cli_install_pins_exact_bytes_never_overwrites_and_auto_enables() {
     reg.approve_cli("deepseek", &digest).unwrap();
     let mut newer: serde_json::Value = serde_json::from_str(template).unwrap();
     newer["version"] = serde_json::json!("2.0.0");
-    reg.apply(newer.to_string().as_bytes(), Some("deepseek"), None).unwrap();
+    reg.apply(newer.to_string().as_bytes(), Some("deepseek"), None)
+        .unwrap();
     assert!(reg.install_cli_template("deepseek", &digest).is_err());
-    let items=reg.list().unwrap();
+    let items = reg.list().unwrap();
     assert_eq!(items[0].version, "2.0.0");
     assert!(items[0].enabled);
     assert!(reg.approve_cli("deepseek", &digest).is_err());
@@ -226,7 +229,14 @@ fn local_appearance_allows_bom_and_local_relative_files_but_no_escape() {
         Appearance::check_local(&descriptor, true)
     };
     assert_eq!(check("./test.png"), Ok(()));
-    for name in ["../escape.png", "./../escape.png", "test.png:ads", "test.png\0", "https://a.invalid/x.png", "missing.png"] {
+    for name in [
+        "../escape.png",
+        "./../escape.png",
+        "test.png:ads",
+        "test.png\0",
+        "https://a.invalid/x.png",
+        "missing.png",
+    ] {
         assert!(check(name).is_err());
     }
     assert!(Appearance::check_local(&descriptor, false).is_err());
@@ -234,73 +244,122 @@ fn local_appearance_allows_bom_and_local_relative_files_but_no_escape() {
 }
 
 #[test]
-fn explicit_appearance_install_replaces_active_appearance_and_removal_restores_placeholder(){
+fn explicit_appearance_install_replaces_active_appearance_and_removal_restores_placeholder() {
     use meapet_addons::Profiles;
-    let base=Temp::new("appearance");
-    let data=&base.0;
+    let base = Temp::new("appearance");
+    let data = &base.0;
     fs::create_dir_all(data.join("sprites")).unwrap();
-    fs::write(data.join("sprites/legacy.webp"),b"legacy").unwrap();
-    let read=|| Profiles::load(data).appearance(data);
-    assert_eq!(read().sprite,None);
-    let mut db=Registry::open(data).unwrap();
-    let dir=data.join("addons/appearances/my-avatar");
+    fs::write(data.join("sprites/legacy.webp"), b"legacy").unwrap();
+    let read = || Profiles::load(data).appearance(data);
+    assert_eq!(read().sprite, None);
+    let mut db = Registry::open(data).unwrap();
+    let dir = data.join("addons/appearances/my-avatar");
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("sprite.png"),b"local-only").unwrap();
-    assert_eq!(read().sprite,None);
-    db.apply(include_bytes!("../../../examples/plugins/sprite.json"),None,None).unwrap();
-    assert_eq!(read().sprite,Some(dir.join("sprite.png")));
-    db.apply(include_bytes!("../../../examples/plugins/live2d.json"),None,None).unwrap();
-    assert_eq!(db.list().unwrap().iter().filter(|p|p.enabled).count(),1);
-    assert_eq!(db.list().unwrap().into_iter().find(|p|p.enabled).unwrap().id,"local-live-model");
-    fs::write(dir.join("model.model3.json"),r#"{"FileReferences":{"Moc":"../other/file.moc3"}}"#).unwrap();
-    assert_eq!(read().model,None);
-    fs::write(dir.join("local.moc3"),b"synthetic").unwrap();
-    fs::write(dir.join("model.model3.json"),r#"{"FileReferences":{"Moc":"local.moc3"}}"#).unwrap();
+    fs::write(dir.join("sprite.png"), b"local-only").unwrap();
+    assert_eq!(read().sprite, None);
+    db.apply(
+        include_bytes!("../../../examples/plugins/sprite.json"),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(read().sprite, Some(dir.join("sprite.png")));
+    db.apply(
+        include_bytes!("../../../examples/plugins/live2d.json"),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(db.list().unwrap().iter().filter(|p| p.enabled).count(), 1);
+    assert_eq!(
+        db.list()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.enabled)
+            .unwrap()
+            .id,
+        "local-live-model"
+    );
+    fs::write(
+        dir.join("model.model3.json"),
+        r#"{"FileReferences":{"Moc":"../other/file.moc3"}}"#,
+    )
+    .unwrap();
+    assert_eq!(read().model, None);
+    fs::write(dir.join("local.moc3"), b"synthetic").unwrap();
+    fs::write(
+        dir.join("model.model3.json"),
+        r#"{"FileReferences":{"Moc":"local.moc3"}}"#,
+    )
+    .unwrap();
     assert!(read().model.is_some());
-    db.set_enabled("local-sprite",true).unwrap();
-    assert_eq!(read().model,None);
+    db.set_enabled("local-sprite", true).unwrap();
+    assert_eq!(read().model, None);
     db.remove("local-sprite").unwrap();
-    assert_eq!(read().sprite,None);
+    assert_eq!(read().sprite, None);
     assert!(dir.join("sprite.png").exists());
-    assert!(db.apply(br#"{"api":2,"id":"bad","version":"1.0.0","profile":{"sprite":"../legacy"}}"#,None,None).is_err());
+    assert!(db
+        .apply(
+            br#"{"api":2,"id":"bad","version":"1.0.0","profile":{"sprite":"../legacy"}}"#,
+            None,
+            None
+        )
+        .is_err());
 }
 
 #[test]
 fn migrate_single_cli_database_and_approve_routes_independently() {
     let root = Temp::new("cli_upgrade");
-    let mut reg=Registry::open(&root.0).unwrap();
-    let first=include_bytes!("../../../cli-adapters/codex.json");
-    let second=include_str!("../../../cli-adapters/claude.json");
-    reg.apply(first,None,None).unwrap();
-    let digest=reg.list().unwrap()[0].sha256.clone();
-    reg.approve_cli("codex",&digest).unwrap();
+    let mut reg = Registry::open(&root.0).unwrap();
+    let first = include_bytes!("../../../cli-adapters/codex.json");
+    let second = include_str!("../../../cli-adapters/claude.json");
+    reg.apply(first, None, None).unwrap();
+    let digest = reg.list().unwrap()[0].sha256.clone();
+    reg.approve_cli("codex", &digest).unwrap();
     drop(reg);
-    let db=rusqlite::Connection::open(root.0.join("addons/plugins.db")).unwrap();
+    let db = rusqlite::Connection::open(root.0.join("addons/plugins.db")).unwrap();
     db.execute_batch("DROP INDEX active_profile_v2;
         CREATE UNIQUE INDEX active_profile ON plugins(kind) WHERE enabled=1 AND kind!='interaction';").unwrap();
     drop(db);
-    let mut reg=Registry::open(&root.0).unwrap();
-    reg.apply(second.as_bytes(),None,None).unwrap();
-    let id="claude-code";
-    assert!(reg.approve_cli(id,&digest).is_err());
-    let other=reg.list().unwrap().into_iter().find(|i|i.id==id).unwrap();
+    let mut reg = Registry::open(&root.0).unwrap();
+    reg.apply(second.as_bytes(), None, None).unwrap();
+    let id = "claude-code";
+    assert!(reg.approve_cli(id, &digest).is_err());
+    let other = reg
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|i| i.id == id)
+        .unwrap();
     assert!(other.enabled);
-    reg.set_enabled(id,false).unwrap();
-    assert!(meapet_addons::active_cli(&root.0,id).is_err());
-    reg.set_enabled(id,true).unwrap();
-    assert_eq!(reg.list().unwrap().iter().filter(|item|item.enabled).count(),2);
-    let mut update:serde_json::Value=serde_json::from_str(second).unwrap();
-    let mut revision=semver::Version::parse(update["version"].as_str().unwrap()).unwrap();
-    revision.patch+=1;
-    update["version"]=serde_json::Value::String(revision.to_string());
-    reg.apply(&serde_json::to_vec(&update).unwrap(),Some(id),None).unwrap();
-    assert!(meapet_addons::active_cli(&root.0,id).is_ok());
-    assert!(reg.approve_cli(id,&other.sha256).is_err());
-    assert!(meapet_addons::active_cli(&root.0,"codex").is_ok());
+    reg.set_enabled(id, false).unwrap();
+    assert!(meapet_addons::active_cli(&root.0, id).is_err());
+    reg.set_enabled(id, true).unwrap();
+    assert_eq!(
+        reg.list()
+            .unwrap()
+            .iter()
+            .filter(|item| item.enabled)
+            .count(),
+        2
+    );
+    let mut update: serde_json::Value = serde_json::from_str(second).unwrap();
+    let mut revision = semver::Version::parse(update["version"].as_str().unwrap()).unwrap();
+    revision.patch += 1;
+    update["version"] = serde_json::Value::String(revision.to_string());
+    reg.apply(&serde_json::to_vec(&update).unwrap(), Some(id), None)
+        .unwrap();
+    assert!(meapet_addons::active_cli(&root.0, id).is_ok());
+    assert!(reg.approve_cli(id, &other.sha256).is_err());
+    assert!(meapet_addons::active_cli(&root.0, "codex").is_ok());
     reg.rollback(id).unwrap();
-    assert!(meapet_addons::active_cli(&root.0,id).is_ok());
-    let db=rusqlite::Connection::open(root.0.join("addons/plugins.db")).unwrap();
-    db.execute("UPDATE plugins SET body=? WHERE id='claude-code'",[first.as_slice()]).unwrap();
-    assert!(meapet_addons::active_cli(&root.0,id).is_err());
-    assert!(meapet_addons::active_cli(&root.0,"codex").is_ok());
+    assert!(meapet_addons::active_cli(&root.0, id).is_ok());
+    let db = rusqlite::Connection::open(root.0.join("addons/plugins.db")).unwrap();
+    db.execute(
+        "UPDATE plugins SET body=? WHERE id='claude-code'",
+        [first.as_slice()],
+    )
+    .unwrap();
+    assert!(meapet_addons::active_cli(&root.0, id).is_err());
+    assert!(meapet_addons::active_cli(&root.0, "codex").is_ok());
 }

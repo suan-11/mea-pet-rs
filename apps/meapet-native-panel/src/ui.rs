@@ -7,8 +7,14 @@ use std::{collections::HashMap, sync::Arc};
 pub trait Page {
     fn render(&self, ui: &mut Ui);
     fn chat_actions(&self, _ui: &mut Ui) {}
-    fn accepts_task_reply(&self) -> bool { false }
-    fn task_reply(&self, _text: &str) -> Option<String> { None }
+    #[allow(dead_code)]
+    fn accepts_task_reply(&self) -> bool {
+        false
+    }
+    #[allow(dead_code)]
+    fn task_reply(&self, _text: &str) -> Option<String> {
+        None
+    }
     fn on(&mut self, event: &Event, cx: &mut Ctx);
 }
 
@@ -242,13 +248,27 @@ impl Ui {
             .push(Node::CheckRow(k.into(), l.into(), on, pairs(actions)));
     }
     pub fn select(&mut self, k: &str, l: &str, sel: &str, items: &[(&str, &str)]) {
-        self.rows
-            .push(Node::Select(k.into(), l.into(), sel.into(), pairs(items), false));
+        self.rows.push(Node::Select(
+            k.into(),
+            l.into(),
+            sel.into(),
+            pairs(items),
+            false,
+        ));
     }
     /// Editable choices always use the visible string as the submitted value.
     pub fn combo(&mut self, k: &str, label: &str, text: &str, options: &[&str]) {
-        let values = options.iter().map(|&v| (v.to_owned(), v.to_owned())).collect();
-        self.rows.push(Node::Select(k.into(), label.into(), text.into(), values, true));
+        let values = options
+            .iter()
+            .map(|&v| (v.to_owned(), v.to_owned()))
+            .collect();
+        self.rows.push(Node::Select(
+            k.into(),
+            label.into(),
+            text.into(),
+            values,
+            true,
+        ));
     }
     pub fn button(&mut self, k: &str, l: &str) {
         self.actions(&[(k, l)]);
@@ -270,10 +290,22 @@ impl Ui {
             pairs(actions),
         ));
     }
-    pub(crate) fn tree_entry(&mut self, key: &str, role: TreeRole, title: &str,
-                            detail: &str, status: &str, actions: &[(&str, &str)]) {
+    pub(crate) fn tree_entry(
+        &mut self,
+        key: &str,
+        role: TreeRole,
+        title: &str,
+        detail: &str,
+        status: &str,
+        actions: &[(&str, &str)],
+    ) {
         self.rows.push(Node::TreeEntry(
-            key.into(), role, title.into(), detail.into(), status.into(), pairs(actions)
+            key.into(),
+            role,
+            title.into(),
+            detail.into(),
+            status.into(),
+            pairs(actions),
         ));
     }
     pub fn sections(&mut self, selected: &str, items: &[(&str, &str)]) {

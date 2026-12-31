@@ -225,7 +225,10 @@ fn read_update_url<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateConfig {
-    #[serde(default = "default_update_api_url", deserialize_with = "read_update_url")]
+    #[serde(
+        default = "default_update_api_url",
+        deserialize_with = "read_update_url"
+    )]
     pub release_api_url: String,
     #[serde(default)]
     pub include_prerelease: bool,
@@ -537,10 +540,7 @@ pub fn clamp_position_to_work_areas(
     let win_area = (width as u64).saturating_mul(height as u64);
 
     // Keep position if >= 50% of the window is already visible across any monitor.
-    let total_visible: u64 = work_areas
-        .iter()
-        .map(|wa| win.intersection_area(*wa))
-        .sum();
+    let total_visible: u64 = work_areas.iter().map(|wa| win.intersection_area(*wa)).sum();
     if win_area > 0 && total_visible.saturating_mul(2) >= win_area {
         return (x, y);
     }
@@ -551,7 +551,12 @@ pub fn clamp_position_to_work_areas(
 /// Fit newly selected art on screen. A sprite may be much larger than the
 /// previous selection, so retaining a half-visible position can hide its face.
 pub fn fit_resized_window(win: ScreenRect, work_areas: &[ScreenRect]) -> (i32, i32) {
-    let ScreenRect { x, y, width, height } = win;
+    let ScreenRect {
+        x,
+        y,
+        width,
+        height,
+    } = win;
     let Some(target) = work_area_for_window(win, work_areas) else {
         return (x, y);
     };
@@ -570,7 +575,12 @@ pub fn fit_resized_window(win: ScreenRect, work_areas: &[ScreenRect]) -> (i32, i
 
 /// Select the same work area for sizing the surface and fitting its position.
 pub fn work_area_for_window(win: ScreenRect, work_areas: &[ScreenRect]) -> Option<ScreenRect> {
-    let ScreenRect { x, y, width, height } = win;
+    let ScreenRect {
+        x,
+        y,
+        width,
+        height,
+    } = win;
     // Pick monitor with largest intersection, or closest center distance when completely offscreen.
     let cx = (x as i64) + (width as i64) / 2;
     let cy = (y as i64) + (height as i64) / 2;
@@ -712,16 +722,13 @@ pub fn detect_preset_by_url(url: &str) -> Option<ProviderPreset> {
 // =========================================================================
 
 pub const PROTECTED_FILES: &[&str] = &[
-    "config.json", "config.v1.bak.json", PET_WINDOW_STATE_FILENAME, WIZARD_WINDOW_STATE_FILENAME,
+    "config.json",
+    "config.v1.bak.json",
+    PET_WINDOW_STATE_FILENAME,
+    WIZARD_WINDOW_STATE_FILENAME,
 ];
 pub const PROTECTED_FILE_PREFIXES: &[&str] = &["mea_memory.db"];
-pub const PROTECTED_DIRS: &[&str] = &[
-    "logs",
-    "voice_cache",
-    "voice_asr",
-    "addons",
-    "audio_cache",
-];
+pub const PROTECTED_DIRS: &[&str] = &["logs", "voice_cache", "voice_asr", "addons", "audio_cache"];
 
 pub const UPDATE_PROTECTED: &[&str] = &[
     "config.json",
@@ -896,8 +903,14 @@ mod tests {
 
     #[test]
     fn update_policy_blocks_protected_user_data_and_traversal() {
-        for rel in ["config.v1.bak.json", "pet_window_state.json", "wizard_window_state.json",
-                    "_internal/./addons/x", "addons./x", "config.json:stream"] {
+        for rel in [
+            "config.v1.bak.json",
+            "pet_window_state.json",
+            "wizard_window_state.json",
+            "_internal/./addons/x",
+            "addons./x",
+            "config.json:stream",
+        ] {
             assert!(assert_update_safe([rel]).is_err(), "{rel}");
         }
         assert!(is_protected_relpath("config.json"));
@@ -919,7 +932,9 @@ mod tests {
         let presets = builtin_provider_presets();
         assert_eq!(presets.len(), 22);
         assert_eq!(
-            detect_preset_by_url("https://api.deepseek.com/v1").unwrap().id,
+            detect_preset_by_url("https://api.deepseek.com/v1")
+                .unwrap()
+                .id,
             "deepseek"
         );
         assert_eq!(

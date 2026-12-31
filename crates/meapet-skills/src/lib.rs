@@ -3,10 +3,10 @@
 mod catalog;
 mod generation;
 mod isolate;
+mod rows;
 mod service;
 mod validation;
 mod workflow;
-mod rows;
 pub use catalog::conversation_contracts;
 pub use generation::{recipe, Author};
 pub use service::{ReusePlan, SkillHost};

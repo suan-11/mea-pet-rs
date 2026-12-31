@@ -59,7 +59,14 @@ impl std::fmt::Debug for HermesConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HermesConfig")
             .field("base_url", &self.base_url)
-            .field("auth_token", &if self.auth_token.is_empty() { "" } else { "***" })
+            .field(
+                "auth_token",
+                &if self.auth_token.is_empty() {
+                    ""
+                } else {
+                    "***"
+                },
+            )
             .field("model", &self.model)
             .field("session_id", &self.session_id)
             .field("remote_session_id", &self.remote_session_id)
@@ -327,12 +334,7 @@ fn last_assistant_text(messages: Option<&Value>) -> String {
             Some(Value::Array(parts)) => parts
                 .iter()
                 .filter_map(|p| p.as_object())
-                .filter(|p| {
-                    matches!(
-                        p.get("type").and_then(Value::as_str),
-                        None | Some("text")
-                    )
-                })
+                .filter(|p| matches!(p.get("type").and_then(Value::as_str), None | Some("text")))
                 .filter_map(|p| p.get("text").and_then(Value::as_str))
                 .collect::<Vec<_>>()
                 .join(""),
@@ -443,23 +445,23 @@ impl HermesConn {
                         }
                         break;
                     }
-                    Ok(Message::Ping(_) | Message::Pong(_) | Message::Binary(_) | Message::Frame(_)) => {}
+                    Ok(
+                        Message::Ping(_)
+                        | Message::Pong(_)
+                        | Message::Binary(_)
+                        | Message::Frame(_),
+                    ) => {}
                     Err(_) => {
                         if let Some(tx) = ready_tx.take() {
-                            let _ = tx.send(Err((
-                                false,
-                                "Hermes WebSocket 读取中断。".to_string(),
-                            )));
+                            let _ =
+                                tx.send(Err((false, "Hermes WebSocket 读取中断。".to_string())));
                         }
                         break;
                     }
                 }
             }
             if let Some(tx) = ready_tx.take() {
-                let _ = tx.send(Err((
-                    false,
-                    "Hermes Gateway 连接已断开。".to_string(),
-                )));
+                let _ = tx.send(Err((false, "Hermes Gateway 连接已断开。".to_string())));
             }
         });
 
@@ -678,7 +680,10 @@ async fn recover_hermes_after_drop(
     cfg: &HermesConfig,
     remote_session_id: &Arc<Mutex<String>>,
     previous_assistant: &str,
-) -> Option<(HermesConn, Result<Option<String>, (ErrorCategory, String, bool)>)> {
+) -> Option<(
+    HermesConn,
+    Result<Option<String>, (ErrorCategory, String, bool)>,
+)> {
     let delays_ms = [0u64, 250, 750, 1500];
     let timeout = Duration::from_secs(cfg.timeout_seconds.max(10));
     for delay in delays_ms {
@@ -904,7 +909,11 @@ async fn execute_hermes_turn(
 
     // Capture remote assistant baseline before prompt.submit so disconnect recovery never double-submits
     let baseline = active_conn
-        .rpc("session.history", json!({ "session_id": runtime_sid }), timeout)
+        .rpc(
+            "session.history",
+            json!({ "session_id": runtime_sid }),
+            timeout,
+        )
         .await
         .ok()
         .and_then(|m| {
@@ -1004,8 +1013,8 @@ async fn execute_hermes_turn(
                         .send(AgentTurnEvent::Error {
                             category: ErrorCategory::Connection,
                             code: "NO_AUTO_RESUBMIT".to_string(),
-                            safe_message:
-                                "Hermes 连接中断；为避免重复执行工具，本轮未自动重发。".to_string(),
+                            safe_message: "Hermes 连接中断；为避免重复执行工具，本轮未自动重发。"
+                                .to_string(),
                             retryable: true,
                         })
                         .await;
@@ -1228,8 +1237,6 @@ async fn execute_hermes_turn(
         }
     }
 }
-
-
 
 #[cfg(test)]
 mod tests {
@@ -1553,8 +1560,7 @@ mod tests {
                     "prompt.submit" => {
                         submit_srv.fetch_add(1, Ordering::SeqCst);
                         tx1.send(Message::Text(
-                            json!({"jsonrpc":"2.0","id":id,"result":{"accepted":true}})
-                                .to_string(),
+                            json!({"jsonrpc":"2.0","id":id,"result":{"accepted":true}}).to_string(),
                         ))
                         .await
                         .unwrap();
@@ -1595,7 +1601,7 @@ mod tests {
                                 {"role":"assistant","content":"旧消息"},
                                 {"role":"assistant","content":"断线恢复后的最终答复"}
                             ]}})
-                                .to_string(),
+                            .to_string(),
                         ))
                         .await
                         .unwrap();

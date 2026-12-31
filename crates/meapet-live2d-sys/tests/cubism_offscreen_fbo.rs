@@ -304,7 +304,11 @@ fn exercise_fbo(model_path: Option<&Path>) {
         // face parameter, canvas size, opaque center or active animation.
         let mut draw = |width: u32, height: u32| {
             model.resize(width, height).expect("resize");
-            assert_eq!(model.framing().unwrap(), bounds, "resize changed the camera subject");
+            assert_eq!(
+                model.framing().unwrap(),
+                bounds,
+                "resize changed the camera subject"
+            );
             let mut frame = vec![0u8; (W * H * 4) as usize];
             unsafe {
                 gl_bind_framebuffer(GL_FRAMEBUFFER, fbo);
@@ -356,23 +360,26 @@ fn exercise_fbo(model_path: Option<&Path>) {
         // A cropped frame can't pass merely by having some nontransparent pixels.
         if std::env::var_os("MEAPET_VERIFY_FRAMING").is_some() {
             println!("Unprojected bounds {bounds:.5?}");
-            for (w,h) in [(192,219), (214,300), (458,162), (148,620), (390,390)] {
+            for (w, h) in [(192, 219), (214, 300), (458, 162), (148, 620), (390, 390)] {
                 let mut margins = [i32::MAX; 4];
                 let mut frames = 0;
                 for _ in 0..8 {
-                    let frame = draw(w,h);
-                    let (x0,y0) = (((W-w)/2) as i32, ((H-h)/2) as i32);
-                    for (i,_) in frame.chunks_exact(4).enumerate().filter(|(_,p)| p[3] != 0) {
-                        let (x,y) = ((i as u32%W) as i32-x0, (i as u32/W) as i32-y0);
-                        let edges = [x,h as i32-1-y,w as i32-1-x,y];
-                        for (m,d) in margins.iter_mut().zip(edges) {
+                    let frame = draw(w, h);
+                    let (x0, y0) = (((W - w) / 2) as i32, ((H - h) / 2) as i32);
+                    for (i, _) in frame.chunks_exact(4).enumerate().filter(|(_, p)| p[3] != 0) {
+                        let (x, y) = ((i as u32 % W) as i32 - x0, (i as u32 / W) as i32 - y0);
+                        let edges = [x, h as i32 - 1 - y, w as i32 - 1 - x, y];
+                        for (m, d) in margins.iter_mut().zip(edges) {
                             *m = (*m).min(d);
                         }
                     }
                     frames += 1;
                 }
                 println!("fit {w}x{h} frames={frames} min_clear_LTRB={margins:?}");
-                assert!(margins.iter().all(|&m| m > 0 && m != i32::MAX), "alpha at or past edge");
+                assert!(
+                    margins.iter().all(|&m| m > 0 && m != i32::MAX),
+                    "alpha at or past edge"
+                );
             }
         }
         println!("Cubism model FBO OK: {cw}x{ch}, viewport_diff_pixels={diff}");

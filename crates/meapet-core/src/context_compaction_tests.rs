@@ -1,6 +1,5 @@
 //! No installed servers, provider credentials, real history or visible windows.
 use super::*;
-use std::time::Duration;
 use crate::{RuntimeEvent, RuntimeOptions};
 use axum::{
     http::StatusCode,
@@ -10,6 +9,7 @@ use axum::{
 };
 use meapet_config::router::Billing;
 use std::sync::Mutex;
+use std::time::Duration;
 use tokio::{
     net::TcpListener,
     time::{sleep, timeout},
@@ -118,7 +118,10 @@ impl Harness {
         files: Vec<crate::ChatAttachment>,
     ) -> Result<(), String> {
         let mut rx = self.rt.subscribe();
-        let id = self.rt.submit_chat_scoped(q, "test", files, None, scope).unwrap();
+        let id = self
+            .rt
+            .submit_chat_scoped(q, "test", files, None, scope)
+            .unwrap();
         timeout(Duration::from_secs(5), async {
             loop {
                 let e = rx.recv().await.unwrap();
@@ -170,12 +173,20 @@ impl Harness {
 #[tokio::test]
 async fn visual_followup_uses_only_adjacent_owner_text_and_never_resends_pixels() {
     let h = Harness::new("visual").await;
-    let photo = || vec![crate::attachments::encode_chat_image(
-        "private-label.png".into(), "image/png".into(), b"test-pixels-only",
-    )];
+    let photo = || {
+        vec![crate::attachments::encode_chat_image(
+            "private-label.png".into(),
+            "image/png".into(),
+            b"test-pixels-only",
+        )]
+    };
     let note = "上一轮请求确实附有图片";
-    h.scoped_chat("", MemoryScope::Owner, photo()).await.unwrap();
-    h.scoped_chat("另一个范围", MemoryScope::OneBotUser("7".into()), vec![]).await.unwrap();
+    h.scoped_chat("", MemoryScope::Owner, photo())
+        .await
+        .unwrap();
+    h.scoped_chat("另一个范围", MemoryScope::OneBotUser("7".into()), vec![])
+        .await
+        .unwrap();
     h.chat("刚才你怎么描述的？").await.unwrap();
     h.chat("再继续").await.unwrap();
     let calls = h.calls();
@@ -192,7 +203,9 @@ async fn visual_followup_uses_only_adjacent_owner_text_and_never_resends_pixels(
     }
     // Even an identical pair of strings in two different rows is not proof
     // those rows refer to media. Reusing a text fingerprint would be unsafe.
-    h.scoped_chat("再看一张", MemoryScope::Owner, photo()).await.unwrap();
+    h.scoped_chat("再看一张", MemoryScope::Owner, photo())
+        .await
+        .unwrap();
     h.pair("再看一张", "已续接");
     h.chat("下一句").await.unwrap();
     assert!(!h.calls().last().unwrap().to_string().contains(note));
@@ -208,13 +221,19 @@ async fn visual_followup_never_marks_text_only_history_or_disabled_memory() {
     cfg.memory.enabled = false;
     h.rt.reload_config(cfg).await.unwrap();
     let image = crate::attachments::encode_chat_image(
-        "fixture.png".into(), "image/png".into(), b"test-pixels",
+        "fixture.png".into(),
+        "image/png".into(),
+        b"test-pixels",
     );
-    h.scoped_chat("无记忆附件", MemoryScope::Owner, vec![image]).await.unwrap();
+    h.scoped_chat("无记忆附件", MemoryScope::Owner, vec![image])
+        .await
+        .unwrap();
     h.chat("能描述一下吗？").await.unwrap();
     let calls = h.calls();
     assert_eq!(calls.len(), 4);
-    assert!(calls.iter().all(|r| !r.to_string().contains("上一轮请求确实附有图片")));
+    assert!(calls
+        .iter()
+        .all(|r| !r.to_string().contains("上一轮请求确实附有图片")));
     assert!(!calls[3].to_string().contains("无记忆附件"));
     assert!(!calls[3].to_string().contains("image_url"));
     h.rt.shutdown().await;

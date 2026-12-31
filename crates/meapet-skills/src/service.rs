@@ -330,15 +330,24 @@ impl SkillHost {
         allow_rhai: bool,
         author: Box<dyn crate::Author>,
     ) -> Result<Value> {
-        self.generate_with_budget(contract,input,allow_rhai,author,Duration::from_secs(120))
+        self.generate_with_budget(
+            contract,
+            input,
+            allow_rhai,
+            author,
+            Duration::from_secs(120),
+        )
     }
 
     pub fn generate_with_budget(
-        self:&Arc<Self>,
-        contract:Contract, input:Value, allow_rhai:bool, author:Box<dyn crate::Author>,
+        self: &Arc<Self>,
+        contract: Contract,
+        input: Value,
+        allow_rhai: bool,
+        author: Box<dyn crate::Author>,
         wait: Duration,
     ) -> Result<Value> {
-        let wait=wait.clamp(Duration::from_secs(1),Duration::from_secs(86400));
+        let wait = wait.clamp(Duration::from_secs(1), Duration::from_secs(86400));
         let prompt = crate::recipe(contract, allow_rhai)?;
         let (name, _) = contract.target()?;
         if !contract.types().is_some_and(|(k, _)| k.accepts(&input)) {
@@ -368,8 +377,8 @@ impl SkillHost {
         let job = id.clone();
         // Per-model wait plus at most one repair. Worker execution retains
         // its independent CPU and elapsed-time budgets.
-        let total=(wait*2+Duration::from_secs(60)).max(Duration::from_secs(300));
-        let deadline = Instant::now()+total;
+        let total = (wait * 2 + Duration::from_secs(60)).max(Duration::from_secs(300));
+        let deadline = Instant::now() + total;
         let handle = std::thread::Builder::new()
             .name("meapet-author".into())
             .spawn(move || {
@@ -379,9 +388,7 @@ impl SkillHost {
                         if stop.load(Ordering::Acquire) {
                             return Err("任务已取消".into());
                         }
-                        let budget = deadline
-                            .saturating_duration_since(Instant::now())
-                            .min(wait);
+                        let budget = deadline.saturating_duration_since(Instant::now()).min(wait);
                         if budget.is_zero() {
                             return Err("总预算已用尽".into());
                         }
@@ -464,23 +471,41 @@ impl SkillHost {
     }
 
     pub fn running_job(&self) -> Option<String> {
-        self.state.lock().unwrap().running.as_ref()
-            .filter(|job| !job.stop.load(Ordering::Acquire)).map(|job| job.id.clone())
+        self.state
+            .lock()
+            .unwrap()
+            .running
+            .as_ref()
+            .filter(|job| !job.stop.load(Ordering::Acquire))
+            .map(|job| job.id.clone())
     }
 
     /// Registration and completion share the worker lock. Only the caller
     /// starting a new job may close the race with an already finished worker.
-    pub fn on_finish(&self, id: &str, just_started: bool,
-        done: impl FnOnce(&'static str) + Send + 'static) -> Result<()> {
+    pub fn on_finish(
+        &self,
+        id: &str,
+        just_started: bool,
+        done: impl FnOnce(&'static str) + Send + 'static,
+    ) -> Result<()> {
         let mut s = self.state.lock().unwrap();
-        if s.running.as_ref().is_some_and(|r| r.id == id && !r.stop.load(Ordering::Acquire)) {
-            if s.completion.is_some() { return Err("这项任务已经登记过通知。".into()); }
+        if s.running
+            .as_ref()
+            .is_some_and(|r| r.id == id && !r.stop.load(Ordering::Acquire))
+        {
+            if s.completion.is_some() {
+                return Err("这项任务已经登记过通知。".into());
+            }
             s.completion = Some(Box::new(done));
             return Ok(());
         }
         if just_started {
             if let Some(review) = s.review.as_ref().filter(|r| r.id == id) {
-                done(if review.output.is_some() { "review" } else { "failed" });
+                done(if review.output.is_some() {
+                    "review"
+                } else {
+                    "failed"
+                });
                 return Ok(());
             }
             if let Some(last) = s.last.as_ref().filter(|v| v["job_id"] == id) {
@@ -660,7 +685,11 @@ impl SkillHost {
                     )?;
                     // Derive this from the host's resolved source, never from
                     // the skill, its generated output or a connector.
-                    if installed_run && result.verified && !installable && result.card["can_preset"] == false {
+                    if installed_run
+                        && result.verified
+                        && !installable
+                        && result.card["can_preset"] == false
+                    {
                         result.card["local_reuse"] = json!(true);
                     }
                     Ok(result)
@@ -761,7 +790,9 @@ impl SkillHost {
         if stop.load(Ordering::Acquire) {
             let _ = db.phase(id, "cancelled");
             state.last = Some(json!({"job_id":id,"state":"cancelled"}));
-            if let Some(done) = state.completion.take() { done("cancelled"); }
+            if let Some(done) = state.completion.take() {
+                done("cancelled");
+            }
             return;
         }
         match result {
@@ -787,7 +818,13 @@ impl SkillHost {
             }
         }
         if let Some(done) = state.completion.take() {
-            done(if state.review.as_ref().is_some_and(|r| r.output.is_some()) { "review" } else { "failed" });
+            done(
+                if state.review.as_ref().is_some_and(|r| r.output.is_some()) {
+                    "review"
+                } else {
+                    "failed"
+                },
+            );
         }
     }
 

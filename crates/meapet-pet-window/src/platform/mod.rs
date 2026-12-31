@@ -45,8 +45,14 @@ pub fn attach_backend(
     {
         let _ = options.clip_visual_alpha;
         use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
-        if matches!(window.display_handle().map(|h| h.as_raw()), Ok(RawDisplayHandle::Wayland(_))) {
-            return Ok(Box::new(wayland::WaylandLayerBackend::attach(initial_mask, options)?));
+        if matches!(
+            window.display_handle().map(|h| h.as_raw()),
+            Ok(RawDisplayHandle::Wayland(_))
+        ) {
+            return Ok(Box::new(wayland::WaylandLayerBackend::attach(
+                initial_mask,
+                options,
+            )?));
         }
         let backend = x11::X11ShapeBackend::attach(window, initial_mask, options)?;
         Ok(Box::new(backend))

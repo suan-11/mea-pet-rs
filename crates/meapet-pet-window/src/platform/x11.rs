@@ -80,11 +80,8 @@ type XShapeCombineRectanglesFn = unsafe extern "C" fn(
 type XFlushFn = unsafe extern "C" fn(display: *mut c_void) -> c_int;
 type XMoveWindowFn =
     unsafe extern "C" fn(display: *mut c_void, w: c_ulong, x: c_int, y: c_int) -> c_int;
-type XGetWindowAttributesFn = unsafe extern "C" fn(
-    display: *mut c_void,
-    w: c_ulong,
-    attrs: *mut XWindowAttributes,
-) -> c_int;
+type XGetWindowAttributesFn =
+    unsafe extern "C" fn(display: *mut c_void, w: c_ulong, attrs: *mut XWindowAttributes) -> c_int;
 type XCreateGcFn = unsafe extern "C" fn(
     display: *mut c_void,
     drawable: c_ulong,
@@ -177,10 +174,9 @@ impl X11ShapeApi {
                         lib_x11,
                         "XMoveWindow",
                     )?),
-                    get_window_attributes: std::mem::transmute::<
-                        *mut c_void,
-                        XGetWindowAttributesFn,
-                    >(load_sym(lib_x11, "XGetWindowAttributes")?),
+                    get_window_attributes: std::mem::transmute::<*mut c_void, XGetWindowAttributesFn>(
+                        load_sym(lib_x11, "XGetWindowAttributes")?,
+                    ),
                     create_gc: std::mem::transmute::<*mut c_void, XCreateGcFn>(load_sym(
                         lib_x11,
                         "XCreateGC",
@@ -196,9 +192,7 @@ impl X11ShapeApi {
                         lib_x11,
                         "XPutImage",
                     )?),
-                    xfree: std::mem::transmute::<*mut c_void, XFreeFn>(load_sym(
-                        lib_x11, "XFree",
-                    )?),
+                    xfree: std::mem::transmute::<*mut c_void, XFreeFn>(load_sym(lib_x11, "XFree")?),
                 })
             })();
 

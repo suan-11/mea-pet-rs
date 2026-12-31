@@ -42,14 +42,20 @@ const TEMPLATES: &[Template] = &[
 
 fn template_at(base: &str) -> Option<&'static Template> {
     let base = base.trim().trim_end_matches('/');
-    let base = base.strip_suffix("/chat/completions")
-        .or_else(|| base.strip_suffix("/models")).unwrap_or(base);
+    let base = base
+        .strip_suffix("/chat/completions")
+        .or_else(|| base.strip_suffix("/models"))
+        .unwrap_or(base);
     let base = base.strip_suffix("/v1").unwrap_or(base);
-    TEMPLATES.iter().find(|t| base.eq_ignore_ascii_case(t.base.strip_suffix("/v1").unwrap_or(t.base)))
+    TEMPLATES
+        .iter()
+        .find(|t| base.eq_ignore_ascii_case(t.base.strip_suffix("/v1").unwrap_or(t.base)))
 }
 
 fn template(p: &Provider) -> Option<&'static Template> {
-    (p.protocol == "openai_chat").then(|| template_at(&p.api_base)).flatten()
+    (p.protocol == "openai_chat")
+        .then(|| template_at(&p.api_base))
+        .flatten()
 }
 fn rows<'a>(r: &'a Value, k: &str) -> &'a [Value] {
     r[k].as_array().map_or(&[], Vec::as_slice)
@@ -178,13 +184,21 @@ impl Editor {
             }
             let base = meapet_config::providers::normalize_base(addr);
             let root = ["/v1/chat/completions", "/v1/responses", "/v1/models", "/v1"]
-                .into_iter().find_map(|suffix| base.strip_suffix(suffix)).unwrap_or(&base);
+                .into_iter()
+                .find_map(|suffix| base.strip_suffix(suffix))
+                .unwrap_or(&base);
             root.to_owned()
         };
         let from = slot(&self.value.api_base);
         let to = slot(base);
-        if from == to { return Ok(()); }
-        let raw = self.draft_keys.get(&to).map(Provider::open_api_key).transpose()?;
+        if from == to {
+            return Ok(());
+        }
+        let raw = self
+            .draft_keys
+            .get(&to)
+            .map(Provider::open_api_key)
+            .transpose()?;
         if self.typed_key {
             let mut key = self.value.clone();
             key.protect_api_key(&cx.get("provider_secret"))?;
@@ -196,9 +210,16 @@ impl Editor {
         cx.set("provider_secret", raw.as_deref().unwrap_or_default());
         Ok(())
     }
-    fn choose_service(&mut self, cx: &mut Ctx, pick: &str) -> Result<(String, String), &'static str> {
+    fn choose_service(
+        &mut self,
+        cx: &mut Ctx,
+        pick: &str,
+    ) -> Result<(String, String), &'static str> {
         let prev = template(&self.value).map_or("", |t| t.base);
-        let next = TEMPLATES.iter().find(|t| t.base == pick).map_or("", |t| t.base);
+        let next = TEMPLATES
+            .iter()
+            .find(|t| t.base == pick)
+            .map_or("", |t| t.base);
         let protocol = if next.is_empty() { pick } else { "openai_chat" };
         if prev == next {
             // Protocol choices describe a custom endpoint, not a new vendor.
@@ -209,8 +230,14 @@ impl Editor {
         let first_target = self.value.api_base.is_empty() && saved.is_none() && !self.queried;
         if !first_target {
             self.swap_secret(cx, &base)?;
-            self.other_templates.insert(prev.to_owned(),
-                (self.value.api_base.clone(), self.model.clone(), self.model_free));
+            self.other_templates.insert(
+                prev.to_owned(),
+                (
+                    self.value.api_base.clone(),
+                    self.model.clone(),
+                    self.model_free,
+                ),
+            );
             let (_, model, free) = self.other_templates.remove(next).unwrap_or_default();
             self.model = model;
             self.model_free = free;
@@ -287,7 +314,11 @@ impl Editor {
                     && self.value.protocol == "ollama_chat"
                     && !credential(&self.value)))
     }
-    fn append_chat(&self, r: &mut Value, catalog_facts: Option<&Value>) -> Result<(), &'static str> {
+    fn append_chat(
+        &self,
+        r: &mut Value,
+        catalog_facts: Option<&Value>,
+    ) -> Result<(), &'static str> {
         let name = self.model.trim();
         if name.is_empty() {
             return Ok(());
@@ -358,10 +389,16 @@ impl Editor {
             .map_err(|_| "请填写完整的服务地址，远程服务需用加密连接。地址中不能带账号或密钥。")
     }
     // Applied only to a freshly read config. Unrelated pages' changes survive.
+    #[allow(dead_code)]
     fn merge(&self, r: &mut Value, remove: bool) -> Result<(), &'static str> {
         self.merge_with_catalog(r, remove, None)
     }
-    fn merge_with_catalog(&self, r: &mut Value, remove: bool, catalog_facts: Option<&Value>) -> Result<(), &'static str> {
+    fn merge_with_catalog(
+        &self,
+        r: &mut Value,
+        remove: bool,
+        catalog_facts: Option<&Value>,
+    ) -> Result<(), &'static str> {
         let p = &self.value;
         if find(r, &p.id) != self.original {
             return Err("这个连接已在别处改变。请返回列表重新读取，当前内容尚未保存。");
@@ -664,7 +701,10 @@ impl Screen {
         self.reports = Value::Null;
         self.probe.clear();
         let tag = self.begin(Job::Catalog(pid.to_owned(), test.to_owned()), cx);
-        cx.route(&tag, json!({"action":"provider_catalog","provider_id":pid,"draft":draft}));
+        cx.route(
+            &tag,
+            json!({"action":"provider_catalog","provider_id":pid,"draft":draft}),
+        );
     }
     fn fetching(&self) -> bool {
         matches!(&self.job, Some(Job::Catalog(id, _))
@@ -739,8 +779,11 @@ impl Screen {
                 if data["state"] == "available" {
                     self.reports = data["reports"].clone();
                     self.catalog.extend(
-                        rows(data, "names").iter().filter_map(Value::as_str)
-                            .filter(|name| !name.trim().is_empty()).map(str::to_owned),
+                        rows(data, "names")
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .filter(|name| !name.trim().is_empty())
+                            .map(str::to_owned),
                     );
                 }
                 self.probe = match data["state"].as_str() {
@@ -761,16 +804,27 @@ impl Screen {
                     Some("certificate") => "证书验证失败，请核对服务域名和系统时间。".into(),
                     Some("tls") => "加密连接失败，请检查服务地址和代理。".into(),
                     Some("refused") => "连接被拒绝，请检查代理或服务地址和端口。".into(),
-                    Some("connect" | "offline") => "连接未建立，请检查服务地址、网络或代理。".into(),
+                    Some("connect" | "offline") => {
+                        "连接未建立，请检查服务地址、网络或代理。".into()
+                    }
                     Some("no_response") => "没有收到有效响应，请稍后重试。".into(),
-                    Some("key") if self.editor.as_ref().map(|e| !e.typed_key && !credential(&e.value))
-                        .unwrap_or_else(|| find(&self.router, &pid).is_some_and(|p| !credential(&p))) => {
+                    Some("key")
+                        if self
+                            .editor
+                            .as_ref()
+                            .map(|e| !e.typed_key && !credential(&e.value))
+                            .unwrap_or_else(|| {
+                                find(&self.router, &pid).is_some_and(|p| !credential(&p))
+                            }) =>
+                    {
                         "服务要求身份验证。请在 API 密钥框填入这家服务的密钥。".into()
                     }
                     Some("key") => "服务没有接受 API 密钥，请检查密钥和服务地址。".into(),
                     Some("env") => "没能读取已保存的密钥，请直接填入 API 密钥。".into(),
                     Some("stale") => "这家服务的设置已变化，请重新打开提供商或填入新密钥。".into(),
-                    Some("timeout") => "获取模型列表超时了。可以重试，也可以直接填模型名保存。".into(),
+                    Some("timeout") => {
+                        "获取模型列表超时了。可以重试，也可以直接填模型名保存。".into()
+                    }
                     Some("format") => "服务返回的列表格式无法识别，可以直接填模型名保存。".into(),
                     Some("too_large") => "服务返回的列表过大，请直接填模型名保存。".into(),
                     Some("incomplete") => "模型列表没有接收完整。可以重试或手填模型名。".into(),
@@ -942,7 +996,8 @@ impl Screen {
                 let was_empty = e.model.is_empty();
                 let was_listed = self.catalog.contains(&e.model);
                 e.model = cx.get(key).trim().into();
-                if was_empty != e.model.is_empty() || was_listed != self.catalog.contains(&e.model) {
+                if was_empty != e.model.is_empty() || was_listed != self.catalog.contains(&e.model)
+                {
                     cx.redraw();
                 }
             }
@@ -982,7 +1037,10 @@ impl Screen {
                     let base = cx.get(key).trim().to_owned();
                     // A new unbound entry can be filled in either order. Once
                     // a key has a known service, stash it when leaving that service.
-                    if e.queried || old_template.is_some() || !e.draft_keys.is_empty() && !e.typed_key {
+                    if e.queried
+                        || old_template.is_some()
+                        || !e.draft_keys.is_empty() && !e.typed_key
+                    {
                         if let Err(reason) = e.swap_secret(cx, &base) {
                             self.warning = reason.into();
                             cx.set(key, &e.value.api_base);
@@ -992,7 +1050,8 @@ impl Screen {
                     (e.value.protocol.clone(), base)
                 };
                 if e.target(proto, base) {
-                    if key == "provider_base" && template(&e.value).map(|t| t.base) != old_template {
+                    if key == "provider_base" && template(&e.value).map(|t| t.base) != old_template
+                    {
                         cx.reset("provider_protocol");
                     }
                     self.probe.clear();
@@ -1126,7 +1185,10 @@ impl Screen {
                                 self.merge(cx, Save::Delete);
                             }
                         }
-                    } else if let Some(id) = key.strip_prefix("info_").or_else(|| key.strip_prefix("details_")) {
+                    } else if let Some(id) = key
+                        .strip_prefix("info_")
+                        .or_else(|| key.strip_prefix("details_"))
+                    {
                         cx.go("models", &format!("pick:{id}"));
                     } else if let Some(id) = key.strip_prefix("test_") {
                         if let Some(m) = linked_model(&self.router, id) {
@@ -1259,7 +1321,8 @@ impl Page for Screen {
             } else if !self.probe.is_empty() {
                 ui.text(&self.probe);
             }
-            if direct(p) && !e.model.is_empty()
+            if direct(p)
+                && !e.model.is_empty()
                 && !e.model_free
                 && !e.local_inference(&e.model)
                 && (e.free.unwrap_or(self.router["free_mode"] == true)
@@ -1315,7 +1378,9 @@ impl Page for Screen {
             &[("models", "模型顺序与费用"), ("reload", "刷新")],
         );
         use crate::ui::TreeRole;
-        let current = self.router["default_choice"]["model"].as_str().unwrap_or("");
+        let current = self.router["default_choice"]["model"]
+            .as_str()
+            .unwrap_or("");
         let groups = self.tree.groups(&self.router, current, true, |_| true);
         if groups.is_empty() {
             ui.text("还没有连接。添加提供商，填好服务地址和模型名就能试着聊天。");
@@ -1342,7 +1407,9 @@ impl Page for Screen {
                     title.push_str(" · 有草稿");
                 }
                 template(p).map(|t| t.label).unwrap_or_else(|| {
-                    PROTOCOLS.iter().find(|(k,_)| *k == p.protocol)
+                    PROTOCOLS
+                        .iter()
+                        .find(|(k, _)| *k == p.protocol)
                         .map_or(p.protocol.as_str(), |x| x.1)
                 })
             } else {
@@ -1353,7 +1420,14 @@ impl Page for Screen {
             } else {
                 format!("{n} 个模型")
             };
-            ui.tree_entry(&group.key(), TreeRole::Provider(group.open), &title, detail, &status, &actions);
+            ui.tree_entry(
+                &group.key(),
+                TreeRole::Provider(group.open),
+                &title,
+                detail,
+                &status,
+                &actions,
+            );
             if !group.open {
                 continue;
             }
@@ -1361,15 +1435,18 @@ impl Page for Screen {
                 ui.muted("尚未添加模型。");
             }
             for model in group.models {
-                let Some(id) = model["id"].as_str() else { continue };
+                let Some(id) = model["id"].as_str() else {
+                    continue;
+                };
                 let name = model["model"].as_str().unwrap_or_default();
                 let info = format!("info_{id}");
                 let test = format!("test_{id}");
                 let remove = format!("drop_{id}");
                 let pick = format!("prefer_{id}");
-                let selectable = text_ready(model)
-                    && crate::models::policy_note(&self.router, model).is_none();
-                let selected = selectable && (current == id || rows(&self.router, "models").len() == 1);
+                let selectable =
+                    text_ready(model) && crate::models::policy_note(&self.router, model).is_none();
+                let selected =
+                    selectable && (current == id || rows(&self.router, "models").len() == 1);
                 let key = if selectable && !selected {
                     format!("choose.model.{id}")
                 } else {
@@ -1383,8 +1460,14 @@ impl Page for Screen {
                     actions.push((&test, "检测"));
                 }
                 actions.push((&remove, "删除模型"));
-                ui.tree_entry(&key, TreeRole::Model(selected), name, &routing_note(&self.router, model),
-                    crate::models::fee_label(model), &actions);
+                ui.tree_entry(
+                    &key,
+                    TreeRole::Model(selected),
+                    name,
+                    &routing_note(&self.router, model),
+                    crate::models::fee_label(model),
+                    &actions,
+                );
             }
         }
     }
@@ -1392,7 +1475,9 @@ impl Page for Screen {
     fn on(&mut self, event: &Event, cx: &mut Ctx) {
         // Keep the editor usable while the list is in flight. Invalidate the
         // old tag before changing the destination, saving or leaving the form.
-        if self.fetching() && (matches!(event, Event::Open(target) if !target.is_empty()) || matches!(event,
+        if self.fetching()
+            && (matches!(event, Event::Open(target) if !target.is_empty())
+                || matches!(event,
             Event::Action(k) | Event::Edited(k) if matches!(k.as_str(),
                 "provider_base" | "provider_protocol" | "provider_secret" |
                 "provider_clear" | "provider_switch" | "save" | "back" |
@@ -1404,12 +1489,8 @@ impl Page for Screen {
         }
         match event {
             Event::Open(target) if self.job.is_none() => {
-                if self.editor.is_none() {
+                if self.editor.is_none() || (!target.is_empty() && self.stash(cx)) {
                     self.read(cx, target.clone());
-                } else if !target.is_empty() {
-                    if self.stash(cx) {
-                        self.read(cx, target.clone());
-                    }
                 }
             }
             Event::Reply(tag, result) if tag == &self.tag() => {
@@ -1434,7 +1515,9 @@ impl Page for Screen {
                 cx.redraw();
             }
             Event::Action(key) if self.job.is_none() || self.fetching() => self.action(key, cx),
-            Event::Edited(key) if (self.job.is_none() || self.fetching()) && !self.question => self.edited(key, cx),
+            Event::Edited(key) if (self.job.is_none() || self.fetching()) && !self.question => {
+                self.edited(key, cx)
+            }
             Event::Confirm(key, true)
                 if key == "remove_provider" && self.job.is_none() && self.editor.is_some() =>
             {
@@ -1492,13 +1575,18 @@ mod tests {
         let choices = |page: &Screen| {
             let mut ui = Ui::default();
             page.render(&mut ui);
-            ui.rows.into_iter().find_map(|node| match node {
-                crate::ui::Node::Select(key, label, _, values, true) if key == "provider_model" => {
-                    assert_eq!(label, "模型");
-                    Some(values.into_iter().map(|(name, _)| name).collect::<Vec<_>>())
-                }
-                _ => None,
-            }).expect("editable model field")
+            ui.rows
+                .into_iter()
+                .find_map(|node| match node {
+                    crate::ui::Node::Select(key, label, _, values, true)
+                        if key == "provider_model" =>
+                    {
+                        assert_eq!(label, "模型");
+                        Some(values.into_iter().map(|(name, _)| name).collect::<Vec<_>>())
+                    }
+                    _ => None,
+                })
+                .expect("editable model field")
         };
         assert!(choices(&page).is_empty());
         assert!(cx.get("provider_model").is_empty());
@@ -1506,7 +1594,15 @@ mod tests {
         assert!(cx.effects.is_empty());
         cx.set("provider_model", "deepseek-flash");
         click(&mut page, &mut cx, "provider_model");
-        for reason in ["timeout", "key", "refused", "tls", "certificate", "format", "available"] {
+        for reason in [
+            "timeout",
+            "key",
+            "refused",
+            "tls",
+            "certificate",
+            "format",
+            "available",
+        ] {
             click(&mut page, &mut cx, "test");
             assert!(page.fetching());
             reply(&mut page, &mut cx, json!({"state":reason, "names":[]}));
@@ -1516,12 +1612,20 @@ mod tests {
         }
         click(&mut page, &mut cx, "test");
         enter(&mut page, &mut cx, "provider_model", "typed-while-loading");
-        reply(&mut page, &mut cx, json!({"state":"available","names":["from-service"]}));
+        reply(
+            &mut page,
+            &mut cx,
+            json!({"state":"available","names":["from-service"]}),
+        );
         assert_eq!(choices(&page), ["from-service"]);
         assert_eq!(cx.get("provider_model"), "typed-while-loading");
         click(&mut page, &mut cx, "test");
         assert!(choices(&page).is_empty());
-        reply(&mut page, &mut cx, json!({"state":"refused","names":["stale"]}));
+        reply(
+            &mut page,
+            &mut cx,
+            json!({"state":"refused","names":["stale"]}),
+        );
         assert!(choices(&page).is_empty());
         assert_eq!(cx.get("provider_model"), "typed-while-loading");
         click(&mut page, &mut cx, "test");
@@ -1530,7 +1634,10 @@ mod tests {
         choose(&mut page, &mut cx, 3);
         assert!(cx.get("provider_secret").is_empty());
         assert!(cx.get("provider_model").is_empty());
-        page.on(&Event::Reply(stale, Ok(json!({"state":"available","names":["wrong"]}))), &mut cx);
+        page.on(
+            &Event::Reply(stale, Ok(json!({"state":"available","names":["wrong"]}))),
+            &mut cx,
+        );
         assert!(choices(&page).is_empty());
         choose(&mut page, &mut cx, 0);
         assert_eq!(cx.get("provider_secret"), "fixture-first");
@@ -1550,7 +1657,12 @@ mod tests {
         page.router = initial()["model_router"].clone();
         page.edit(&mut cx, None);
         enter(&mut page, &mut cx, "provider_secret", "fixture-first");
-        enter(&mut page, &mut cx, "provider_base", "https://one.invalid/v1/");
+        enter(
+            &mut page,
+            &mut cx,
+            "provider_base",
+            "https://one.invalid/v1/",
+        );
         click(&mut page, &mut cx, "test");
         let Some(Effect::Request(tag, PanelCommand::ModelRoute { request })) = cx.effects.last()
         else {
@@ -1566,9 +1678,22 @@ mod tests {
 
         enter(&mut page, &mut cx, "provider_secret", "fixture-next");
         enter(&mut page, &mut cx, "provider_model", "manual");
-        for state in ["key", "timeout", "unsupported", "service_error", "format", "available"] {
+        for state in [
+            "key",
+            "timeout",
+            "unsupported",
+            "service_error",
+            "format",
+            "available",
+        ] {
             click(&mut page, &mut cx, "test");
-            page.on(&Event::Reply(first.clone(), Ok(json!({"state":"available","names":["old"]}))), &mut cx);
+            page.on(
+                &Event::Reply(
+                    first.clone(),
+                    Ok(json!({"state":"available","names":["old"]})),
+                ),
+                &mut cx,
+            );
             assert!(page.fetching() && page.catalog.is_empty());
             reply(&mut page, &mut cx, json!({"state":state,"names":[]}));
             assert_eq!(cx.get("provider_model"), "manual");
@@ -1577,7 +1702,11 @@ mod tests {
             assert_eq!(page.router, initial()["model_router"]);
         }
         click(&mut page, &mut cx, "test");
-        reply(&mut page, &mut cx, json!({"state":"available","names":["new"]}));
+        reply(
+            &mut page,
+            &mut cx,
+            json!({"state":"available","names":["new"]}),
+        );
         cx.set("provider_model", "new");
         click(&mut page, &mut cx, "provider_model");
         assert_eq!(page.editor.as_ref().unwrap().model, "new");
@@ -1601,14 +1730,34 @@ mod tests {
         enter(&mut page, &mut cx, "provider_secret", "first-draft");
         select(&mut page, &mut cx, "openai_responses");
         assert!(cx.get("provider_base").is_empty() && cx.get("provider_secret").is_empty());
-        enter(&mut page, &mut cx, "provider_base", "https://practice.invalid/v1");
+        enter(
+            &mut page,
+            &mut cx,
+            "provider_base",
+            "https://practice.invalid/v1",
+        );
         enter(&mut page, &mut cx, "provider_secret", "custom-draft");
         click(&mut page, &mut cx, "test");
-        enter(&mut page, &mut cx, "provider_base", "https://practice.invalid/v1/chat/completions");
+        enter(
+            &mut page,
+            &mut cx,
+            "provider_base",
+            "https://practice.invalid/v1/chat/completions",
+        );
         assert!(cx.get("provider_secret") == "custom-draft");
-        enter(&mut page, &mut cx, "provider_base", "https://another.invalid/v1");
+        enter(
+            &mut page,
+            &mut cx,
+            "provider_base",
+            "https://another.invalid/v1",
+        );
         assert!(cx.get("provider_secret").is_empty());
-        enter(&mut page, &mut cx, "provider_base", "https://practice.invalid/v1");
+        enter(
+            &mut page,
+            &mut cx,
+            "provider_base",
+            "https://practice.invalid/v1",
+        );
         assert!(cx.get("provider_secret") == "custom-draft");
         select(&mut page, &mut cx, TEMPLATES[0].base);
         assert_eq!(cx.get("provider_base"), TEMPLATES[0].base);
@@ -1904,7 +2053,10 @@ mod tests {
         .unwrap();
         assert_eq!(discovered["billing"], "local");
         assert_eq!(discovered["allow_load"], true);
-        assert!(discovered["uses"].as_array().unwrap().contains(&json!("vision")));
+        assert!(discovered["uses"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("vision")));
 
         let mut cloud = local_service();
         cloud.id = "cloud".into();
@@ -1912,10 +2064,21 @@ mod tests {
         let mut e = Editor::new(Some(cloud));
         e.model = "gpt-vision".into();
         let mut router = json!({"free_mode":true,"providers":[e.value.clone()],"models":[]});
-        e.merge_with_catalog(&mut router, false, Some(&json!({"vision":true,"context_window":128000}))).unwrap();
+        e.merge_with_catalog(
+            &mut router,
+            false,
+            Some(&json!({"vision":true,"context_window":128000})),
+        )
+        .unwrap();
         assert_eq!(router["free_mode"], false);
         assert_eq!(router["models"][0]["billing"], "pay_as_you_go");
-        assert!(router["models"][0]["uses"].as_array().unwrap().contains(&json!("vision")));
-        assert!(router["capability_order"]["vision"].as_array().unwrap().contains(&router["models"][0]["id"]));
+        assert!(router["models"][0]["uses"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("vision")));
+        assert!(router["capability_order"]["vision"]
+            .as_array()
+            .unwrap()
+            .contains(&router["models"][0]["id"]));
     }
 }

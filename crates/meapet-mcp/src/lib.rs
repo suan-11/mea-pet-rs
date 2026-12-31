@@ -138,14 +138,16 @@ impl CompanionMcpServer {
                 let acceptor = tls_acceptor.clone();
                 let stop_connection = task_shutdown.clone();
                 tokio::spawn(async move {
-                    let svc = hyper::service::service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
-                        req.extensions_mut().insert(ConnectInfo(peer_addr));
-                        let mut app_clone = app.clone();
-                        async move {
-                            let axum_req = req.map(axum::body::Body::new);
-                            app_clone.call(axum_req).await
-                        }
-                    });
+                    let svc = hyper::service::service_fn(
+                        move |mut req: hyper::Request<hyper::body::Incoming>| {
+                            req.extensions_mut().insert(ConnectInfo(peer_addr));
+                            let mut app_clone = app.clone();
+                            async move {
+                                let axum_req = req.map(axum::body::Body::new);
+                                app_clone.call(axum_req).await
+                            }
+                        },
+                    );
 
                     let serve = async {
                         let builder = AutoConnBuilder::new(TokioExecutor::new());
@@ -154,7 +156,9 @@ impl CompanionMcpServer {
                                 let _ = builder.serve_connection(TokioIo::new(stream), svc).await;
                             }
                         } else {
-                            let _ = builder.serve_connection(TokioIo::new(tcp_stream), svc).await;
+                            let _ = builder
+                                .serve_connection(TokioIo::new(tcp_stream), svc)
+                                .await;
                         }
                     };
                     // Stop keep-alive connections and pending TLS handshakes
@@ -303,10 +307,7 @@ async fn handle_mcp_request(
     };
 
     let id = req_json.get("id").cloned().unwrap_or(Value::Null);
-    let method = req_json
-        .get("method")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let method = req_json.get("method").and_then(Value::as_str).unwrap_or("");
     let params = req_json.get("params").cloned().unwrap_or_else(|| json!({}));
 
     let resp = match method {
@@ -396,8 +397,9 @@ async fn dispatch_tool_call(state: &Arc<McpState>, id: Value, params: Value) -> 
     let reg = Arc::clone(&state.registry);
     let name_owned = name.to_string();
     let req_id_for_exec = request_id.clone();
-    let exec = tokio::task::spawn_blocking(move || reg.invoke(&name_owned, req_id_for_exec, arguments))
-        .await;
+    let exec =
+        tokio::task::spawn_blocking(move || reg.invoke(&name_owned, req_id_for_exec, arguments))
+            .await;
 
     match exec {
         Ok(Ok(val)) => {
@@ -483,24 +485,35 @@ mod tests {
             ..Default::default()
         };
         let registry = test_registry(Arc::new(AtomicUsize::new(0)));
-        let server = CompanionMcpServer::start(cfg.clone(), registry.clone()).await.unwrap();
+        let server = CompanionMcpServer::start(cfg.clone(), registry.clone())
+            .await
+            .unwrap();
         let url = server.endpoint_url();
         cfg.port = server.local_addr().port();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let post = |token: &str| client.post(&url)
-            .bearer_auth(token)
-            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+        let post = |token: &str| {
+            client
+                .post(&url)
+                .bearer_auth(token)
+                .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
+        };
         assert_eq!(post(first).send().await.unwrap().status(), StatusCode::OK);
         assert!(server.replace_auth_token("too-short").is_err());
         assert_eq!(post(first).send().await.unwrap().status(), StatusCode::OK);
         server.replace_auth_token(next).unwrap();
-        assert_eq!(post(first).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            post(first).send().await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
         assert_eq!(post(next).send().await.unwrap().status(), StatusCode::OK);
         server.stop().await;
         assert!(post(next).send().await.is_err());
         let rebound = CompanionMcpServer::start(cfg, registry).await.unwrap();
         assert_eq!(rebound.endpoint_url(), url);
-        assert_eq!(post(next).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            post(next).send().await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
         assert_eq!(post(first).send().await.unwrap().status(), StatusCode::OK);
         rebound.stop().await;
     }
@@ -528,7 +541,12 @@ mod tests {
         let client = reqwest::Client::new();
 
         // Gate 4: Missing Bearer -> 401
-        let r_unauth = client.post(&url).json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).send().await.unwrap();
+        let r_unauth = client
+            .post(&url)
+            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(r_unauth.status(), StatusCode::UNAUTHORIZED);
 
         // Gate 3: Bad Origin -> 403
@@ -684,7 +702,10 @@ mod tests {
             .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}))
             .send()
             .await;
-        assert!(fail_res.is_err(), "mTLS must reject clients without a CA-signed cert");
+        assert!(
+            fail_res.is_err(),
+            "mTLS must reject clients without a CA-signed cert"
+        );
 
         // Client WITH CA-signed client cert MUST succeed
         let combined_identity = format!("{}\n{}", client_cert.pem(), client_key.serialize_pem());

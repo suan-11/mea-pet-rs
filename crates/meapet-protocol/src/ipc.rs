@@ -245,12 +245,7 @@ impl IpcServer {
                                 .name(format!("meapet-ipc-client-{client_id}"))
                                 .spawn(move || {
                                     run_server_client_loop(
-                                        client_id,
-                                        reader,
-                                        writer_arc,
-                                        w_clients,
-                                        w_handler,
-                                        w_stop,
+                                        client_id, reader, writer_arc, w_clients, w_handler, w_stop,
                                     );
                                 });
                             if let Ok(jh) = handle {
@@ -407,26 +402,33 @@ fn run_server_client_loop(
             Ok(msg) => msg,
             Err(_) => continue,
         };
-        let privileged = matches!(&req.command, PanelCommand::SkillTask { .. }
-            | PanelCommand::TestOnebotPrivate { .. }
-            | PanelCommand::ModelRoute { .. } | PanelCommand::SaveConfig { .. }
-            | PanelCommand::SubmitChat { route: Some(_), .. })
-            || matches!(&req.command, PanelCommand::ManagePlugin { action, .. }
+        let privileged = matches!(
+            &req.command,
+            PanelCommand::SkillTask { .. }
+                | PanelCommand::TestOnebotPrivate { .. }
+                | PanelCommand::ModelRoute { .. }
+                | PanelCommand::SaveConfig { .. }
+                | PanelCommand::SubmitChat { route: Some(_), .. }
+        ) || matches!(&req.command, PanelCommand::ManagePlugin { action, .. }
                 if matches!(action.as_str(), "approve_cli" | "install_cli_template"
                     | "bridge_enable" | "bridge_disable"));
         // RegisterPanel is only a UI visibility hint. Neither that message nor a
         // caller-supplied "source" grants access to the task/approval surface.
         // Plugin inventories are public to existing local readers, but only
         // authenticated interactive panels get the owner's bridge state.
-        let can_include_owner = matches!(&req.command,
-            PanelCommand::SubmitChat { .. } | PanelCommand::ManagePlugin { .. });
+        let can_include_owner = matches!(
+            &req.command,
+            PanelCommand::SubmitChat { .. } | PanelCommand::ManagePlugin { .. }
+        );
         let panel = (privileged || (can_include_owner && interactive)) && reader.is_panel_process();
         // The panel's command-line smoke tester uses the same executable, but
         // never registers an interactive connection. It cannot spend grants.
         req.verified_panel = panel && interactive;
         let reply = if privileged && !panel {
             PetToPanel::JsonResponse {
-                id: req.id, ok: false, detail: "此操作需要本机控制面板确认。".into(),
+                id: req.id,
+                ok: false,
+                detail: "此操作需要本机控制面板确认。".into(),
                 payload: serde_json::json!({}),
             }
         } else if matches!(req.command, PanelCommand::RegisterPanel) {
@@ -529,7 +531,11 @@ impl IpcClient {
         // Opening a named pipe can succeed before the host has started its reader.
         // Confirm that the peer speaks our protocol within the original connect
         // budget before publishing the client to the panel.
-        client.ping(timeout.checked_sub(started.elapsed()).ok_or(IpcError::Timeout)?)?;
+        client.ping(
+            timeout
+                .checked_sub(started.elapsed())
+                .ok_or(IpcError::Timeout)?,
+        )?;
         Ok(client)
     }
 
@@ -776,8 +782,8 @@ mod platform {
     };
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, WaitNamedPipeW,
-        PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-        PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+        PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
+        PIPE_WAIT,
     };
     use windows_sys::Win32::System::Threading::{
         CreateEventW, GetCurrentProcess, OpenProcessToken, SetEvent, WaitForMultipleObjects,
@@ -897,27 +903,42 @@ mod platform {
             use std::os::windows::ffi::OsStringExt;
             use windows_sys::Win32::System::{
                 Pipes::GetNamedPipeClientProcessId,
-                Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION},
+                Threading::{
+                    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+                },
             };
-            let Ok(me) = std::env::current_exe() else { return false };
+            let Ok(me) = std::env::current_exe() else {
+                return false;
+            };
             let native = me.with_file_name("meapet-native-panel.exe");
             // Trust a single canonical sibling. A side-by-side legacy build
             // cannot claim the native panel's privileges.
-            let expected = if native.is_file() { native } else { me.with_file_name("meapet-panel.exe") };
+            let expected = if native.is_file() {
+                native
+            } else {
+                me.with_file_name("meapet-panel.exe")
+            };
             let mut pid = 0;
             let mut name = vec![0u16; 32768];
             let mut len = name.len() as u32;
             // SAFETY: the transport owns this pipe handle. The process handle
             // is released immediately after the bounded image name query.
             unsafe {
-                if GetNamedPipeClientProcessId(self.handle.raw, &mut pid) == 0 { return false; }
+                if GetNamedPipeClientProcessId(self.handle.raw, &mut pid) == 0 {
+                    return false;
+                }
                 let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-                if process.is_null() { return false; }
+                if process.is_null() {
+                    return false;
+                }
                 let ok = QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut len);
                 CloseHandle(process);
-                if ok == 0 { return false; }
+                if ok == 0 {
+                    return false;
+                }
             }
-            let actual = std::path::PathBuf::from(std::ffi::OsString::from_wide(&name[..len as usize]));
+            let actual =
+                std::path::PathBuf::from(std::ffi::OsString::from_wide(&name[..len as usize]));
             matches!((expected.canonicalize(),actual.canonicalize()), (Ok(a),Ok(b)) if a==b)
         }
 
@@ -957,8 +978,7 @@ mod platform {
             let handles = [self.event.raw(), stop.event_raw()];
             let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
             if wait == WAIT_OBJECT_0 {
-                let got =
-                    unsafe { GetOverlappedResult(self.handle.raw, &ov, &mut bytes_read, 1) };
+                let got = unsafe { GetOverlappedResult(self.handle.raw, &ov, &mut bytes_read, 1) };
                 if got != 0 {
                     Ok(bytes_read as usize)
                 } else {
@@ -984,11 +1004,7 @@ mod platform {
     }
 
     impl TransportWriter {
-        pub(super) fn write_all(
-            &mut self,
-            data: &[u8],
-            stop: &StopSignal,
-        ) -> Result<(), IpcError> {
+        pub(super) fn write_all(&mut self, data: &[u8], stop: &StopSignal) -> Result<(), IpcError> {
             let mut offset = 0usize;
             while offset < data.len() {
                 if stop.is_stopped() {
@@ -1028,8 +1044,7 @@ mod platform {
                 let wait =
                     unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, WRITE_TIMEOUT_MS) };
                 if wait == WAIT_OBJECT_0 {
-                    let got =
-                        unsafe { GetOverlappedResult(self.handle.raw, &ov, &mut written, 1) };
+                    let got = unsafe { GetOverlappedResult(self.handle.raw, &ov, &mut written, 1) };
                     if got != 0 {
                         offset += written as usize;
                     } else {
@@ -1091,9 +1106,8 @@ mod platform {
         };
 
         let mut needed: u32 = 0;
-        let probe = unsafe {
-            GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut needed)
-        };
+        let probe =
+            unsafe { GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut needed) };
         if probe == 0 {
             let err = unsafe { GetLastError() };
             if err != ERROR_INSUFFICIENT_BUFFER || needed == 0 {
@@ -1237,12 +1251,10 @@ mod platform {
                     // Client connected between CreateNamedPipeW and ConnectNamedPipe.
                 } else if err == ERROR_IO_PENDING {
                     let handles = [self.connect_event.raw(), stop.event_raw()];
-                    let wait =
-                        unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+                    let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
                     if wait == WAIT_OBJECT_0 {
                         let mut dummy = 0u32;
-                        let ok =
-                            unsafe { GetOverlappedResult(pipe.raw, &ov, &mut dummy, 1) };
+                        let ok = unsafe { GetOverlappedResult(pipe.raw, &ov, &mut dummy, 1) };
                         if ok == 0 {
                             return Err(IpcError::Io(io::Error::last_os_error()));
                         }
@@ -1381,17 +1393,35 @@ mod platform {
             #[cfg(target_os = "linux")]
             {
                 use std::os::fd::AsRawFd;
-                let Ok(me) = std::env::current_exe() else { return false };
-                let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+                let Ok(me) = std::env::current_exe() else {
+                    return false;
+                };
+                let mut cred = libc::ucred {
+                    pid: 0,
+                    uid: 0,
+                    gid: 0,
+                };
                 let mut len = std::mem::size_of_val(&cred) as libc::socklen_t;
                 // SAFETY: credential output has exactly the requested ucred layout.
-                if unsafe { libc::getsockopt(self.stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED,
-                    (&mut cred as *mut libc::ucred).cast(), &mut len) } != 0 { return false; }
+                if unsafe {
+                    libc::getsockopt(
+                        self.stream.as_raw_fd(),
+                        libc::SOL_SOCKET,
+                        libc::SO_PEERCRED,
+                        (&mut cred as *mut libc::ucred).cast(),
+                        &mut len,
+                    )
+                } != 0
+                {
+                    return false;
+                }
                 std::fs::read_link(format!("/proc/{}/exe", cred.pid))
-                    .is_ok_and(|p|p == me.with_file_name("meapet-panel"))
+                    .is_ok_and(|p| p == me.with_file_name("meapet-panel"))
             }
             #[cfg(not(target_os = "linux"))]
-            { false }
+            {
+                false
+            }
         }
 
         pub(super) fn read_chunk(
@@ -1425,11 +1455,7 @@ mod platform {
     }
 
     impl TransportWriter {
-        pub(super) fn write_all(
-            &mut self,
-            data: &[u8],
-            stop: &StopSignal,
-        ) -> Result<(), IpcError> {
+        pub(super) fn write_all(&mut self, data: &[u8], stop: &StopSignal) -> Result<(), IpcError> {
             if stop.is_stopped() {
                 return Err(IpcError::Disconnected);
             }
@@ -1503,7 +1529,10 @@ mod platform {
                 if meta.file_type().is_symlink() {
                     return Err(IpcError::Io(io::Error::new(
                         io::ErrorKind::PermissionDenied,
-                        format!("refusing to unlink symlink at IPC path '{}'", path.display()),
+                        format!(
+                            "refusing to unlink symlink at IPC path '{}'",
+                            path.display()
+                        ),
                     )));
                 }
                 fs::remove_file(&path)?;
@@ -1592,7 +1621,10 @@ mod tests {
     fn endpoint_sanitization_and_address_format() {
         assert_eq!(sanitize_endpoint(""), "default");
         assert_eq!(sanitize_endpoint("  meapet-1234  "), "meapet-1234");
-        assert_eq!(sanitize_endpoint(r"bad/name:with\chars!"), "bad_name_with_chars_");
+        assert_eq!(
+            sanitize_endpoint(r"bad/name:with\chars!"),
+            "bad_name_with_chars_"
+        );
         assert_eq!(default_endpoint_for_pid(4242), "meapet-4242");
 
         let addr = endpoint_to_address("gate3-test");
@@ -1606,9 +1638,14 @@ mod tests {
     fn connection_waits_for_a_protocol_reply() {
         let endpoint = format!("mea-wrong-protocol-{}", std::process::id());
         let _server = IpcServer::bind(&endpoint, |req| PetToPanel::StateSnapshot {
-            id: req.id, state: crate::PetSnapshot::default(),
-        }).unwrap();
-        assert!(matches!(IpcClient::connect(&endpoint), Err(IpcError::UnexpectedReply(_))));
+            id: req.id,
+            state: crate::PetSnapshot::default(),
+        })
+        .unwrap();
+        assert!(matches!(
+            IpcClient::connect(&endpoint),
+            Err(IpcError::UnexpectedReply(_))
+        ));
     }
 
     #[test]
@@ -1750,7 +1787,8 @@ mod tests {
 
         // A monitoring client must not consume a GUI launch request.
         assert_eq!(server.broadcast_show_panel("open_chat"), 0);
-        client.send_command_and_wait_reply(PanelCommand::RegisterPanel, Duration::from_secs(2))
+        client
+            .send_command_and_wait_reply(PanelCommand::RegisterPanel, Duration::from_secs(2))
             .expect("register GUI");
         // 3. Unsolicited ShowPanel push notification from server -> client
         let delivered = server.broadcast_show_panel("pet_double_click");

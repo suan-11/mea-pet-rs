@@ -21,12 +21,12 @@ use meapet_audio::EchoGate;
 use meapet_config::VoiceInputConfig;
 use serde::{Deserialize, Serialize};
 
-pub use devices::input_device_names;
 pub use asr::{
     build_asr_backend, clean_asr_transcript, discover_asr_model_files, encode_pcm16_wav,
     probe_asr_status, resample_linear, AsrBackend, AsrDoctorStatus, AsrModelLayout,
     OpenAiCompatibleAsrBackend, SherpaOnnxAsrBackend, MIN_ASR_SAMPLES_16K,
 };
+pub use devices::input_device_names;
 pub use kws::{
     find_kws_model_files, probe_kws_status, KwsDoctorStatus, KwsEchoFilter, KwsEvent,
     KwsModelFiles, LiveKwsListener, SherpaKwsDetector,
@@ -53,9 +53,7 @@ pub struct InputDeviceSummary {
 pub fn probe_input_devices() -> InputDeviceSummary {
     let host = cpal::default_host();
     let count = host.input_devices().map(|iter| iter.count()).unwrap_or(0);
-    let default_device = host
-        .default_input_device()
-        .and_then(|d| d.name().ok());
+    let default_device = host.default_input_device().and_then(|d| d.name().ok());
     InputDeviceSummary {
         count,
         default_device,
@@ -118,10 +116,8 @@ mod tests {
     fn echo_gate_suppresses_self_playback_while_ungated_triggers_vad() {
         // 1. Background low-level noise -> 0 segments
         let noise = make_tone_samples(50.0, 0.005, VOICE_VAD_SAMPLE_RATE as usize);
-        let mut vad_noise = VadSegmenter::new(
-            Box::new(EnergyVadBackend::new(0.08, 0.1, 0.15, 10.0)),
-            None,
-        );
+        let mut vad_noise =
+            VadSegmenter::new(Box::new(EnergyVadBackend::new(0.08, 0.1, 0.15, 10.0)), None);
         assert!(vad_noise.feed_samples(&noise).is_empty());
         assert!(vad_noise.flush().is_empty());
 
@@ -170,9 +166,18 @@ mod tests {
         let found = find_kws_model_files(&dir).expect("should find complete epoch-12 int8");
         assert_eq!(found.variant, "epoch-12-avg-2");
         assert!(found.is_int8);
-        assert!(found.encoder.to_string_lossy().contains("epoch-12-avg-2.int8"));
-        assert!(found.decoder.to_string_lossy().contains("epoch-12-avg-2.int8"));
-        assert!(found.joiner.to_string_lossy().contains("epoch-12-avg-2.int8"));
+        assert!(found
+            .encoder
+            .to_string_lossy()
+            .contains("epoch-12-avg-2.int8"));
+        assert!(found
+            .decoder
+            .to_string_lossy()
+            .contains("epoch-12-avg-2.int8"));
+        assert!(found
+            .joiner
+            .to_string_lossy()
+            .contains("epoch-12-avg-2.int8"));
 
         let _ = fs::remove_dir_all(&dir);
     }

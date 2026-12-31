@@ -241,7 +241,11 @@ pub(super) const GROUPS: &[Group] = &[
                 "谁来回复消息",
                 Select(&[("direct", "使用我的模型"), ("agent", "外部智能体")]),
             ),
-            Field(super::MODEL_WAIT, "模型回复最长等待时间（秒）", Number(1, meapet_config::MODEL_REPLY_MAX_SECONDS)),
+            Field(
+                super::MODEL_WAIT,
+                "模型回复最长等待时间（秒）",
+                Number(1, meapet_config::MODEL_REPLY_MAX_SECONDS),
+            ),
         ],
         advanced: &[
             Field(

@@ -21,7 +21,9 @@ pub use gsv::{
     GsvConfig, GsvReferenceAudio, GsvStatus, GSV_INFER_SEED,
 };
 pub use mimo::{MimoStatus, MimoSynthResult, MimoTtsClient, MimoTtsConfig};
-pub use router::{non_empty_path, RoutedAudio, TtsDoctorReport, TtsEngineKind, TtsRouter, TtsRouterConfig};
+pub use router::{
+    non_empty_path, RoutedAudio, TtsDoctorReport, TtsEngineKind, TtsRouter, TtsRouterConfig,
+};
 pub use translation::{
     voice_text_language_relation, LanguageRelation, TranslationRouterConfig, TranslationService,
 };

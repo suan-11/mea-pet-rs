@@ -17,9 +17,12 @@ async fn cancelling_during_synthesis_records_one_cancelled_turn_and_unblocks_the
     let started = Arc::new(Notify::new());
     let notify = Arc::clone(&started);
     let server = Router::new()
-        .route("/llm/v1/models", axum::routing::get(|| async {
-            axum::Json(serde_json::json!({"data":[{"id":"gpt-4o-mini"}]}))
-        }))
+        .route(
+            "/llm/v1/models",
+            axum::routing::get(|| async {
+                axum::Json(serde_json::json!({"data":[{"id":"gpt-4o-mini"}]}))
+            }),
+        )
         .route(
             "/llm/v1/chat/completions",
             post(|| async { ([("content-type", "text/event-stream")], MOCK_REPLY) }),
@@ -51,7 +54,8 @@ async fn cancelling_during_synthesis_records_one_cancelled_turn_and_unblocks_the
          "protocol":"openai_chat","billing":"local","authorized":true,"uses":["chat"]},
         {"id":"speech","api_base":config.tts.api_base,"model":config.tts.model,
          "protocol":"mimo_tts","billing":"local","authorized":true,"uses":["tts"]}
-    ])).unwrap();
+    ]))
+    .unwrap();
     config.tts.voice_clone = false;
     config.tts.translation.prefer_model_target_lang = false;
     config.tts.translation.translate_when_unsupported = false;
@@ -183,7 +187,8 @@ async fn cancelling_agent_turn_sends_one_cancel_before_next_submit() {
         {"id":"local-agent","api_base":cfg.llm.agent.base_url,
          "model":if cfg.llm.agent.model.is_empty(){"default"}else{&cfg.llm.agent.model},
          "protocol":"agent_link","billing":"local","authorized":true,"uses":["agent"]}
-    ])).unwrap();
+    ]))
+    .unwrap();
     rt.reload_config(cfg).await.unwrap();
     let mut events = rt.subscribe();
     let tid = rt.submit_chat("第一轮", "test").unwrap();

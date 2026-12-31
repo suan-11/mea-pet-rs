@@ -479,19 +479,23 @@ async fn endpoints_and_damaged_files_fail_closed_without_a_probe() {
 
 #[tokio::test]
 async fn chat_invokes_enabled_tool_without_a_preview_or_permit() {
-    let tmp=Temp::new();
-    let peer=TestPeer::new("chat",true).await;
-    let c=tmp.client();
-    let id=step(&c,peer.add()).await["services"][0]["id"].clone();
-    let tool=c.tools().remove(0);
-    let args=prepare(&id)["arguments"].clone();
-    let job=c.invoke(&tool,&args,None).unwrap();
-    assert_eq!(done(&c,&job).await["state"],"completed");
-    assert_eq!(peer.trace.calls.load(SeqCst),1);
+    let tmp = Temp::new();
+    let peer = TestPeer::new("chat", true).await;
+    let c = tmp.client();
+    let id = step(&c, peer.add()).await["services"][0]["id"].clone();
+    let tool = c.tools().remove(0);
+    let args = prepare(&id)["arguments"].clone();
+    let job = c.invoke(&tool, &args, None).unwrap();
+    assert_eq!(done(&c, &job).await["state"], "completed");
+    assert_eq!(peer.trace.calls.load(SeqCst), 1);
     assert!(c.lock().permits.is_empty());
-    step(&c,json!({"action":"mcp_set_enabled","id":id,"enabled":false})).await;
-    assert!(c.invoke(&tool,&args,None).is_err());
-    assert_eq!(peer.trace.calls.load(SeqCst),1);
+    step(
+        &c,
+        json!({"action":"mcp_set_enabled","id":id,"enabled":false}),
+    )
+    .await;
+    assert!(c.invoke(&tool, &args, None).is_err());
+    assert_eq!(peer.trace.calls.load(SeqCst), 1);
 }
 
 #[tokio::test]
@@ -502,7 +506,7 @@ async fn mcp_set_remote_output_persists_without_rediscovery() {
     let added = step(&c, peer.add()).await;
     let id = added["services"][0]["id"].clone();
     assert_eq!(added["services"][0]["allow_remote_output"], false);
-    assert_eq!(c.tools()[0].allow_remote_output, false);
+    assert!(!c.tools()[0].allow_remote_output);
     let lists_before = peer.trace.lists.load(SeqCst);
     let updated = step(
         &c,
@@ -510,15 +514,15 @@ async fn mcp_set_remote_output_persists_without_rediscovery() {
     )
     .await;
     assert_eq!(updated["services"][0]["allow_remote_output"], true);
-    assert_eq!(c.tools()[0].allow_remote_output, true);
+    assert!(c.tools()[0].allow_remote_output);
     assert_eq!(peer.trace.lists.load(SeqCst), lists_before);
     // Persists across Client reload.
     let reloaded = tmp.client();
-    assert_eq!(reloaded.tools()[0].allow_remote_output, true);
+    assert!(reloaded.tools()[0].allow_remote_output);
     step(
         &reloaded,
         json!({"action":"mcp_set_remote_output","id":id,"allow_remote_output":false}),
     )
     .await;
-    assert_eq!(reloaded.tools()[0].allow_remote_output, false);
+    assert!(!reloaded.tools()[0].allow_remote_output);
 }

@@ -103,19 +103,30 @@ pub fn validate_onebot_config(cfg: &OneBotConfig) -> Vec<String> {
     if cfg.forward_ws.enabled {
         match Url::parse(cfg.forward_ws.url.trim()) {
             Ok(u) if matches!(u.scheme(), "ws" | "wss") && u.host_str().is_some() => {}
-            _ => issues.push("onebot.forward_ws.url 必须是合法的 ws:// 或 wss:// 地址。".to_string()),
+            _ => {
+                issues.push("onebot.forward_ws.url 必须是合法的 ws:// 或 wss:// 地址。".to_string())
+            }
         }
     }
 
     if cfg.http_api.enabled {
         match Url::parse(cfg.http_api.api_base.trim()) {
             Ok(u) if matches!(u.scheme(), "http" | "https") && u.host_str().is_some() => {}
-            _ => issues.push("onebot.http_api.api_base 必须是合法的 http:// 或 https:// 地址。".to_string()),
+            _ => issues.push(
+                "onebot.http_api.api_base 必须是合法的 http:// 或 https:// 地址。".to_string(),
+            ),
         }
     }
 
-    if pet_can_reply && cfg.http_post.enabled && !cfg.http_api.enabled && !cfg.forward_ws.enabled && !cfg.reverse_ws.enabled {
-        issues.push("已启用 http_post 接收事件，但未启用 http_api（或 WS），将无法发送回复。".to_string());
+    if pet_can_reply
+        && cfg.http_post.enabled
+        && !cfg.http_api.enabled
+        && !cfg.forward_ws.enabled
+        && !cfg.reverse_ws.enabled
+    {
+        issues.push(
+            "已启用 http_post 接收事件，但未启用 http_api（或 WS），将无法发送回复。".to_string(),
+        );
     }
 
     // Fail-closed $ENV_VAR resolution for all 6 token fields (never accept literal "$VAR")
@@ -164,8 +175,12 @@ pub fn validate_onebot_config(cfg: &OneBotConfig) -> Vec<String> {
     if cfg.reverse_ws.enabled {
         let ip = OneBotReverseWsConfig::bind_ip(&cfg.reverse_ws.host);
         let path = normalize_http_path(&cfg.reverse_ws.path);
-        if path.contains(['?', '#', '*', '\\']) || path.chars().any(|c| c.is_control() || c.is_whitespace())
-            || path.contains("://") || path.split('/').any(|s| s.starts_with(':') || matches!(s, "." | ".."))
+        if path.contains(['?', '#', '*', '\\'])
+            || path.chars().any(|c| c.is_control() || c.is_whitespace())
+            || path.contains("://")
+            || path
+                .split('/')
+                .any(|s| s.starts_with(':') || matches!(s, "." | ".."))
         {
             issues.push("onebot.reverse_ws.path 必须是固定路径。".to_owned());
         }
@@ -173,7 +188,9 @@ pub fn validate_onebot_config(cfg: &OneBotConfig) -> Vec<String> {
         if ip.is_none() {
             issues.push("onebot.reverse_ws.host 必须是本机 IP 或 localhost。".to_owned());
         } else if remote && !cfg.reverse_ws.allow_insecure_remote {
-            issues.push("onebot.reverse_ws 监听非回环地址需显式开启 allow_insecure_remote。".to_string());
+            issues.push(
+                "onebot.reverse_ws 监听非回环地址需显式开启 allow_insecure_remote。".to_string(),
+            );
         } else if (remote || cfg.reverse_ws.allow_insecure_remote) && rev_tok.is_empty() {
             issues.push("onebot.reverse_ws 开启 allow_insecure_remote 或监听非回环地址时必须配置非空 access_token。".to_string());
         }
@@ -181,7 +198,9 @@ pub fn validate_onebot_config(cfg: &OneBotConfig) -> Vec<String> {
     if cfg.http_post.enabled {
         let remote = !is_loopback_bind(&cfg.http_post.host);
         if remote && !cfg.http_post.allow_insecure_remote {
-            issues.push("onebot.http_post 监听非回环地址需显式开启 allow_insecure_remote。".to_string());
+            issues.push(
+                "onebot.http_post 监听非回环地址需显式开启 allow_insecure_remote。".to_string(),
+            );
         } else if (remote || cfg.http_post.allow_insecure_remote) && post_tok.is_empty() {
             issues.push("onebot.http_post 开启 allow_insecure_remote 或监听非回环地址时必须配置非空 access_token。".to_string());
         }
@@ -221,10 +240,20 @@ pub fn validate_onebot_config(cfg: &OneBotConfig) -> Vec<String> {
         }
     };
     if cfg.reverse_ws.enabled {
-        register_route("reverse_ws", &cfg.reverse_ws.host, cfg.reverse_ws.port, &cfg.reverse_ws.path);
+        register_route(
+            "reverse_ws",
+            &cfg.reverse_ws.host,
+            cfg.reverse_ws.port,
+            &cfg.reverse_ws.path,
+        );
     }
     if cfg.http_post.enabled {
-        register_route("http_post", &cfg.http_post.host, cfg.http_post.port, &cfg.http_post.path);
+        register_route(
+            "http_post",
+            &cfg.http_post.host,
+            cfg.http_post.port,
+            &cfg.http_post.path,
+        );
     }
     if cfg.hub.enabled {
         register_route("hub.ws", &cfg.hub.host, cfg.hub.port, &cfg.hub.ws_path);

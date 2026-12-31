@@ -88,6 +88,7 @@ struct Job {
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+#[allow(clippy::enum_variant_names)]
 enum Request {
     McpList,
     McpAdd {
@@ -292,23 +293,37 @@ impl Client {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(super) fn running_jobs(&self) -> Vec<(String,String)> {
+    pub(super) fn running_jobs(&self) -> Vec<(String, String)> {
         let state = self.lock();
-        let mut jobs:Vec<_> = state.jobs.iter()
-            .filter(|(_, j)| j.result.is_none() && !j.token.is_cancelled()).collect();
+        let mut jobs: Vec<_> = state
+            .jobs
+            .iter()
+            .filter(|(_, j)| j.result.is_none() && !j.token.is_cancelled())
+            .collect();
         // Each job has the same TTL, so this gives submission order. These
         // local labels deliberately contain neither arguments nor output.
         jobs.sort_by_key(|(_, job)| job.until);
-        jobs.into_iter().map(|(id,job)| {
-            let name = state.services.iter().find(|s| s.id==job.service)
-                .map(|s| s.name.as_str()).unwrap_or("MCP");
-            (id.clone(), format!("{name} / {}",job.tool))
-        }).collect()
+        jobs.into_iter()
+            .map(|(id, job)| {
+                let name = state
+                    .services
+                    .iter()
+                    .find(|s| s.id == job.service)
+                    .map(|s| s.name.as_str())
+                    .unwrap_or("MCP");
+                (id.clone(), format!("{name} / {}", job.tool))
+            })
+            .collect()
     }
 
-    pub(super) fn watch_job(&self, id: &str) -> Result<tokio::sync::oneshot::Receiver<&'static str>, String> {
+    pub(super) fn watch_job(
+        &self,
+        id: &str,
+    ) -> Result<tokio::sync::oneshot::Receiver<&'static str>, String> {
         let mut state = self.lock();
-        let job = state.jobs.get_mut(id)
+        let job = state
+            .jobs
+            .get_mut(id)
             .filter(|j| j.result.is_none() && !j.token.is_cancelled() && j.completion.is_none())
             .ok_or("这项服务任务已结束或已登记过通知。")?;
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -316,6 +331,7 @@ impl Client {
         Ok(rx)
     }
 
+    #[allow(dead_code)]
     pub(super) fn service_snapshot(&self) -> Value {
         let state = self.lock();
         state.list(state.blocked_port)
@@ -348,21 +364,47 @@ impl Client {
 
     /// Owner chat selects a tool directly from the current enabled inventory.
     /// This is not a public IPC command and never creates a pending preview.
-    pub(super) fn invoke(&self, tool: &Tool, arguments: &Value, port: Option<u16>) -> Result<Value,String> {
-        let mut st=self.lock();
-        if st.invalid {return Err(FILE_ERROR.into())}
-        st.blocked_port=port;
-        let now=Instant::now();
-        st.jobs.retain(|_,v|v.until>now);
-        let s=st.service(&tool.service_id,port)?;
-        let d=s.tools.iter().find(|d|d.name==tool.name && d.input_schema==tool.input_schema)
+    pub(super) fn invoke(
+        &self,
+        tool: &Tool,
+        arguments: &Value,
+        port: Option<u16>,
+    ) -> Result<Value, String> {
+        let mut st = self.lock();
+        if st.invalid {
+            return Err(FILE_ERROR.into());
+        }
+        st.blocked_port = port;
+        let now = Instant::now();
+        st.jobs.retain(|_, v| v.until > now);
+        let s = st.service(&tool.service_id, port)?;
+        let d = s
+            .tools
+            .iter()
+            .find(|d| d.name == tool.name && d.input_schema == tool.input_schema)
             .ok_or("工具已变更")?;
-        if !d.accepts(arguments) {return Err("工具参数与声明不符".into())}
-        self.start_job(&mut st,tool.service_id.clone(),tool.name.clone(),arguments.clone(),port,now)
+        if !d.accepts(arguments) {
+            return Err("工具参数与声明不符".into());
+        }
+        self.start_job(
+            &mut st,
+            tool.service_id.clone(),
+            tool.name.clone(),
+            arguments.clone(),
+            port,
+            now,
+        )
     }
 
-    fn start_job(&self, st:&mut State, service_id:String, tool:String, arguments:Value,
-        blocked_port:Option<u16>, now:Instant) -> Result<Value,String> {
+    fn start_job(
+        &self,
+        st: &mut State,
+        service_id: String,
+        tool: String,
+        arguments: Value,
+        blocked_port: Option<u16>,
+        now: Instant,
+    ) -> Result<Value, String> {
         if st
             .jobs
             .values()
@@ -400,8 +442,7 @@ impl Client {
         let state = self.state.clone();
         let job = job_id.clone();
         tokio::spawn(async move {
-            let outcome =
-                wire::call(&service, blocked_port, &tool, arguments, &token).await;
+            let outcome = wire::call(&service, blocked_port, &tool, arguments, &token).await;
             let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
             if token.is_cancelled() {
                 if let Some(done) = state.jobs.get_mut(&job).and_then(|j| j.completion.take()) {
@@ -411,9 +452,7 @@ impl Client {
             }
             let result = match outcome {
                 wire::Outcome::Unavailable(error) => {
-                    if let Some(s) =
-                        state.services.iter_mut().find(|s| s.id == service.id)
-                    {
+                    if let Some(s) = state.services.iter_mut().find(|s| s.id == service.id) {
                         s.error = Some(error.clone());
                     }
                     state.permits.retain(|_, p| p.id != service.id);
@@ -426,7 +465,9 @@ impl Client {
                 if let Some(done) = j.completion.take() {
                     let _ = done.send(if j.result.as_ref().is_some_and(|v| v.is_ok()) {
                         "completed"
-                    } else { "failed" });
+                    } else {
+                        "failed"
+                    });
                 }
             }
         });

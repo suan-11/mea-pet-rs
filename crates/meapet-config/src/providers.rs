@@ -108,7 +108,9 @@ impl Provider {
                     && parse_env_var_name(&format!("${}", self.key_env))
                         == Some(self.key_env.as_str())))
             && (self.sealed_key.is_empty()
-                || (self.key_env.is_empty() && self.legacy_model.is_empty() && self.key_format_ok()))
+                || (self.key_env.is_empty()
+                    && self.legacy_model.is_empty()
+                    && self.key_format_ok()))
             && (self.legacy_model.is_empty()
                 || (self.key_env.is_empty() && ident(&self.legacy_model)))
     }
@@ -269,8 +271,8 @@ impl ConfigV2 {
                 .ok_or("这个模型仍在使用已删除的提供商，请先为它选择其他提供商。")?;
             p.bind(m);
             if let Some(old) = previous.models.iter().find(|old| old.id == m.id) {
-                let endpoint_changed = old.protocol != m.protocol
-                    || !same_target(&old.api_base, &m.api_base);
+                let endpoint_changed =
+                    old.protocol != m.protocol || !same_target(&old.api_base, &m.api_base);
                 let legacy_moved = endpoint_changed
                     || old.provider_id != m.provider_id
                     || old.model != m.model
@@ -420,10 +422,15 @@ mod tests {
                 "api_base" => changed.api_base = "https://two.invalid/v1".into(),
                 _ => changed.key_env = "SYNTHETIC_OTHER".into(),
             }
-            assert!(matches!(changed.catalog_connection(Some(&saved)), Err("stale")));
+            assert!(matches!(
+                changed.catalog_connection(Some(&saved)),
+                Err("stale")
+            ));
         }
         draft.key_env.clear();
-        assert!(draft.catalog_connection(Some(&saved)).is_ok_and(|p| p.key_env.is_empty()));
+        assert!(draft
+            .catalog_connection(Some(&saved))
+            .is_ok_and(|p| p.key_env.is_empty()));
     }
 
     #[test]

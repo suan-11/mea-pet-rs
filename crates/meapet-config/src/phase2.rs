@@ -346,7 +346,8 @@ impl OneBotReverseWsConfig {
             IpAddr::V6(v6.parse::<Ipv6Addr>().ok()?)
         } else {
             host.parse::<IpAddr>().ok()?
-        }.to_canonical();
+        }
+        .to_canonical();
         (!ip.is_multicast() && ip != IpAddr::V4(Ipv4Addr::BROADCAST)).then_some(ip)
     }
 }
@@ -538,19 +539,28 @@ impl Default for OneBotConfig {
 impl OneBotConfig {
     /// The master switch may stay on while every channel is idle.
     pub fn has_transport(&self) -> bool {
-        self.forward_ws.enabled || self.reverse_ws.enabled || self.http_api.enabled
-            || self.http_post.enabled || self.hub.enabled
+        self.forward_ws.enabled
+            || self.reverse_ws.enabled
+            || self.http_api.enabled
+            || self.http_post.enabled
+            || self.hub.enabled
     }
 
     /// Match the v1 OneBot settings page. Keep the same effective values in
     /// migrated files, the panel, and the live network transports.
     pub fn normalize_limits(&mut self) {
         fn seconds(value: f64, default: f64, lo: f64, hi: f64) -> f64 {
-            if value.is_finite() { value.clamp(lo, hi) } else { default }
+            if value.is_finite() {
+                value.clamp(lo, hi)
+            } else {
+                default
+            }
         }
         let fwd = &mut self.forward_ws;
         fwd.reconnect_initial_ms = fwd.reconnect_initial_ms.clamp(100, 600_000);
-        fwd.reconnect_max_ms = fwd.reconnect_max_ms.clamp(fwd.reconnect_initial_ms, 3_600_000);
+        fwd.reconnect_max_ms = fwd
+            .reconnect_max_ms
+            .clamp(fwd.reconnect_initial_ms, 3_600_000);
         self.http_api.timeout_s = seconds(self.http_api.timeout_s, 10.0, 0.5, 120.0);
         self.hub.push_timeout_s = seconds(self.hub.push_timeout_s, 5.0, 0.5, 60.0);
         self.queue.max_pending = self.queue.max_pending.clamp(1, 256);

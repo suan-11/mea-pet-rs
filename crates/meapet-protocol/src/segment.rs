@@ -78,8 +78,7 @@ pub fn canonical_tts_language(raw: &str) -> String {
     {
         return "jp".to_string();
     }
-    if matches!(primary, "zh" | "cn")
-        || matches!(cleaned.as_str(), "chinese" | "中文" | "汉语")
+    if matches!(primary, "zh" | "cn") || matches!(cleaned.as_str(), "chinese" | "中文" | "汉语")
     {
         return "zh".to_string();
     }
@@ -239,7 +238,13 @@ impl Default for FrontendCapabilities {
         Self::new(
             "png",
             vec![
-                "neutral", "happy", "curious", "surprised", "annoyed", "sad", "shy",
+                "neutral",
+                "happy",
+                "curious",
+                "surprised",
+                "annoyed",
+                "sad",
+                "shy",
             ]
             .into_iter()
             .map(String::from)

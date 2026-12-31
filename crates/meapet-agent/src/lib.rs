@@ -9,9 +9,9 @@ mod cli_process;
 mod discovery;
 pub mod envelope;
 pub mod harness;
-pub mod task_service;
 pub mod hermes;
 pub mod openclaw;
+pub mod task_service;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
@@ -30,9 +30,7 @@ use tokio_tungstenite::{connect_async, connect_async_tls_with_config, Connector}
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-pub use envelope::{
-    AgentEnvelope, SafeToolStatus, AGENT_LINK_VERSION, OUT_OF_TURN_STATUS_CAP,
-};
+pub use envelope::{AgentEnvelope, SafeToolStatus, AGENT_LINK_VERSION, OUT_OF_TURN_STATUS_CAP};
 pub use hermes::{HermesClient, HermesConfig};
 pub use openclaw::{
     build_device_auth_payload_v3, OpenClawClient, OpenClawConfig, OpenClawDeviceIdentity,
@@ -151,7 +149,14 @@ impl std::fmt::Debug for AgentLinkConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AgentLinkConfig")
             .field("base_url", &self.base_url)
-            .field("auth_token", &if self.auth_token.is_empty() { "" } else { "***" })
+            .field(
+                "auth_token",
+                &if self.auth_token.is_empty() {
+                    ""
+                } else {
+                    "***"
+                },
+            )
             .field("device_id", &self.device_id)
             .field("session_id", &self.session_id)
             .field("client_version", &self.client_version)
@@ -272,7 +277,8 @@ impl AgentLinkClient {
         let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let (state_tx, state_rx) = watch::channel(AgentConnectionState::Disconnected);
         let fatal_reason = Arc::new(Mutex::new(None));
-        let out_of_turn_statuses = Arc::new(Mutex::new(VecDeque::with_capacity(OUT_OF_TURN_STATUS_CAP)));
+        let out_of_turn_statuses =
+            Arc::new(Mutex::new(VecDeque::with_capacity(OUT_OF_TURN_STATUS_CAP)));
         let shutdown = CancellationToken::new();
 
         let task_fatal = Arc::clone(&fatal_reason);
@@ -590,10 +596,7 @@ fn validate_control_ready(
         return Err(msg.to_string());
     }
     if env.msg_type != "control.ready" {
-        return Err(format!(
-            "握手期望 control.ready，收到 '{}'",
-            env.msg_type
-        ));
+        return Err(format!("握手期望 control.ready，收到 '{}'", env.msg_type));
     }
     if env.reply_to != expected_hello_id {
         return Err("control.ready 的 reply_to 与 control.hello.id 不匹配。".to_string());
@@ -959,7 +962,10 @@ async fn handle_incoming_envelope(
                 return;
             };
             if let Some(turn) = active_turns.get(&env.reply_to) {
-                let _ = turn.events_tx.send(AgentTurnEvent::ToolStatus(status)).await;
+                let _ = turn
+                    .events_tx
+                    .send(AgentTurnEvent::ToolStatus(status))
+                    .await;
             } else {
                 let mut q = out_of_turn_statuses
                     .lock()
@@ -1049,11 +1055,7 @@ async fn handle_chat_message(
             }
         }
         "chat.delta" => {
-            let seq = env
-                .payload
-                .get("seq")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            let seq = env.payload.get("seq").and_then(Value::as_u64).unwrap_or(0);
             let text = env
                 .payload
                 .get("text")
@@ -1305,8 +1307,12 @@ mod tests {
 
     #[test]
     fn agent_tls_rejects_untrusted_legacy_options_without_breaking_local_ws() {
-        assert!(build_ws_tls_connector("ws://127.0.0.1", false, "").unwrap().is_none());
-        assert!(build_ws_tls_connector("wss://127.0.0.1", true, "").unwrap().is_none());
+        assert!(build_ws_tls_connector("ws://127.0.0.1", false, "")
+            .unwrap()
+            .is_none());
+        assert!(build_ws_tls_connector("wss://127.0.0.1", true, "")
+            .unwrap()
+            .is_none());
         assert!(build_ws_tls_connector("WSS://127.0.0.1", false, "").is_err());
     }
 
@@ -1318,7 +1324,9 @@ mod tests {
 
         let mut authority = CertificateParams::default();
         authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        authority.distinguished_name.push(DnType::CommonName, "MeaPet isolated test CA");
+        authority
+            .distinguished_name
+            .push(DnType::CommonName, "MeaPet isolated test CA");
         let issuer = KeyPair::generate().unwrap();
         let ca = authority.self_signed(&issuer).unwrap();
         let key = KeyPair::generate().unwrap();
@@ -1344,7 +1352,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let tmp = std::env::temp_dir().join(format!("mea-wss-ca-{}-{nonce}.pem", std::process::id()));
+        let tmp =
+            std::env::temp_dir().join(format!("mea-wss-ca-{}-{nonce}.pem", std::process::id()));
         let mut file = fs::File::create_new(&tmp).unwrap();
         let path = tmp.to_str().unwrap();
         assert!(build_ws_tls_connector(&url, true, path).is_err());
@@ -1363,11 +1372,16 @@ mod tests {
             let (mut socket, _) = connect_async_tls_with_config(&url, None, false, Some(connector))
                 .await
                 .unwrap();
-            assert_eq!(socket.next().await.unwrap().unwrap().into_text().unwrap(), "local ok");
+            assert_eq!(
+                socket.next().await.unwrap().unwrap().into_text().unwrap(),
+                "local ok"
+            );
         };
-        tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(serve, receive) })
-            .await
-            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(serve, receive)
+        })
+        .await
+        .unwrap();
     }
 
     #[test]
@@ -1559,8 +1573,10 @@ mod tests {
             // 5. Handle chat.submit (whether it arrived concurrently or now) and stream accepted + tool_status + deltas + final
             let submit = match deferred_submit.take() {
                 Some(env) => env,
-                None => serde_json::from_str(&ws.next().await.unwrap().unwrap().into_text().unwrap())
-                    .unwrap(),
+                None => {
+                    serde_json::from_str(&ws.next().await.unwrap().unwrap().into_text().unwrap())
+                        .unwrap()
+                }
             };
             assert_eq!(submit.msg_type, "chat.submit");
             let turn_id = submit.id.clone();

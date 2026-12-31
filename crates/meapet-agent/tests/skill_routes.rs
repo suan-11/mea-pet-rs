@@ -9,12 +9,12 @@ use std::{
 };
 
 struct Temp(PathBuf);
-#[path = "cases/chat_reuse.rs"]
-mod chat_reuse;
 #[path = "cases/chat_access.rs"]
 mod chat_access;
 #[path = "cases/chat_generation.rs"]
 mod chat_generation;
+#[path = "cases/chat_reuse.rs"]
+mod chat_reuse;
 
 impl Temp {
     fn new(case: &str) -> Self {
@@ -329,7 +329,8 @@ fn panel_routing_service(tmp: &Temp) -> Arc<TaskService> {
 
 fn panel_routing_step(svc: &TaskService, text: &str) -> meapet_agent::chat_tools::Step {
     let intent = svc.panel_intent(text).expect(text).for_turn("fixture");
-    svc.begin_chat_tool(intent.with_handoff_rules(false, "")).unwrap()
+    svc.begin_chat_tool(intent.with_handoff_rules(false, ""))
+        .unwrap()
 }
 
 #[test]
@@ -338,8 +339,11 @@ fn panel_routing_legacy_unknown_and_workspace_preserve_once() {
     let tmp = Temp::new("panel-readonly");
     let svc = panel_routing_service(&tmp);
     let digest = chat_state(&svc)["access"]["claude-code"]["sha256"].clone();
-    svc.dispatch(json!({"action":"grant_chat_tool","id":"claude-code","approved":true,
-        "sha256":digest,"scope":"once","propose":true,"consult":["review"]})).unwrap();
+    svc.dispatch(
+        json!({"action":"grant_chat_tool","id":"claude-code","approved":true,
+        "sha256":digest,"scope":"once","propose":true,"consult":["review"]}),
+    )
+    .unwrap();
     for text in [
         "/cli",
         "/cli claude-code 翻倍\n22",
@@ -351,7 +355,10 @@ fn panel_routing_legacy_unknown_and_workspace_preserve_once() {
         let Step::Reply(reply) = panel_routing_step(&svc, text) else {
             panic!("must not offer another action for {text}");
         };
-        assert!(!reply.contains("PRIVATE") && !reply.contains("/cli"), "{reply}");
+        assert!(
+            !reply.contains("PRIVATE") && !reply.contains("/cli"),
+            "{reply}"
+        );
         let state = chat_state(&svc);
         assert_eq!(state["access"]["claude-code"]["scope"], "once", "{text}");
         assert!(state["proposal"].is_null() && state["connection"].is_null());
@@ -366,9 +373,11 @@ fn panel_routing_choice_spends_only_picked_grant_and_rejects_replay() {
     let initial = chat_state(&svc);
     for id in ["claude-code", "deepseek"] {
         svc.dispatch(json!({"action":"grant_chat_tool","id":id,"approved":true,
-            "sha256":initial["access"][id]["sha256"],"scope":"once","consult":["review"]})).unwrap();
+            "sha256":initial["access"][id]["sha256"],"scope":"once","consult":["review"]}))
+            .unwrap();
     }
-    let Step::Review(reply) = panel_routing_step(&svc, "帮我找个能检查这段代码的工具") else {
+    let Step::Review(reply) = panel_routing_step(&svc, "帮我找个能检查这段代码的工具")
+    else {
         panic!("expected an in-chat choice");
     };
     assert!(!reply.schedules_work());
@@ -377,7 +386,8 @@ fn panel_routing_choice_spends_only_picked_grant_and_rejects_replay() {
     assert_eq!(first["proposal"]["kind"], "choose");
     assert_eq!(first["proposal"]["choices"].as_array().unwrap().len(), 3);
     assert_eq!(first["access"]["deepseek"]["scope"], "once");
-    let pick = |id: &str| json!({"action":"select_chat_tool","token":first["proposal"]["token"],"id":id});
+    let pick =
+        |id: &str| json!({"action":"select_chat_tool","token":first["proposal"]["token"],"id":id});
     assert!(svc.dispatch(pick("not-here")).is_err());
     assert_eq!(chat_state(&svc)["access"], first["access"]);
     svc.dispatch(pick("deepseek")).unwrap();
@@ -431,15 +441,21 @@ fn panel_routing_equal_skill_transports_keep_the_choice_and_named_manual_wins() 
     use meapet_agent::chat_tools::Step;
     let tmp = Temp::new("panel-transports");
     let svc = panel_routing_service(&tmp);
-    let Step::Review(reply) = panel_routing_step(&svc, "用 CLI 帮我按 Git 变更生成回归清单") else {
+    let Step::Review(reply) = panel_routing_step(&svc, "用 CLI 帮我按 Git 变更生成回归清单")
+    else {
         panic!("expected two equally capable choices");
     };
     reply.delivered();
     let p = chat_state(&svc)["proposal"].take();
-    let ids: Vec<_> = p["choices"].as_array().unwrap().iter()
-        .map(|c| c["id"].as_str().unwrap()).collect();
+    let ids: Vec<_> = p["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
     assert_eq!(ids, ["claude-code", "deepseek"]);
-    svc.dispatch(json!({"action":"discard_chat_proposal","token":p["token"]})).unwrap();
+    svc.dispatch(json!({"action":"discard_chat_proposal","token":p["token"]}))
+        .unwrap();
     let Step::Choose(named) = panel_routing_step(&svc, "请用 Codex CLI 帮我翻倍") else {
         panic!("a named manual connector must not be replaced");
     };
@@ -461,7 +477,9 @@ fn tool_grants_are_specific_revocable_and_do_not_grant_execution() {
     ] {
         assert!(Intent::recognize(s).is_none(), "{s}");
     }
-    assert!(matches!(chat_step(&svc,PLAN),Step::Reply(s) if s.contains("没有可用的聊天连接器") && s.contains("没有发送任务")));
+    assert!(
+        matches!(chat_step(&svc,PLAN),Step::Reply(s) if s.contains("没有可用的聊天连接器") && s.contains("没有发送任务"))
+    );
     assert!(svc
         .dispatch(
             json!({"action":"grant_chat_tool","id":"codex","approved":true,

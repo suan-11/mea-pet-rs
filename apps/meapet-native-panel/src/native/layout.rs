@@ -198,6 +198,7 @@ impl Plan {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn add(&mut self, k: &str, kind: Kind, skin: Skin, t: &str, x: i32, y: i32, w: i32, h: i32) {
         self.add_bg(k, kind, skin, t, x, y, w, h, self.bg_hex);
     }
@@ -596,8 +597,14 @@ impl Plan {
                         _ => 0,
                     };
                     y += self.entry(
-                        &title, &description, &status, &actions,
-                        active_x + indent, y, active_w - indent, Some((&key, role)),
+                        &title,
+                        &description,
+                        &status,
+                        &actions,
+                        active_x + indent,
+                        y,
+                        active_w - indent,
+                        Some((&key, role)),
                     );
                 }
                 Node::Actions(items, primary) => {
@@ -1094,7 +1101,7 @@ impl Plan {
                 left: box_l,
                 top: box_top,
                 right: box_l + box_w,
-                bottom: bottom,
+                bottom,
             };
             plan.composer_box = Some(cbox);
 
@@ -1160,8 +1167,12 @@ impl Plan {
                 send_entry.is_some(),
             );
             let task = buttons.iter().find(|(k, _)| k == "chat.tasks");
-            if buttons.iter().any(|(k, label)| k == "chat.models" && label.chars().count() > 7) {
-                model_r.right = (model_r.left + d(320)).min(send_r.map_or(box_l + box_w - d(10), |r| r.left - d(4)));
+            if buttons
+                .iter()
+                .any(|(k, label)| k == "chat.models" && label.chars().count() > 7)
+            {
+                model_r.right = (model_r.left + d(320))
+                    .min(send_r.map_or(box_l + box_w - d(10), |r| r.left - d(4)));
             }
             let compact = box_w < d(400);
             let task_w = if compact { d(34) } else { d(66) };
@@ -1400,38 +1411,133 @@ mod tests {
     fn connector_and_bridge_actions_stay_in_bounds_on_a_memory_dc() {
         // Exercise actual Win32 font metrics and production wrapping. No
         // window, input events, registry or on-screen pixels are involved.
-        for dpi in [96,120,144,168,192] {
-            for dark in [false,true] {
-                let art=Paint::new(dpi,dark);
-                for logical in [344,360,394,480,640,720,1016] {
-                    let width=scale(logical,dpi);
-                    let chrome=compute_chrome(width,scale(560,dpi),dpi,false);
-                    let dc=unsafe{CreateCompatibleDC(null_mut())};
+        for dpi in [96, 120, 144, 168, 192] {
+            for dark in [false, true] {
+                let art = Paint::new(dpi, dark);
+                for logical in [344, 360, 394, 480, 640, 720, 1016] {
+                    let width = scale(logical, dpi);
+                    let chrome = compute_chrome(width, scale(560, dpi), dpi, false);
+                    let dc = unsafe { CreateCompatibleDC(null_mut()) };
                     assert!(!dc.is_null());
-                    let mut plan=Plan{
-                        panel:unsafe{zeroed()},items:vec![],total:0,waiting:false,
-                        left:chrome.left,top_chrome:chrome.top_chrome,composer_box:None,
-                        composer_lines:0,field_boxes:vec![],card_boxes:vec![],dpi,dc,
-                        fonts:art.fonts,p:art.p,content_x:0,content_w:chrome.col_w,scroll:true,serial:0,bg_hex:art.p.side_hex,
+                    let mut plan = Plan {
+                        panel: unsafe { zeroed() },
+                        items: vec![],
+                        total: 0,
+                        waiting: false,
+                        left: chrome.left,
+                        top_chrome: chrome.top_chrome,
+                        composer_box: None,
+                        composer_lines: 0,
+                        field_boxes: vec![],
+                        card_boxes: vec![],
+                        dpi,
+                        dc,
+                        fonts: art.fonts,
+                        p: art.p,
+                        content_x: 0,
+                        content_w: chrome.col_w,
+                        scroll: true,
+                        serial: 0,
+                        bg_hex: art.p.side_hex,
                     };
-                    let mut ui=crate::ui::Ui::default();
-                    ui.toolbar(crate::plugins::PLUGIN_FILTERS,&[("install","从文件安装"),("refresh","刷新")]);
-                    ui.entry("模型连接器","让外部助手参与任务。可选数量按聊天开关统计，未检查登录。","可选 20 / 已接入 32",&[("plugins","管理")]);
-                    ui.entry("平台桥接器","连接消息平台","1 已启用 / 1 已接入",&[("category","收起")]);
-                    ui.entry("OneBot v11","QQ 私聊、群消息和任务通知","已启用 · 未就绪",&[("details","管理"),("switch","停用")]);
-                    ui.entry("其他","尚未分类的插件","0 已启用 / 0 已接入",&[("others","展开")]);
-                    ui.tree_entry("branch.close.a",crate::ui::TreeRole::Provider(true),"服务名称 · host.example.invalid:18444 · 账户 2","","2 个模型",&[("svc","编辑"),("add","+ 模型")]);
-                    ui.tree_entry("leaf",crate::ui::TreeRole::Model(true),"长模型名称-2026-instruct","文字 · 工具调用","当前使用",&[("edit","编辑"),("del","删除")]);
-                    let h=plan.flow(ui.rows,&mut HashMap::new(),Some("platform_bridge"));
-                    let keys=["all","connectors","platform_bridge","appearance","install","refresh"];
-                    for k in keys.into_iter().chain(["plugins","category","details","switch","others","branch.close.a","svc","add","leaf","edit","del"]) {
-                        let item=plan.items.iter().find(|item|item.name==k).expect("entry button");
-                        assert!(item.w>0 && item.x>=0 && item.x+item.w<=chrome.col_w && item.y>=0 && item.y+item.h<=h,"{logical}@{dpi} {k}");
-                        for other in plan.items.iter().filter(|it|it.name!=k && keys.contains(&it.name.as_str())) {
-                            assert!(item.x+item.w<=other.x || other.x+other.w<=item.x || item.y+item.h<=other.y || other.y+other.h<=item.y,"overlap {k} {} {logical}@{dpi}",other.name);
+                    let mut ui = crate::ui::Ui::default();
+                    ui.toolbar(
+                        crate::plugins::PLUGIN_FILTERS,
+                        &[("install", "从文件安装"), ("refresh", "刷新")],
+                    );
+                    ui.entry(
+                        "模型连接器",
+                        "让外部助手参与任务。可选数量按聊天开关统计，未检查登录。",
+                        "可选 20 / 已接入 32",
+                        &[("plugins", "管理")],
+                    );
+                    ui.entry(
+                        "平台桥接器",
+                        "连接消息平台",
+                        "1 已启用 / 1 已接入",
+                        &[("category", "收起")],
+                    );
+                    ui.entry(
+                        "OneBot v11",
+                        "QQ 私聊、群消息和任务通知",
+                        "已启用 · 未就绪",
+                        &[("details", "管理"), ("switch", "停用")],
+                    );
+                    ui.entry(
+                        "其他",
+                        "尚未分类的插件",
+                        "0 已启用 / 0 已接入",
+                        &[("others", "展开")],
+                    );
+                    ui.tree_entry(
+                        "branch.close.a",
+                        crate::ui::TreeRole::Provider(true),
+                        "服务名称 · host.example.invalid:18444 · 账户 2",
+                        "",
+                        "2 个模型",
+                        &[("svc", "编辑"), ("add", "+ 模型")],
+                    );
+                    ui.tree_entry(
+                        "leaf",
+                        crate::ui::TreeRole::Model(true),
+                        "长模型名称-2026-instruct",
+                        "文字 · 工具调用",
+                        "当前使用",
+                        &[("edit", "编辑"), ("del", "删除")],
+                    );
+                    let h = plan.flow(ui.rows, &mut HashMap::new(), Some("platform_bridge"));
+                    let keys = [
+                        "all",
+                        "connectors",
+                        "platform_bridge",
+                        "appearance",
+                        "install",
+                        "refresh",
+                    ];
+                    for k in keys.into_iter().chain([
+                        "plugins",
+                        "category",
+                        "details",
+                        "switch",
+                        "others",
+                        "branch.close.a",
+                        "svc",
+                        "add",
+                        "leaf",
+                        "edit",
+                        "del",
+                    ]) {
+                        let item = plan
+                            .items
+                            .iter()
+                            .find(|item| item.name == k)
+                            .expect("entry button");
+                        assert!(
+                            item.w > 0
+                                && item.x >= 0
+                                && item.x + item.w <= chrome.col_w
+                                && item.y >= 0
+                                && item.y + item.h <= h,
+                            "{logical}@{dpi} {k}"
+                        );
+                        for other in plan
+                            .items
+                            .iter()
+                            .filter(|it| it.name != k && keys.contains(&it.name.as_str()))
+                        {
+                            assert!(
+                                item.x + item.w <= other.x
+                                    || other.x + other.w <= item.x
+                                    || item.y + item.h <= other.y
+                                    || other.y + other.h <= item.y,
+                                "overlap {k} {} {logical}@{dpi}",
+                                other.name
+                            );
                         }
                     }
-                    unsafe{DeleteDC(dc);}
+                    unsafe {
+                        DeleteDC(dc);
+                    }
                 }
             }
         }

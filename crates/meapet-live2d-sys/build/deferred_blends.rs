@@ -43,13 +43,19 @@ fn adapt(text: &str) -> Option<String> {
     // Refuse partial rewrites on another SDK revision. All 3 shader source
     // branches, both consumers, and the lifetime rules must match together.
     for (part, count) in [
-        (SOURCE, 18), (BIND, 6), (USE, 2), (RELEASE, 1), (DELETE, 1),
+        (SOURCE, 18),
+        (BIND, 6),
+        (USE, 2),
+        (RELEASE, 1),
+        (DELETE, 1),
         ("_shaderSets[shaderNameBegin + offset]", 2),
         ("_shaderSets.PushBack(CSM_NEW CubismShaderSet());", 1),
         ("csmUint32 offset = ShaderNames_NormalAtop;", 4),
         ("CSM_DELETE(_shaderSets[i]);", 2),
     ] {
-        if text.matches(part).count() != count { return None; }
+        if text.matches(part).count() != count {
+            return None;
+        }
     }
     // Value-initialized slots have program ID zero until first use. Release
     // these allocations too, without trying to delete a nonexistent program.
@@ -59,7 +65,9 @@ fn adapt(text: &str) -> Option<String> {
         .replace(BIND, "meaBlend[offset++].bind(")
         .replace(USE, &format!("{USE}{PREPARE}"))
         .replace(DELETE, &format!("if (!_shaderSets[i]->ShaderProgram) {{ CSM_DELETE(_shaderSets[i]); continue; }}\n        {DELETE}"));
-    Some(format!("// MeaPet: prepare extended blends on first use.\n#include <stdexcept>\n{patched}"))
+    Some(format!(
+        "// MeaPet: prepare extended blends on first use.\n#include <stdexcept>\n{patched}"
+    ))
 }
 
 // The SDK checks GL_CURRENT_PROGRAM after every mesh setup. On a threaded GL
@@ -84,18 +92,26 @@ fn mesh_binding(shader: &str, renderer: &str) -> Option<(String, String)> {
     }
     let (prefix, rest) = renderer.split_once(BEGIN)?;
     let (setup, suffix) = rest.split_once(GET)?;
-    if rest.contains(BEGIN) || renderer.matches(GET).count() != 1
+    if rest.contains(BEGIN)
+        || renderer.matches(GET).count() != 1
         || !setup.contains("SetupShaderProgramForMask(this, model, index);")
         || !setup.contains("SetupShaderProgramForDrawable(this, model, index);")
-        || setup.contains("glUseProgram") || !suffix.trim_start().starts_with("if(currentProgram != 0)")
+        || setup.contains("glUseProgram")
+        || !suffix.trim_start().starts_with("if(currentProgram != 0)")
         || !shader.contains("if (!LinkProgram(shaderProgram))")
     {
         return None;
     }
-    let track = |s: &str| s.replace(BIND, &format!("{BIND}\n    meaPetMeshProgram = shaderSet->ShaderProgram;"));
+    let track = |s: &str| {
+        s.replace(
+            BIND,
+            &format!("{BIND}\n    meaPetMeshProgram = shaderSet->ShaderProgram;"),
+        )
+    };
     let shader = format!(
         "thread_local unsigned int meaPetMeshProgram = 0;\n{before}{DRAW}{}{MASK}{}{END}{after}",
-        track(draw), track(mask),
+        track(draw),
+        track(mask),
     );
     let renderer = format!(
         "extern thread_local unsigned int meaPetMeshProgram;\n{prefix}meaPetMeshProgram = 0;\n    \
@@ -111,7 +127,9 @@ pub fn generate(gl: &Path, out: &Path) -> Vec<(&'static str, std::path::PathBuf)
     let read = |name: &str| {
         let path = gl.join(name);
         println!("cargo:rerun-if-changed={}", path.display());
-        fs::read_to_string(path).ok().map(|s| s.trim_start_matches('\u{feff}').to_owned())
+        fs::read_to_string(path)
+            .ok()
+            .map(|s| s.trim_start_matches('\u{feff}').to_owned())
     };
     let Some(mut shader) = read(SHADER).and_then(|s| adapt(&s)) else {
         println!("cargo:warning=Unrecognized Cubism shader implementation; using stock renderer");

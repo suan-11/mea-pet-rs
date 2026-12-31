@@ -94,14 +94,22 @@ impl TaskService {
     // normal execution. Never synthesize a permission from a panel-supplied list.
     // The same registry/digest and muted flags that govern a chat offer.
     // Discovery only, with no login probe or CLI process.
-    pub(crate) fn connector_summary(&self)->Result<Value,String>{
-        let mut state=self.chat.lock().unwrap();
+    pub(crate) fn connector_summary(&self) -> Result<Value, String> {
+        let mut state = self.chat.lock().unwrap();
         self.sync_chat_registry(&mut state)?;
-        let selectable=state.catalog.iter().filter(|(id,row)|{
-            row.enabled && !row.muted
-                && state.access.get(*id).is_some_and(|a|a.sha256==row.sha256)
-                && (self.resolve)(&self.data,id).is_ok_and(|(_,sha)|sha==row.sha256)
-        }).count();
+        let selectable = state
+            .catalog
+            .iter()
+            .filter(|(id, row)| {
+                row.enabled
+                    && !row.muted
+                    && state
+                        .access
+                        .get(*id)
+                        .is_some_and(|a| a.sha256 == row.sha256)
+                    && (self.resolve)(&self.data, id).is_ok_and(|(_, sha)| sha == row.sha256)
+            })
+            .count();
         Ok(json!({"installed":state.catalog.len(),"selectable":selectable}))
     }
 

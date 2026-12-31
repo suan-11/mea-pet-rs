@@ -78,7 +78,10 @@ impl From<crate::image_surface::SurfaceError> for WindowError {
 /// contract while reusing [`AlphaHitMask`] and [`crate::interaction::InteractionStateMachine`].
 pub trait PetRenderer {
     #[cfg(target_os = "linux")]
-    fn listen(&self, _tx: std::sync::mpsc::Sender<meapet_layer_shell::PointerEvent>) -> Result<(), WindowError> {
+    fn listen(
+        &self,
+        _tx: std::sync::mpsc::Sender<meapet_layer_shell::PointerEvent>,
+    ) -> Result<(), WindowError> {
         Ok(())
     }
 

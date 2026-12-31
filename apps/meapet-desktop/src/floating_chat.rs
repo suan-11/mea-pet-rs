@@ -83,7 +83,9 @@ impl Host {
                 let routed = rt.submit_floating_chat(text.clone(), image.into_iter().collect());
                 if plain && routed.as_ref().is_err_and(|e| e.starts_with("panel:")) {
                     let slot = control.lock().unwrap_or_else(|e| e.into_inner());
-                    let panel = slot.as_ref().ok_or_else(|| "面板尚未就绪，草稿已保留。".to_owned())?;
+                    let panel = slot
+                        .as_ref()
+                        .ok_or_else(|| "面板尚未就绪，草稿已保留。".to_owned())?;
                     if !rt.queue_floating_submission(text) {
                         return Err("上一次输入仍在处理中，草稿已保留。".into());
                     }

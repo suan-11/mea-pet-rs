@@ -13,8 +13,8 @@ use url::Url;
 use crate::{
     AgentConfig, AgentControlConfig, AudioConfig, BubbleDurationConfig, CharacterConfig,
     ClickFeedbackConfig, ConfigV2, DirectLlmConfig, DisplayConfig, Live2dConfig, LlmConfig,
-    OneBotConfig, ReferenceAudioConfig, TlsConfig, TtsConfig, UiConfig, UpdateConfig,
-    VisionConfig, VoiceInputConfig, WatcherConfig, SCHEMA_VERSION_V2,
+    OneBotConfig, ReferenceAudioConfig, TlsConfig, TtsConfig, UiConfig, UpdateConfig, VisionConfig,
+    VoiceInputConfig, WatcherConfig, SCHEMA_VERSION_V2,
 };
 
 /// Result of parsing or migrating a JSON config document.
@@ -62,7 +62,10 @@ fn u64_field(obj: &Map<String, Value>, key: &str) -> Option<u64> {
     obj.get(key).and_then(|v| {
         v.as_u64()
             .or_else(|| v.as_i64().and_then(|i| (i >= 0).then_some(i as u64)))
-            .or_else(|| v.as_f64().and_then(|f| (f >= 0.0).then_some(f.round() as u64)))
+            .or_else(|| {
+                v.as_f64()
+                    .and_then(|f| (f >= 0.0).then_some(f.round() as u64))
+            })
     })
 }
 
@@ -124,14 +127,18 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
 
     let mut cfg = ConfigV2::default();
     let mut notes = Vec::new();
-    notes.push(format!("migrated config from schema v{schema_version} to v{SCHEMA_VERSION_V2}"));
+    notes.push(format!(
+        "migrated config from schema v{schema_version} to v{SCHEMA_VERSION_V2}"
+    ));
 
     // --- llm ---
     if let Some(llm_obj) = root.get("llm").and_then(Value::as_object) {
-        let mut llm = LlmConfig::default();
-        llm.context_window = u64_field(llm_obj, "context_window")
-            .or_else(|| u64_field(llm_obj, "max_context_tokens"))
-            .and_then(|n| u32::try_from(n).ok());
+        let mut llm = LlmConfig {
+            context_window: u64_field(llm_obj, "context_window")
+                .or_else(|| u64_field(llm_obj, "max_context_tokens"))
+                .and_then(|n| u32::try_from(n).ok()),
+            ..Default::default()
+        };
         if let Some(mode) = str_field(llm_obj, "mode") {
             let lower = mode.to_ascii_lowercase();
             llm.mode = if lower == "agent" {
@@ -198,7 +205,10 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
                     || lower.starts_with("http://localhost:8642")
                 {
                     agent.base_url = "ws://127.0.0.1:9119/api/ws".to_string();
-                    notes.push("migrated legacy Hermes HTTP 8642 URL to ws://127.0.0.1:9119/api/ws".to_string());
+                    notes.push(
+                        "migrated legacy Hermes HTTP 8642 URL to ws://127.0.0.1:9119/api/ws"
+                            .to_string(),
+                    );
                 } else if lower.starts_with("http://") || lower.starts_with("https://") {
                     // HTTP model URL previously placed in llm.agent → move to llm.direct
                     direct.api_base = base_url;
@@ -405,7 +415,9 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
         if let Some(v) = str_field_allow_empty(tts_obj, "vits_speaker") {
             tts.vits_speaker = v;
         }
-        if let Some(v) = u64_field(tts_obj, "gsv_timeout_seconds").or_else(|| u64_field(tts_obj, "timeout")) {
+        if let Some(v) =
+            u64_field(tts_obj, "gsv_timeout_seconds").or_else(|| u64_field(tts_obj, "timeout"))
+        {
             tts.gsv_timeout_seconds = v.clamp(10, 600);
         }
         if let Some(v) = u64_field(tts_obj, "gsv_top_k").or_else(|| u64_field(tts_obj, "top_k")) {
@@ -414,7 +426,9 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
         if let Some(v) = f64_field(tts_obj, "gsv_top_p").or_else(|| f64_field(tts_obj, "top_p")) {
             tts.gsv_top_p = v.clamp(0.01, 1.0) as f32;
         }
-        if let Some(v) = f64_field(tts_obj, "gsv_temperature").or_else(|| f64_field(tts_obj, "temperature")) {
+        if let Some(v) =
+            f64_field(tts_obj, "gsv_temperature").or_else(|| f64_field(tts_obj, "temperature"))
+        {
             tts.gsv_temperature = v.clamp(0.01, 2.0) as f32;
         }
         if let Some(v) = f64_field(tts_obj, "gsv_speed").or_else(|| f64_field(tts_obj, "speed")) {
@@ -426,7 +440,8 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
         tts.gsv_ref_wav = str_field(tts_obj, "gsv_ref_wav").unwrap_or_default();
         tts.gsv_ref_lang = str_field(tts_obj, "gsv_ref_lang").unwrap_or_default();
         tts.gsv_ref_dir = str_field(tts_obj, "gsv_ref_dir")
-            .or_else(|| str_field(tts_obj, "ref_dir")).unwrap_or_default();
+            .or_else(|| str_field(tts_obj, "ref_dir"))
+            .unwrap_or_default();
         let legacy_weight = |dir: &str, file: &str| {
             let name = str_field(tts_obj, file)?;
             let base = str_field(tts_obj, dir).unwrap_or_default();
@@ -445,7 +460,8 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
             tts.gsv_sovits_path = v;
         }
         if let Some(v) = bool_field(tts_obj, "prefer_model_target_lang")
-            .or_else(|| bool_field(tts_obj, "prefer_model_voice_translation")) {
+            .or_else(|| bool_field(tts_obj, "prefer_model_voice_translation"))
+        {
             tts.translation.prefer_model_target_lang = v;
         }
         if let Some(v) = bool_field(tts_obj, "translate_when_unsupported") {
@@ -456,10 +472,13 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
             for (lang, val) in refs {
                 let norm_lang = normalize_gsv_ref_lang(lang);
                 if let Some(path) = val.as_str() {
-                    map.insert(norm_lang, ReferenceAudioConfig {
-                        path: path.trim().to_string(),
-                        text: String::new(),
-                    });
+                    map.insert(
+                        norm_lang,
+                        ReferenceAudioConfig {
+                            path: path.trim().to_string(),
+                            text: String::new(),
+                        },
+                    );
                 } else if let Some(obj) = val.as_object() {
                     map.insert(
                         norm_lang,
@@ -645,16 +664,20 @@ pub fn parse_or_migrate_value(value: Value) -> Result<MigrationOutcome, String> 
             voice_input.asr.precision = match precision.to_ascii_lowercase().as_str() {
                 "fp32" => "fp32",
                 _ => "int8",
-            }.to_string();
+            }
+            .to_string();
         }
         if let Some(name) = str_field(vi_obj, "input_device_name") {
             voice_input.input_device_name = name;
         } else if let Some(index) = vi_obj.get("input_device_index").and_then(|v| {
-            v.as_u64().and_then(|n| u32::try_from(n).ok())
+            v.as_u64()
+                .and_then(|n| u32::try_from(n).ok())
                 .or_else(|| v.as_str()?.trim().parse::<u32>().ok())
         }) {
             voice_input.input_device_index = Some(index);
-            notes.push(format!("原版麦克风编号 {index} 需在语音设置中重新选择设备。"));
+            notes.push(format!(
+                "原版麦克风编号 {index} 需在语音设置中重新选择设备。"
+            ));
         }
         if let Some(v) = str_field(vi_obj, "mode") {
             let lower = v.to_ascii_lowercase();

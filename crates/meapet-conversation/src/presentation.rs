@@ -353,14 +353,22 @@ mod tests {
         let display = "你好呀，这是语音试听测试。屏幕上还有一行说明。";
         let tts = "你好呀，这是语音试听测试。快看，快看，窗外下雪了！";
         let seg = ReplySegment::new(display, tts, "zh-CN", "shy", "轻声", 0);
-        let mut prefix=String::new();
+        let mut prefix = String::new();
         for part in ["你好呀，这是语音试听测试。", "屏幕上还有一行说明。"] {
             prefix.push_str(part);
-            let actions=p.consume(PresentationInput::Stream(
-                StreamParseEvent::SegmentTextDelta { index:0,delta:part.to_owned() }
+            let actions = p.consume(PresentationInput::Stream(
+                StreamParseEvent::SegmentTextDelta {
+                    index: 0,
+                    delta: part.to_owned(),
+                },
             ));
-            assert!(actions.iter().any(|a|matches!(a, PresentationAction::UpdateBubble{index:0,text} if text==&prefix)));
-            assert!(!actions.iter().any(|a|matches!(a,PresentationAction::SubmitTts{..} | PresentationAction::PlayAudio{..})));
+            assert!(actions.iter().any(
+                |a| matches!(a, PresentationAction::UpdateBubble{index:0,text} if text==&prefix)
+            ));
+            assert!(!actions.iter().any(|a| matches!(
+                a,
+                PresentationAction::SubmitTts { .. } | PresentationAction::PlayAudio { .. }
+            )));
         }
         let first = p.consume(PresentationInput::Stream(
             StreamParseEvent::SegmentCompleted {

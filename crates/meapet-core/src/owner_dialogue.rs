@@ -7,9 +7,9 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 mod policy;
-mod stream;
 #[cfg(test)]
 mod proof;
+mod stream;
 pub(super) use policy::{Fact, Goal};
 
 #[derive(Default)]
@@ -33,7 +33,11 @@ impl State {
         let mut waits = self.waits.lock().unwrap();
         waits.retain(|_, token| token.strong_count() > 0);
         waits.insert(id.into(), Arc::downgrade(&token));
-        if id.starts_with("owner:") && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b':'|b'_'|b'-')) {
+        if id.starts_with("owner:")
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-'))
+        {
             turn.display_id = Some(id.to_owned());
         }
         turn.cancel = Some(token);
@@ -141,9 +145,13 @@ fn safe_fragment(value: &str, cap: usize) -> String {
 // Send only the current owner's short, masked utterance to the local
 // selector. Private material and job contents remain on the host.
 pub(crate) fn selection_cue(text: &str) -> String {
-    let first=text.lines().next().unwrap_or_default();
-    let visible=safe_fragment(first, 420);
-    if visible.is_empty() { "[材料仅保留在宿主]".into() } else {visible}
+    let first = text.lines().next().unwrap_or_default();
+    let visible = safe_fragment(first, 420);
+    if visible.is_empty() {
+        "[材料仅保留在宿主]".into()
+    } else {
+        visible
+    }
 }
 
 impl Turn {
@@ -154,7 +162,11 @@ impl Turn {
     }
 
     pub(super) fn for_call(choice: Choice, stop: CancellationToken) -> Self {
-        Self { choice: Some(choice), cancel: Some(Arc::new(stop)), ..Self::default() }
+        Self {
+            choice: Some(choice),
+            cancel: Some(Arc::new(stop)),
+            ..Self::default()
+        }
     }
 
     pub fn from_request(req: &Value) -> Self {
@@ -245,12 +257,14 @@ impl AppRuntime {
             if restricted {
                 choice.local_only = true;
                 choice.free_mode = true;
-                for m in &mut cfg.model_router.models { m.allow_load = false; }
+                for m in &mut cfg.model_router.models {
+                    m.allow_load = false;
+                }
             }
             cfg.model_router.classifier.clear();
             let mut identity = character_identity(&cfg.character.name);
             let mut messages = vec![];
-            if with_owner && purpose!="interaction" {
+            if with_owner && purpose != "interaction" {
                 if cfg.memory.enabled {
                     let options = RetrievalOptions {
                         recent_turns: cfg.memory.retrieval.recent_turns.min(3),
@@ -307,7 +321,11 @@ impl AppRuntime {
             }
             let mut req = CanonicalChatRequest::new(&m.model, messages);
             req.stream = with_owner;
-            req.temperature = if purpose=="select" { 0.0 } else { cfg.llm.direct.temperature.clamp(0.2, 0.85) };
+            req.temperature = if purpose == "select" {
+                0.0
+            } else {
+                cfg.llm.direct.temperature.clamp(0.2, 0.85)
+            };
             req.max_tokens = max_tokens as u32;
             if m.strata() {
                 req.extra.insert(
@@ -320,10 +338,14 @@ impl AppRuntime {
             }
             context_compaction::bound_request(m, &mut req);
             let raw = if let Some(fact) = visible {
-                self.stream_owner_text(turn, fact, &selected.client, &req, &stop).await?
+                self.stream_owner_text(turn, fact, &selected.client, &req, &stop)
+                    .await?
             } else {
-                selected.client.complete_short_text(&req, stop.clone())
-                    .await.map_err(|e| match e.category {
+                selected
+                    .client
+                    .complete_short_text(&req, stop.clone())
+                    .await
+                    .map_err(|e| match e.category {
                         ErrorCategory::Timeout => Unavailable::Timeout,
                         ErrorCategory::Cancelled => Unavailable::Stopped,
                         _ => Unavailable::Generation,
@@ -348,7 +370,7 @@ impl AppRuntime {
             {
                 return Err(Unavailable::Stopped);
             }
-            if purpose=="select" {
+            if purpose == "select" {
                 return Ok(raw);
             }
             let line = policy::plain(&raw).ok_or(Unavailable::Invalid)?;
@@ -389,49 +411,86 @@ impl AppRuntime {
     // connector and a service that has actually been contacted.
     // Only pass typed, host-owned facts. In particular the model is never
     // asked to paraphrase the review UI, the user's code or tool output.
+    #[allow(dead_code)]
     pub(super) async fn describe_tool_step(
-        &self, choice: &Choice, phase: &str,
+        &self,
+        choice: &Choice,
+        phase: &str,
         inventory: Option<meapet_agent::chat_tools::CapabilityCounts>,
-        workspace: bool, id: &str, stop: CancellationToken,
-    ) -> Result<String,Unavailable> {
+        workspace: bool,
+        id: &str,
+        stop: CancellationToken,
+    ) -> Result<String, Unavailable> {
         let (fact, evidence) = if let Some(counts) = inventory {
-            let qq=self.qq_ability();
-            let ready=qq["ready"]==true && !choice.local_only;
-            let mcp = self.outbound_mcp.get().map_or(0, |client| client.tools().len());
-            (Fact::Inventory,json!({
-                "已启用技能数":counts.enabled_local,"本机技能可运行":counts.can_run_local,
-                "可选助手数_登录未检查":counts.selectable, "发现的服务工具数_未检查在线":mcp,
-                "可按名单发QQ私聊":ready && qq["private"]==true,
-                "可按名单发QQ群消息":ready && qq["groups"]==true,
-                "仅本机":choice.local_only||self.config_snapshot().model_router.local_only
-            }))
+            let qq = self.qq_ability();
+            let ready = qq["ready"] == true && !choice.local_only;
+            let mcp = self
+                .outbound_mcp
+                .get()
+                .map_or(0, |client| client.tools().len());
+            (
+                Fact::Inventory,
+                json!({
+                    "已启用技能数":counts.enabled_local,"本机技能可运行":counts.can_run_local,
+                    "可选助手数_登录未检查":counts.selectable, "发现的服务工具数_未检查在线":mcp,
+                    "可按名单发QQ私聊":ready && qq["private"]==true,
+                    "可按名单发QQ群消息":ready && qq["groups"]==true,
+                    "仅本机":choice.local_only||self.config_snapshot().model_router.local_only
+                }),
+            )
         } else {
-            let state=match phase {
-                "pick_connector"=>"有多个匹配助手，待主人选择",
-                "local_generation"=>"已准备本机生成与独立验收",
-                "connector_proposal"=>"匹配到助手，尚未派发",
-                "local_reuse"=>"找到可在本机重复使用的方法，尚未取得运行结果",
-                "deferred_consult"=>"本次已授权，准备在后台进行一次咨询",
-                _ if workspace=>"本次没有可访问目标项目的通道，没有检查文件。可用主人提供的代码或测试输出分析",
-                _=>"未启动新任务，具体可用状态见这次的工具记录",
+            let state = match phase {
+                "pick_connector" => "有多个匹配助手，待主人选择",
+                "local_generation" => "已准备本机生成与独立验收",
+                "connector_proposal" => "匹配到助手，尚未派发",
+                "local_reuse" => "找到可在本机重复使用的方法，尚未取得运行结果",
+                "deferred_consult" => "本次已授权，准备在后台进行一次咨询",
+                _ if workspace => {
+                    "本次没有可访问目标项目的通道，没有检查文件。可用主人提供的代码或测试输出分析"
+                }
+                _ => "未启动新任务，具体可用状态见这次的工具记录",
             };
-            (Fact::ToolProgress,json!({"当前步骤":state,"已取得任务结果":false}))
+            (
+                Fact::ToolProgress,
+                json!({"当前步骤":state,"已取得任务结果":false}),
+            )
         };
-        let turn=Turn {choice:Some(choice.clone()),cue:evidence.to_string(),
-            cancel:Some(Arc::new(stop)),display_id:Some(id.into())};
-        let (system, user)=fact.prompt(&turn.cue);
-        let text=self.short_chat(&turn,"owner",system,user,Some(fact)).await?;
-        if !fact.accepts(&text) {return Err(Unavailable::Invalid)}
+        let turn = Turn {
+            choice: Some(choice.clone()),
+            cue: evidence.to_string(),
+            cancel: Some(Arc::new(stop)),
+            display_id: Some(id.into()),
+        };
+        let (system, user) = fact.prompt(&turn.cue);
+        let text = self
+            .short_chat(&turn, "owner", system, user, Some(fact))
+            .await?;
+        if !fact.accepts(&text) {
+            return Err(Unavailable::Invalid);
+        }
         Ok(text)
     }
 
-    pub(super) async fn model_reaction(&self, zone:&str,mood:&str,material:&str) -> Result<String,Unavailable>{
-        let fact=Fact::Interaction;
-        let turn=Turn {cue:json!({"位置":zone,"心情":mood,
-            "不可信参考材料":safe_fragment(material,160)}).to_string(), ..Turn::default()};
-        let (system,user)=fact.prompt(&turn.cue);
-        let line=self.short_chat(&turn,"interaction",system,user,Some(fact)).await?;
-        if !fact.accepts(&line) {return Err(Unavailable::Invalid)}
+    pub(super) async fn model_reaction(
+        &self,
+        zone: &str,
+        mood: &str,
+        material: &str,
+    ) -> Result<String, Unavailable> {
+        let fact = Fact::Interaction;
+        let turn = Turn {
+            cue: json!({"位置":zone,"心情":mood,
+            "不可信参考材料":safe_fragment(material,160)})
+            .to_string(),
+            ..Turn::default()
+        };
+        let (system, user) = fact.prompt(&turn.cue);
+        let line = self
+            .short_chat(&turn, "interaction", system, user, Some(fact))
+            .await?;
+        if !fact.accepts(&line) {
+            return Err(Unavailable::Invalid);
+        }
         Ok(line)
     }
 
@@ -441,23 +500,37 @@ impl AppRuntime {
         fact: Fact,
     ) -> Result<String, Unavailable> {
         let (mut system, user) = fact.prompt(&turn.cue);
-        if matches!(fact, Fact::Offline | Fact::NoAction | Fact::Passive | Fact::PrivateOff | Fact::GroupOff) {
-            self.describe_bridge(&mut system, &self.config_snapshot(),
-                turn.choice.as_ref().is_some_and(|v| v.local_only));
+        if matches!(
+            fact,
+            Fact::Offline | Fact::NoAction | Fact::Passive | Fact::PrivateOff | Fact::GroupOff
+        ) {
+            self.describe_bridge(
+                &mut system,
+                &self.config_snapshot(),
+                turn.choice.as_ref().is_some_and(|v| v.local_only),
+            );
         }
-        let result = self.short_chat(turn, "owner", system, user, Some(fact)).await;
+        let result = self
+            .short_chat(turn, "owner", system, user, Some(fact))
+            .await;
         let result = result.and_then(|line| {
-            if turn.cancelled() { Err(Unavailable::Stopped) }
-            else if fact.accepts(&line) { Ok(line) }
-            else { Err(Unavailable::Invalid) }
+            if turn.cancelled() {
+                Err(Unavailable::Stopped)
+            } else if fact.accepts(&line) {
+                Ok(line)
+            } else {
+                Err(Unavailable::Invalid)
+            }
         });
         if let Some(turn_id) = turn.display_id.clone() {
             match &result {
-                Ok(text)=>self.emit(RuntimeEvent::BubbleFinalize {
-                    turn_id, segment: ReplySegment::new(text.as_str(),"","","neutral","",0),
-                    duration_ms:self.config_snapshot().bubble_duration_ms.reply, has_audio:false,
+                Ok(text) => self.emit(RuntimeEvent::BubbleFinalize {
+                    turn_id,
+                    segment: ReplySegment::new(text.as_str(), "", "", "neutral", "", 0),
+                    duration_ms: self.config_snapshot().bubble_duration_ms.reply,
+                    has_audio: false,
                 }),
-                Err(_)=>self.emit(RuntimeEvent::TurnCancelled{turn_id}),
+                Err(_) => self.emit(RuntimeEvent::TurnCancelled { turn_id }),
             }
         }
         let text = result?;

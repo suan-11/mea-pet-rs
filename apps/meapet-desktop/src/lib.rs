@@ -20,17 +20,19 @@ use std::time::Duration;
 
 use meapet_config::{
     clamp_position_to_work_areas, load_pet_window_state, parse_or_migrate_value,
-    resolve_default_data_dir, save_pet_window_state, state_path_for_config,
-    PetWindowState, ScreenRect, PET_WINDOW_STATE_FILENAME,
+    resolve_default_data_dir, save_pet_window_state, state_path_for_config, PetWindowState,
+    ScreenRect, PET_WINDOW_STATE_FILENAME,
 };
 use meapet_core::{run_cli_doctor, AppRuntime, RuntimeEvent, RuntimeOptions};
 use meapet_pet_window::interaction::{PetEvent, PointerButton};
 use meapet_pet_window::platform::monitor_work_areas;
-use meapet_pet_window::{run_pet_window_with_hooks, PetControlHandle, PetWindowConfig, PetWindowHooks};
+use meapet_pet_window::{
+    run_pet_window_with_hooks, PetControlHandle, PetWindowConfig, PetWindowHooks,
+};
 use meapet_protocol::{default_endpoint_for_pid, IpcServer, PanelCommand, PetSnapshot};
-use meapet_vision::{NativeScreenCapturer, VisionService};
 #[cfg(target_os = "windows")]
 use meapet_vision::{CaptureScope, ConsentOutcome, ConsentPrompter, ConsentRequest};
+use meapet_vision::{NativeScreenCapturer, VisionService};
 
 use crate::bubble::{PetAnchor, SpeechBubbleHost};
 use crate::context_menu::{show_pet_context_menu, ContextMenuAction, ContextMenuState};
@@ -60,7 +62,9 @@ pub struct DesktopCliConfig {
 
 pub fn print_usage() {
     #[cfg(windows)]
-    eprintln!("  --existing-profile <DIR>   Reuse an existing Windows profile, refusing concurrent use");
+    eprintln!(
+        "  --existing-profile <DIR>   Reuse an existing Windows profile, refusing concurrent use"
+    );
     eprintln!(
         "meapet-desktop — MeaPet Native Desktop Pet Host\n\
          \n\
@@ -119,8 +123,15 @@ where
             "--no-audio" => cfg.enable_audio = false,
             #[cfg(windows)]
             "--existing-profile" => {
-                let path = iter.next().ok_or("--existing-profile requires a directory")?;
-                if path.as_ref().is_empty() || cfg.existing_profile.replace(PathBuf::from(path.as_ref())).is_some() {
+                let path = iter
+                    .next()
+                    .ok_or("--existing-profile requires a directory")?;
+                if path.as_ref().is_empty()
+                    || cfg
+                        .existing_profile
+                        .replace(PathBuf::from(path.as_ref()))
+                        .is_some()
+                {
                     return Err("请指定一个已有的 MeaPet 档案目录。".into());
                 }
             }
@@ -214,9 +225,11 @@ pub fn run_desktop(cli: DesktopCliConfig) -> Result<(), String> {
 
     if cli.precache_interactions {
         let path = cli.config_path.as_deref().ok_or("缺少配置路径")?;
-        let raw = std::fs::read_to_string(path).map_err(|e|e.to_string())?;
-        let json = serde_json::from_str(&raw).map_err(|e|e.to_string())?;
-        let cfg = parse_or_migrate_value(json).map_err(|e|e.to_string())?.config;
+        let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let json = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let cfg = parse_or_migrate_value(json)
+            .map_err(|e| e.to_string())?
+            .config;
         let base = path.parent().unwrap_or(Path::new("."));
         let count = tokio_rt.block_on(meapet_core::interaction::precache(cfg, base))?;
         println!("Generated {count} new interaction clips");
@@ -245,7 +258,11 @@ pub fn run_desktop(cli: DesktopCliConfig) -> Result<(), String> {
 
     let is_gui = !cli.headless;
     // AppRuntime may create config.json while assigning its runtime IDs.
-    let needs_setup = is_gui && cli.config_path.as_deref().is_some_and(|p| matches!(p.try_exists(), Ok(false)));
+    let needs_setup = is_gui
+        && cli
+            .config_path
+            .as_deref()
+            .is_some_and(|p| matches!(p.try_exists(), Ok(false)));
     let vision_service = if is_gui {
         build_gui_vision_service()
     } else {
@@ -274,13 +291,7 @@ pub fn run_desktop(cli: DesktopCliConfig) -> Result<(), String> {
         return Ok(());
     }
 
-    run_gui_host(
-        app_runtime,
-        &tokio_rt,
-        cli,
-        &endpoint,
-        needs_setup,
-    )
+    run_gui_host(app_runtime, &tokio_rt, cli, &endpoint, needs_setup)
 }
 
 /// Builds a GUI [`VisionService`] backed by a native per-shot privacy confirmation dialog
@@ -320,7 +331,9 @@ fn build_gui_vision_service() -> Arc<VisionService> {
                 };
                 if res == IDYES {
                     if matches!(request.requested_scope, CaptureScope::Region { .. }) {
-                        if let Some(region) = crate::region_select::select_screen_region_interactive() {
+                        if let Some(region) =
+                            crate::region_select::select_screen_region_interactive()
+                        {
                             ConsentOutcome::Approved(CaptureScope::Region { region })
                         } else {
                             ConsentOutcome::Denied
@@ -469,11 +482,18 @@ fn run_gui_host(
 ) -> Result<(), String> {
     let control_slot: Arc<Mutex<Option<PetControlHandle>>> = Arc::new(Mutex::new(None));
     let ctrl_for_reply = Arc::clone(&control_slot);
-    let bubble = Arc::new(SpeechBubbleHost::with_reply_handler(true, Arc::new(move |id| {
-        if let Some(control) = ctrl_for_reply.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            control.summon_panel(format!("reply:{id}"));
-        }
-    })));
+    let bubble = Arc::new(SpeechBubbleHost::with_reply_handler(
+        true,
+        Arc::new(move |id| {
+            if let Some(control) = ctrl_for_reply
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                control.summon_panel(format!("reply:{id}"));
+            }
+        }),
+    ));
     let ipc_slot: Arc<Mutex<Option<Arc<IpcServer>>>> = Arc::new(Mutex::new(None));
     let window_state_path =
         state_path_for_config(cli.config_path.as_deref(), PET_WINDOW_STATE_FILENAME);
@@ -496,67 +516,74 @@ fn run_gui_host(
     let rt_for_tray = Arc::clone(&runtime);
     let bubble_for_tray = Arc::clone(&bubble);
     let handle_for_tray = tokio_rt.handle().clone();
-    let tray = Arc::new(DesktopTray::start("MeaPet · 桌宠运行中", move |action| match action {
-        TrayAction::ShowPanel => {
-            if let Some(ref ctrl) = *ctrl_for_tray.lock().unwrap_or_else(|e| e.into_inner()) {
-                ctrl.summon_panel("tray_menu");
-            }
-        }
-        TrayAction::TogglePet => {
-            if let Some(ref ctrl) = *ctrl_for_tray.lock().unwrap_or_else(|e| e.into_inner()) {
-                ctrl.toggle_visibility();
-            }
-        }
-        TrayAction::ToggleStandbyClickThrough => {
-            if let Some(ref ctrl) = *ctrl_for_tray.lock().unwrap_or_else(|e| e.into_inner()) {
-                ctrl.toggle_standby_click_through();
-            }
-        }
-        TrayAction::ToggleVoiceInput => {
-            let rt = Arc::clone(&rt_for_tray);
-            let h = handle_for_tray.clone();
-            let b = Arc::clone(&bubble_for_tray);
-            handle_for_tray.spawn(async move {
-                if let Err(err) = rt.toggle_voice_input("toggle", &h) {
-                    b.show(err, "neutral", Some(4000));
+    let tray = Arc::new(DesktopTray::start(
+        "MeaPet · 桌宠运行中",
+        move |action| match action {
+            TrayAction::ShowPanel => {
+                if let Some(ref ctrl) = *ctrl_for_tray.lock().unwrap_or_else(|e| e.into_inner()) {
+                    ctrl.summon_panel("tray_menu");
                 }
-            });
-        }
-        TrayAction::WatchScreenNow => {
-            let rt = Arc::clone(&rt_for_tray);
-            let b = Arc::clone(&bubble_for_tray);
-            handle_for_tray.spawn(async move {
-                if let Err(err) = rt.trigger_watch_now(None, None).await {
-                    b.show(err, "neutral", Some(4000));
-                }
-            });
-        }
-        TrayAction::CheckUpdates => {
-            let rt = Arc::clone(&rt_for_tray);
-            let b = Arc::clone(&bubble_for_tray);
-            handle_for_tray.spawn(async move {
-                let res = rt.check_updates().await;
-                let msg = match res.status.as_str() {
-                    "update_available" => format!("发现新版本 {}（当前 {}），请前往 GitHub Release 下载。", res.latest_version, res.current_version),
-                    "up_to_date" => format!("当前已是最新版本 {}。", res.current_version),
-                    _ => format!("检查更新失败：{}", res.error),
-                };
-                b.show(msg, "neutral", Some(6000));
-            });
-        }
-        TrayAction::CancelTurn => {
-            let rt = Arc::clone(&rt_for_tray);
-            handle_for_tray.spawn(async move { rt.cancel_current_turn().await });
-        }
-        TrayAction::Quit => {
-            if let Some(ref ctrl) = *ctrl_for_tray.lock().unwrap_or_else(|e| e.into_inner()) {
-                ctrl.shutdown();
             }
-        }
-    }));
+            TrayAction::TogglePet => {
+                if let Some(ref ctrl) = *ctrl_for_tray.lock().unwrap_or_else(|e| e.into_inner()) {
+                    ctrl.toggle_visibility();
+                }
+            }
+            TrayAction::ToggleStandbyClickThrough => {
+                if let Some(ref ctrl) = *ctrl_for_tray.lock().unwrap_or_else(|e| e.into_inner()) {
+                    ctrl.toggle_standby_click_through();
+                }
+            }
+            TrayAction::ToggleVoiceInput => {
+                let rt = Arc::clone(&rt_for_tray);
+                let h = handle_for_tray.clone();
+                let b = Arc::clone(&bubble_for_tray);
+                handle_for_tray.spawn(async move {
+                    if let Err(err) = rt.toggle_voice_input("toggle", &h) {
+                        b.show(err, "neutral", Some(4000));
+                    }
+                });
+            }
+            TrayAction::WatchScreenNow => {
+                let rt = Arc::clone(&rt_for_tray);
+                let b = Arc::clone(&bubble_for_tray);
+                handle_for_tray.spawn(async move {
+                    if let Err(err) = rt.trigger_watch_now(None, None).await {
+                        b.show(err, "neutral", Some(4000));
+                    }
+                });
+            }
+            TrayAction::CheckUpdates => {
+                let rt = Arc::clone(&rt_for_tray);
+                let b = Arc::clone(&bubble_for_tray);
+                handle_for_tray.spawn(async move {
+                    let res = rt.check_updates().await;
+                    let msg = match res.status.as_str() {
+                        "update_available" => format!(
+                            "发现新版本 {}（当前 {}），请前往 GitHub Release 下载。",
+                            res.latest_version, res.current_version
+                        ),
+                        "up_to_date" => format!("当前已是最新版本 {}。", res.current_version),
+                        _ => format!("检查更新失败：{}", res.error),
+                    };
+                    b.show(msg, "neutral", Some(6000));
+                });
+            }
+            TrayAction::CancelTurn => {
+                let rt = Arc::clone(&rt_for_tray);
+                handle_for_tray.spawn(async move { rt.cancel_current_turn().await });
+            }
+            TrayAction::Quit => {
+                if let Some(ref ctrl) = *ctrl_for_tray.lock().unwrap_or_else(|e| e.into_inner()) {
+                    ctrl.shutdown();
+                }
+            }
+        },
+    ));
 
     let assets = runtime.active_appearance();
-    let (local, selected, notice) = appearance::LocalAppearance::open(cli.config_path.as_deref(), &assets);
+    let (local, selected, notice) =
+        appearance::LocalAppearance::open(cli.config_path.as_deref(), &assets);
     let mut previous_display = initial_cfg.live2d.clone();
     let initial_view = local.display(&previous_display);
     let initial_model = selected.model.clone().filter(|_| cfg!(feature = "live2d"));
@@ -638,7 +665,9 @@ fn run_gui_host(
                     }
                 }
                 RuntimeEvent::ConfigReloaded { .. } => {
-                    let Some(runtime) = runtime_for_reload.upgrade() else { break };
+                    let Some(runtime) = runtime_for_reload.upgrade() else {
+                        break;
+                    };
                     let mut cfg = runtime.effective_config();
                     let view = local_for_reload.update_display(&previous_display, &cfg.live2d);
                     previous_display = std::mem::replace(&mut cfg.live2d, view);
@@ -711,7 +740,6 @@ fn run_gui_host(
             }
         }
     });
-
 
     // Start the timer after the renderer is ready. Cold Cubism initialization
     // can take longer than a short smoke-test lifetime.
@@ -801,7 +829,9 @@ fn run_gui_host(
         #[cfg(not(windows))]
         on_chat_requested: None,
         on_visibility_changed: if cfg!(windows) && tray.is_active() {
-            Some(Arc::new(move |visible| bubble_for_visibility.set_pet_visible(visible)))
+            Some(Arc::new(move |visible| {
+                bubble_for_visibility.set_pet_visible(visible)
+            }))
         } else {
             None
         },
@@ -818,26 +848,30 @@ fn run_gui_host(
             }
             *ctrl_ready_slot.lock().unwrap() = Some(ctrl);
         })),
-        on_render_source_ready: Some(Arc::new(move |actual_mode, used_embedded, fallback_reason| {
-            {
-                let mut s = snap_for_source.lock().unwrap_or_else(|e| e.into_inner());
-                s.render_mode = actual_mode.to_string();
-            }
-            rt_for_source.set_renderer_name(if actual_mode == "live2d" {
-                "live2d"
-            } else {
-                "png"
-            });
-            if fallback_reason.is_some() {
-                let text = if used_embedded {
-                    "形象无法显示，暂时使用灰色方块。右键桌宠 → 形象，重新选择本机文件。"
+        on_render_source_ready: Some(Arc::new(
+            move |actual_mode, used_embedded, fallback_reason| {
+                {
+                    let mut s = snap_for_source.lock().unwrap_or_else(|e| e.into_inner());
+                    s.render_mode = actual_mode.to_string();
+                }
+                rt_for_source.set_renderer_name(if actual_mode == "live2d" {
+                    "live2d"
                 } else {
-                    "Live2D 无法显示，已切换至立绘。请检查模型文件及贴图，或重新选择。"
-                };
-                *fallback_notice_for_source.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.into());
-                welcome_bubble_for_source.store(true, Ordering::Release);
-            }
-        })),
+                    "png"
+                });
+                if fallback_reason.is_some() {
+                    let text = if used_embedded {
+                        "形象无法显示，暂时使用灰色方块。右键桌宠 → 形象，重新选择本机文件。"
+                    } else {
+                        "Live2D 无法显示，已切换至立绘。请检查模型文件及贴图，或重新选择。"
+                    };
+                    *fallback_notice_for_source
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = Some(text.into());
+                    welcome_bubble_for_source.store(true, Ordering::Release);
+                }
+            },
+        )),
         on_geometry_changed: Some(Arc::new(move |x, y, width, height| {
             {
                 let mut s = snap_for_geom.lock().unwrap();
@@ -856,18 +890,24 @@ fn run_gui_host(
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .take()
-                    .unwrap_or_else(|| {
-                        "已使用灰色占位图，可在插件管理中安装形象。".to_string()
-                    });
+                    .unwrap_or_else(|| "已使用灰色占位图，可在插件管理中安装形象。".to_string());
                 bubble_for_geom.show(msg, "happy", Some(6000));
             } else if show_hint {
-                bubble_for_geom.show("双击聊天，右键打开菜单，隐藏后可以从托盘找回。", "happy", Some(4500));
+                bubble_for_geom.show(
+                    "双击聊天，右键打开菜单，隐藏后可以从托盘找回。",
+                    "happy",
+                    Some(4500),
+                );
             }
             if show_hint && rt_for_hint.mark_first_run_hint_shown().is_err() {
                 eprintln!("[desktop] first-run hint state could not be saved");
             }
             if setup_pending.swap(false, Ordering::AcqRel) {
-                if let Some(ctrl) = ctrl_for_setup.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                if let Some(ctrl) = ctrl_for_setup
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                {
                     ctrl.summon_panel("open_settings");
                 }
             }
@@ -909,7 +949,10 @@ fn run_gui_host(
                         .double_click_window;
                     let pending = handle_for_pet_ev.spawn(async move {
                         tokio::time::sleep(delay).await;
-                        rt.schedule_pet_interaction(zone.as_str(), &tokio::runtime::Handle::current());
+                        rt.schedule_pet_interaction(
+                            zone.as_str(),
+                            &tokio::runtime::Handle::current(),
+                        );
                     });
                     *pending_pet_click.lock().unwrap_or_else(|e| e.into_inner()) = Some(pending);
                 }
@@ -918,7 +961,11 @@ fn run_gui_host(
             }
             #[cfg(windows)]
             PetEvent::DoubleClick { .. } => {
-                if let Some(click) = pending_pet_click.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                if let Some(click) = pending_pet_click
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                {
                     click.abort();
                 }
             }
@@ -978,12 +1025,16 @@ fn run_gui_host(
                             b.show(err, "neutral", Some(4000));
                         }
                     }
-                    ContextMenuAction::ChooseSprite | ContextMenuAction::ChooseLive2d
-                    | ContextMenuAction::UseSprite | ContextMenuAction::UseLive2d
+                    ContextMenuAction::ChooseSprite
+                    | ContextMenuAction::ChooseLive2d
+                    | ContextMenuAction::UseSprite
+                    | ContextMenuAction::UseLive2d
                     | ContextMenuAction::UseDefaultAppearance => {
                         let ctrl = ctrl_slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
                         if let Some(c) = ctrl {
-                            if let Err(reason) = local.select(action, &rt.active_appearance(), &c, &b) {
+                            if let Err(reason) =
+                                local.select(action, &rt.active_appearance(), &c, &b)
+                            {
                                 b.show(reason, "neutral", Some(6000));
                             }
                         }
@@ -1019,8 +1070,11 @@ fn run_gui_host(
                         };
                         let reset = action == ContextMenuAction::AutoFitLive2d;
                         if let Some(ref c) = *ctrl_slot.lock().unwrap_or_else(|e| e.into_inner()) {
-                            if reset { c.apply_framing(&Default::default(), Some(sf)); }
-                            else { c.apply_display_tuning(Some(sf), None, None, None, None); }
+                            if reset {
+                                c.apply_framing(&Default::default(), Some(sf));
+                            } else {
+                                c.apply_display_tuning(Some(sf), None, None, None, None);
+                            }
                         }
                         let (pos, standby) = {
                             let mut s = snap_slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -1052,8 +1106,13 @@ fn run_gui_host(
                         h.spawn(async move {
                             let res = rt_c.check_updates().await;
                             let msg = match res.status.as_str() {
-                                "update_available" => format!("发现新版本 {}（当前 {}）。", res.latest_version, res.current_version),
-                                "up_to_date" => format!("当前已是最新版本 {}。", res.current_version),
+                                "update_available" => format!(
+                                    "发现新版本 {}（当前 {}）。",
+                                    res.latest_version, res.current_version
+                                ),
+                                "up_to_date" => {
+                                    format!("当前已是最新版本 {}。", res.current_version)
+                                }
                                 _ => format!("检查更新失败：{}", res.error),
                             };
                             b_c.show(msg, "neutral", Some(6000));
@@ -1081,7 +1140,9 @@ fn run_gui_host(
                     Some(meapet_protocol::PetToPanel::JsonResponse {
                         id: req.id,
                         ok: status.is_ok(),
-                        detail: status.err().unwrap_or_else(|| "请在桌宠的本机窗口确认。".to_owned()),
+                        detail: status
+                            .err()
+                            .unwrap_or_else(|| "请在桌宠的本机窗口确认。".to_owned()),
                         payload: serde_json::json!({}),
                     })
                 }
@@ -1195,19 +1256,22 @@ mod tests {
             "data: [DONE]\n\n"
         );
         let app = Router::new()
-            .route("/v1/models", axum::routing::get(|| async {
-                axum::Json(serde_json::json!({"data":[{"id":"desktop-fixture"}]}))
-            }))
             .route(
-            "/v1/chat/completions",
-            post(move || async move {
-                (
-                    StatusCode::OK,
-                    [("content-type", "text/event-stream")],
-                    sse_body,
-                )
-            }),
-        );
+                "/v1/models",
+                axum::routing::get(|| async {
+                    axum::Json(serde_json::json!({"data":[{"id":"desktop-fixture"}]}))
+                }),
+            )
+            .route(
+                "/v1/chat/completions",
+                post(move || async move {
+                    (
+                        StatusCode::OK,
+                        [("content-type", "text/event-stream")],
+                        sse_body,
+                    )
+                }),
+            );
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -1233,7 +1297,8 @@ mod tests {
             "id":"desktop-fixture","protocol":"openai_chat","api_base":cfg.llm.direct.api_base,
             "model":"desktop-fixture","billing":"local","uses":["chat"],"authorized":true,
             "context_window":32768
-        }])).unwrap();
+        }]))
+        .unwrap();
         cfg.tts.enabled = false;
         cfg.save(&cfg_path).unwrap();
 
@@ -1292,7 +1357,10 @@ mod tests {
                 Duration::from_secs(2),
             )
             .unwrap();
-        assert!(matches!(create_reply, PetToPanel::JsonResponse { ok: true, .. }));
+        assert!(matches!(
+            create_reply,
+            PetToPanel::JsonResponse { ok: true, .. }
+        ));
 
         let list_reply = client
             .send_command_and_wait_reply(
@@ -1329,7 +1397,10 @@ mod tests {
                 Duration::from_secs(2),
             )
             .unwrap();
-        assert!(matches!(chat_reply, PetToPanel::CommandAck { ok: true, .. }));
+        assert!(matches!(
+            chat_reply,
+            PetToPanel::CommandAck { ok: true, .. }
+        ));
 
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         while tokio::time::Instant::now() < deadline {
@@ -1371,7 +1442,10 @@ mod tests {
                 assert!(ok);
                 let turns = payload["turns"].as_array().unwrap();
                 assert_eq!(turns.len(), 1);
-                assert_eq!(turns[0]["segments"][0]["display_text"], "桌面端全链路联调成功！");
+                assert_eq!(
+                    turns[0]["segments"][0]["display_text"],
+                    "桌面端全链路联调成功！"
+                );
             }
             other => panic!("unexpected timeline reply: {other:?}"),
         }
@@ -1380,7 +1454,9 @@ mod tests {
             .send_command_and_wait_reply(PanelCommand::GetGrowth, Duration::from_secs(2))
             .unwrap();
         match score {
-            PetToPanel::JsonResponse { ok: true, payload, .. } => {
+            PetToPanel::JsonResponse {
+                ok: true, payload, ..
+            } => {
                 assert_eq!(payload, serde_json::json!({"affection":6}));
             }
             other => panic!("unexpected affection reply: {other:?}"),

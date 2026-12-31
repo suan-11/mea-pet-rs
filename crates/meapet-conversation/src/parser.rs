@@ -123,8 +123,9 @@ pub enum StreamParseEvent {
 }
 
 fn looks_like_japanese(text: &str) -> bool {
-    text.chars()
-        .any(|ch| ('\u{3040}'..='\u{30ff}').contains(&ch) || ('\u{31f0}'..='\u{31ff}').contains(&ch))
+    text.chars().any(|ch| {
+        ('\u{3040}'..='\u{30ff}').contains(&ch) || ('\u{31f0}'..='\u{31ff}').contains(&ch)
+    })
 }
 
 fn legacy_tts_style(raw_json: &str) -> String {
@@ -155,7 +156,10 @@ fn segment_from_block(block: &str, index: usize) -> (ReplySegment, Vec<ProtocolI
 
     let display = if let Some(cap) = re_display_block().captures(block) {
         provided.push("display_text");
-        cap.get(1).map(|m| m.as_str().trim()).unwrap_or("").to_string()
+        cap.get(1)
+            .map(|m| m.as_str().trim())
+            .unwrap_or("")
+            .to_string()
     } else {
         issues.push(ProtocolIssue::new(
             "missing_display",
@@ -170,10 +174,18 @@ fn segment_from_block(block: &str, index: usize) -> (ReplySegment, Vec<ProtocolI
         let meta_raw = cap.get(1).map(|m| m.as_str().trim()).unwrap_or("");
         match serde_json::from_str::<Value>(meta_raw) {
             Ok(Value::Object(map)) => metadata_map = map,
-            _ => issues.push(ProtocolIssue::new("invalid_metadata", Some(index), Vec::new())),
+            _ => issues.push(ProtocolIssue::new(
+                "invalid_metadata",
+                Some(index),
+                Vec::new(),
+            )),
         }
     } else {
-        issues.push(ProtocolIssue::new("missing_metadata", Some(index), Vec::new()));
+        issues.push(ProtocolIssue::new(
+            "missing_metadata",
+            Some(index),
+            Vec::new(),
+        ));
     }
 
     for field in ["voice_text", "voice_language", "mood", "tts_style"] {
@@ -242,7 +254,10 @@ fn parse_legacy(mut source: &str) -> ParseResult {
     let mut provided = vec!["mood"];
     let mut mood = "neutral".to_string();
     if let Some(cap) = re_legacy_mood().captures(source) {
-        let m = cap.get(1).map(|m| m.as_str().trim().to_ascii_lowercase()).unwrap_or_default();
+        let m = cap
+            .get(1)
+            .map(|m| m.as_str().trim().to_ascii_lowercase())
+            .unwrap_or_default();
         if !m.is_empty() {
             mood = m;
         }
@@ -260,7 +275,11 @@ fn parse_legacy(mut source: &str) -> ParseResult {
         source
     };
 
-    let lines: Vec<&str> = body.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<&str> = body
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
     let display = lines.first().copied().unwrap_or("").to_string();
     if !display.is_empty() {
         provided.push("display_text");
@@ -280,15 +299,8 @@ fn parse_legacy(mut source: &str) -> ParseResult {
         provided.push("voice_language");
     }
 
-    let segment = ReplySegment::with_provided_fields(
-        display,
-        voice,
-        language,
-        mood,
-        tts_style,
-        0,
-        provided,
-    );
+    let segment =
+        ReplySegment::with_provided_fields(display, voice, language, mood, tts_style, 0, provided);
     let mut issues = Vec::new();
     let missing = segment.missing_required_fields();
     if !missing.is_empty() {
@@ -316,15 +328,8 @@ fn parse_plain(source: &str) -> ParseResult {
             source_format: "plain".to_string(),
         };
     }
-    let segment = ReplySegment::with_provided_fields(
-        display,
-        "",
-        "",
-        "neutral",
-        "",
-        0,
-        ["display_text"],
-    );
+    let segment =
+        ReplySegment::with_provided_fields(display, "", "", "neutral", "", 0, ["display_text"]);
     let missing = segment
         .missing_required_fields()
         .into_iter()
@@ -347,7 +352,9 @@ pub fn parse_reply_output(source: &str) -> ParseResult {
     if re_segment_start().is_match(trimmed) {
         return parse_meapet(trimmed);
     }
-    if re_legacy_tts().is_match(trimmed) || (re_legacy_mood().is_match(trimmed) && trimmed.contains('\n')) {
+    if re_legacy_tts().is_match(trimmed)
+        || (re_legacy_mood().is_match(trimmed) && trimmed.contains('\n'))
+    {
         return parse_legacy(trimmed);
     }
     parse_plain(trimmed)
@@ -453,12 +460,13 @@ impl MeaPetOutputStreamParser {
         if self.starts.is_empty() {
             let raw = self.raw.trim_start();
             let visible = raw.split('<').next().unwrap_or_default();
-            if !raw.starts_with(['[','{']) && visible.len() > self.plain_bytes {
+            if !raw.starts_with(['[', '{']) && visible.len() > self.plain_bytes {
                 if self.plain_bytes == 0 {
                     events.push(StreamParseEvent::SegmentStarted { index: 0 });
                 }
                 events.push(StreamParseEvent::SegmentTextDelta {
-                    index: 0, delta: visible[self.plain_bytes..].to_owned(),
+                    index: 0,
+                    delta: visible[self.plain_bytes..].to_owned(),
                 });
                 self.plain_bytes = visible.len();
             }
@@ -583,13 +591,20 @@ mod tests {
 
     #[test]
     fn plain_text_streams_before_closing_without_metadata() {
-        let mut parser=MeaPetOutputStreamParser::new();
-        let mut text=String::new();
-        for (piece, visible) in [("  慢","慢"),("慢说","慢慢说"),("<TT","慢慢说"),("S>{}</TTS>","慢慢说")] {
+        let mut parser = MeaPetOutputStreamParser::new();
+        let mut text = String::new();
+        for (piece, visible) in [
+            ("  慢", "慢"),
+            ("慢说", "慢慢说"),
+            ("<TT", "慢慢说"),
+            ("S>{}</TTS>", "慢慢说"),
+        ] {
             for event in parser.feed(piece).unwrap() {
-                if let StreamParseEvent::SegmentTextDelta{index:0,delta}=event {text.push_str(&delta);}
+                if let StreamParseEvent::SegmentTextDelta { index: 0, delta } = event {
+                    text.push_str(&delta);
+                }
             }
-            assert_eq!(text,visible);
+            assert_eq!(text, visible);
         }
     }
 

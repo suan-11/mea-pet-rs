@@ -17,14 +17,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "direct_connector.rs"]
+mod direct;
 #[path = "acp_install.rs"]
 mod install;
 #[path = "claude_print.rs"]
 mod print;
 #[path = "acp_profile.rs"]
 mod profile;
-#[path = "direct_connector.rs"]
-mod direct;
 pub(super) use direct::exchange_message;
 #[path = "cli_workflow.rs"]
 mod workflow;
@@ -212,11 +212,7 @@ fn run_probe(
 }
 
 impl Connection {
-    fn start_direct(
-        adapter: Harness,
-        resolve: ResolveCli,
-        data: PathBuf,
-    ) -> Result<Self, String> {
+    fn start_direct(adapter: Harness, resolve: ResolveCli, data: PathBuf) -> Result<Self, String> {
         let until = Instant::now() + BUDGET;
         let progress = Arc::new(Mutex::new(Progress {
             phase: Phase::Running,
@@ -546,15 +542,26 @@ mod tests {
     fn direct_check_connection_validates_closed_adapters_and_active_state() {
         let dir = std::env::temp_dir().join(format!("mea-direct-check-{}", std::process::id()));
         let _ = std::fs::create_dir(&dir);
-        let svc = TaskService::start(&dir, &dir.join("unused"), |_, _| {
-            Err("not installed".into())
-        })
+        let svc = TaskService::start(
+            &dir,
+            &dir.join("unused"),
+            |_, _| Err("not installed".into()),
+        )
         .unwrap();
         for (id, sha) in [
-            ("codex", format!("{:x}", Sha256::digest(shipped_template("codex").unwrap()))),
+            (
+                "codex",
+                format!("{:x}", Sha256::digest(shipped_template("codex").unwrap())),
+            ),
             ("unknown", "0".repeat(64)),
             ("deepseek", "0".repeat(64)),
-            ("deepseek", format!("{:x}", Sha256::digest(shipped_template("deepseek").unwrap()))),
+            (
+                "deepseek",
+                format!(
+                    "{:x}",
+                    Sha256::digest(shipped_template("deepseek").unwrap())
+                ),
+            ),
         ] {
             assert!(svc
                 .dispatch(json!({"action":"check_cli_connection","id":id,"sha256":sha}))

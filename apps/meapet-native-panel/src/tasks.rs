@@ -293,15 +293,24 @@ impl Screen {
     }
 
     fn process_chat_turn(&mut self, cx: &mut Ctx) -> bool {
-        let Some(turn) = self.fresh_turn.take() else { return false };
+        let Some(turn) = self.fresh_turn.take() else {
+            return false;
+        };
         let p = &self.state["proposal"];
-        if !has(&p["token"]) || p["turn_id"] != turn || !self.pending.is_empty()
-            || self.flow.is_some() || self.review.data.is_object() || !self.confirmation.is_empty()
-            || !self.job.is_empty() || self.folded
+        if !has(&p["token"])
+            || p["turn_id"] != turn
+            || !self.pending.is_empty()
+            || self.flow.is_some()
+            || self.review.data.is_object()
+            || !self.confirmation.is_empty()
+            || !self.job.is_empty()
+            || self.folded
         {
             return false;
         }
-        let Some(m) = self.material(p) else { return false };
+        let Some(m) = self.material(p) else {
+            return false;
+        };
         let body = s(&m["body"]);
         let edited = cx.get(&format!("body_{turn}"));
         if body.trim().is_empty() || (!edited.is_empty() && edited != body) {
@@ -309,10 +318,13 @@ impl Screen {
         }
         // Local reuse and local generation already have an immutable input
         // binding. For an external generator we only prepare the one prompt.
-        let local = p["mode"] == "local" && p["input_bound"] == true
+        let local = p["mode"] == "local"
+            && p["input_bound"] == true
             && (p["kind"] == "reuse" || p["kind"] == "generate");
-        let external = p["kind"] == "skill" && p["mode"] == "manual"
-            && p["supports_handoff"] == true && p["handoff_blocked"] != true;
+        let external = p["kind"] == "skill"
+            && p["mode"] == "manual"
+            && p["supports_handoff"] == true
+            && p["handoff_blocked"] != true;
         if !local && !external {
             return false;
         }
@@ -352,7 +364,11 @@ impl Screen {
             input,
             run,
             from_chat,
-            selected: if from_chat { String::new() } else { cx.get("generator") },
+            selected: if from_chat {
+                String::new()
+            } else {
+                cx.get("generator")
+            },
             ..Review::default()
         };
         self.action(cx, "preview", request);
@@ -447,7 +463,16 @@ impl Screen {
                 ""
             };
             let msg=format!("交给 {name}，由本机 {} 生成技能。{warm}\n只发规则和合成示例，{} 行材料留在本机。会临时启动程序，最多调用一次本机模型。第三方工具可能联网，费用未知。",s(&f.model["model"]),self.review.input.lines().count());
-            self.ask(cx, if self.review.from_chat {"chat_handoff"} else {"handoff"}, "允许本次交接？", &msg);
+            self.ask(
+                cx,
+                if self.review.from_chat {
+                    "chat_handoff"
+                } else {
+                    "handoff"
+                },
+                "允许本次交接？",
+                &msg,
+            );
             return;
         }
         self.send_handoff(cx);
@@ -494,7 +519,11 @@ impl Screen {
         }
         self.note = "已停止这次交接，材料已保留。".into();
         if self.review.from_chat {
-            cx.answer(&format!("stopped:{}",s(&self.review.proposal["turn_id"])), "工具", &self.note);
+            cx.answer(
+                &format!("stopped:{}", s(&self.review.proposal["turn_id"])),
+                "工具",
+                &self.note,
+            );
             self.review.from_chat = false;
         }
     }
@@ -594,7 +623,11 @@ impl Screen {
         self.detail = v.clone();
         let skill = v["state"] == "review" && v["verified"] == true && has(&v["seal"]);
         if self.answered != self.job && matches!(s(&v["state"]), "failed" | "error") {
-            cx.answer(&self.job, "任务", "处理未通过检查，未安装或替换技能。可在任务页查看。");
+            cx.answer(
+                &self.job,
+                "任务",
+                "处理未通过检查，未安装或替换技能。可在任务页查看。",
+            );
             self.answered = self.job.clone();
         } else if self.answered != self.job && (skill || v["state"] == "completed") {
             let title = if skill {
@@ -604,13 +637,20 @@ impl Screen {
             };
             cx.answer(&self.job, title, &output(v));
             self.answered = self.job.clone();
-            if skill && v["local_reuse"] == true && v["installable"] == false
-                && v["can_preset"] == false && self.pending.is_empty()
+            if skill
+                && v["local_reuse"] == true
+                && v["installable"] == false
+                && v["can_preset"] == false
+                && self.pending.is_empty()
             {
                 // Release the completed read-only run. The user did not rate
                 // the output, approve an installation or elect to save data.
-                self.action(cx, "displayed", json!({"action":"decide","job_id":self.job,
-                    "seal":v["seal"],"decision":"once","accepted":false}));
+                self.action(
+                    cx,
+                    "displayed",
+                    json!({"action":"decide","job_id":self.job,
+                    "seal":v["seal"],"decision":"once","accepted":false}),
+                );
             }
         }
         cx.redraw();
@@ -661,9 +701,15 @@ impl Screen {
         let op = tag.split(':').next().unwrap_or_default();
         let Ok(v) = result else {
             if op == "decide" && std::mem::take(&mut self.inline_decision) {
-                cx.answer(&format!("choice_error:{}",self.job), "技能", "上次结果已变化，未安装。可到任务页查看。");
+                cx.answer(
+                    &format!("choice_error:{}", self.job),
+                    "技能",
+                    "上次结果已变化，未安装。可到任务页查看。",
+                );
             }
-            if op == "select" { self.fresh_turn = None; }
+            if op == "select" {
+                self.fresh_turn = None;
+            }
             let err = result
                 .as_ref()
                 .err()
@@ -699,20 +745,27 @@ impl Screen {
                 self.review.data = v.clone();
                 if self.review.from_chat && can_handoff(v, &self.review.proposal) {
                     self.action(cx, "chat_models", json!({"action":"status"}));
-                } else if self.review.from_chat &&
-                    !matches!((s(&self.review.proposal["kind"]),s(&v["state"]),s(&v["route"]["mode"])),
-                        ("reuse", "confirm_reuse", "local") | ("generate", "confirm_author", "strata" | "ollama"))
+                } else if self.review.from_chat
+                    && !matches!(
+                        (
+                            s(&self.review.proposal["kind"]),
+                            s(&v["state"]),
+                            s(&v["route"]["mode"])
+                        ),
+                        ("reuse", "confirm_reuse", "local")
+                            | ("generate", "confirm_author", "strata" | "ollama")
+                    )
                 {
                     self.fail("处理方式发生变化，未运行。可在任务页查看。");
                 } else if self.review.run {
-                    self.start_review(cx,!self.review.from_chat);
+                    self.start_review(cx, !self.review.from_chat);
                 } else {
                     self.state(cx);
                 }
             }
             "chat_models" => {
                 self.models = v.clone();
-                self.start_review(cx,false);
+                self.start_review(cx, false);
             }
             "preview" => self.fail("本次预览无效，未执行。"),
             "check_model" => {
@@ -773,7 +826,7 @@ impl Screen {
                 }
                 .into();
                 if std::mem::take(&mut self.inline_decision) {
-                    cx.answer(&format!("choice:{}",self.job), "技能", &self.note);
+                    cx.answer(&format!("choice:{}", self.job), "技能", &self.note);
                 }
                 self.detail = Value::Null;
                 self.job.clear();
@@ -804,9 +857,14 @@ impl Screen {
 
     fn ready_for_install(&self) -> bool {
         let d = &self.detail;
-        !self.job.is_empty() && self.answered == self.job && self.hidden_result != self.job
-            && d["job_id"] == self.job && d["state"] == "review" && d["verified"] == true
-            && d["installable"] == true && has(&d["seal"])
+        !self.job.is_empty()
+            && self.answered == self.job
+            && self.hidden_result != self.job
+            && d["job_id"] == self.job
+            && d["state"] == "review"
+            && d["verified"] == true
+            && d["installable"] == true
+            && has(&d["seal"])
     }
 
     fn handle(&mut self, k: &str, cx: &mut Ctx) {
@@ -856,8 +914,14 @@ impl Screen {
                     return;
                 }
                 if let Some(idx) = cmd.strip_prefix("choose_") {
-                    if p["kind"] == "choose" && p["turn_id"] == job && self.material(p).is_some()
-                        && idx.parse::<usize>().ok().and_then(|i| p["choices"].get(i)).is_some()
+                    if p["kind"] == "choose"
+                        && p["turn_id"] == job
+                        && self.material(p).is_some()
+                        && idx
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|i| p["choices"].get(i))
+                            .is_some()
                     {
                         self.fresh_turn = Some(job.to_owned());
                         self.handle(cmd, cx);
@@ -910,7 +974,7 @@ impl Screen {
                 );
             }
             "preview" | "execute" => self.prepare(cx, k == "execute", false),
-            "run_review" => self.start_review(cx,true),
+            "run_review" => self.start_review(cx, true),
             "import" if self.show_manual => self.submit_review(cx, Some(cx.get("receipt"))),
             "cancel_job" => self.action(cx, "cancel", json!({"action":"cancel","job_id":self.job})),
             "clear_result" => {
@@ -922,7 +986,11 @@ impl Screen {
                 "cancel_conn",
                 json!({"action":"cancel_cli_connection","job_id":c["job_id"]}),
             ),
-            "connect" if c["state"] == "confirm_cli_connection" && has(&c["job_id"]) && has(&c["seal"]) => {
+            "connect"
+                if c["state"] == "confirm_cli_connection"
+                    && has(&c["job_id"])
+                    && has(&c["seal"]) =>
+            {
                 // The scoped start button is the user's decision, not a
                 // request to open a second modal for the same temporary job.
                 self.action(cx,"connect",json!({"action":"confirm_cli_connection","seal":c["seal"],"job_id":c["job_id"],"approved":true}));
@@ -982,7 +1050,9 @@ impl Screen {
             .iter()
             .map(|m| (s(&m["id"]), s(&m["model"])))
             .collect::<Vec<_>>();
-        if options.iter().any(|m|m["allow_load"]==true){ui.muted("选择允许加载的模型后，需要时会在本机加载。");}
+        if options.iter().any(|m| m["allow_load"] == true) {
+            ui.muted("选择允许加载的模型后，需要时会在本机加载。");
+        }
         if opts.len() == 1 {
             ui.pair("本机生成模型", opts[0].1);
         } else {
@@ -1209,23 +1279,43 @@ impl Page for Screen {
         if self.ready_for_install() {
             let replacing = !self.detail["previous"].is_null();
             let key = match crate::spoken::short_reply(text) {
-                "装上" | "安装" | "安装这个" | "装上这个技能" | "安装这个技能" | "把这个技能装上" | "帮我安装" if !replacing => "install",
-                "替换当前版本" | "更新这个技能" | "替换这个技能" if replacing => "install",
-                "这次就好" | "只用这次" | "只用一次" | "仅用一次" | "就用这一次" => "once",
-                "等等再说" | "稍后再说" | "先不装" | "先不安装" | "稍后处理" | "先放着" => "hide",
+                "装上"
+                | "安装"
+                | "安装这个"
+                | "装上这个技能"
+                | "安装这个技能"
+                | "把这个技能装上"
+                | "帮我安装"
+                    if !replacing =>
+                {
+                    "install"
+                }
+                "替换当前版本" | "更新这个技能" | "替换这个技能" if replacing => {
+                    "install"
+                }
+                "这次就好" | "只用这次" | "只用一次" | "仅用一次" | "就用这一次" => {
+                    "once"
+                }
+                "等等再说" | "稍后再说" | "先不装" | "先不安装" | "稍后处理" | "先放着" => {
+                    "hide"
+                }
                 _ => return None,
             };
-            return Some(format!("task_inline.{key}.{}",self.job));
+            return Some(format!("task_inline.{key}.{}", self.job));
         }
-        let p=&self.state["proposal"];
-        if p["kind"]!="choose" || self.folded || !has(&p["turn_id"]) || self.material(p).is_none() {
+        let p = &self.state["proposal"];
+        if p["kind"] != "choose" || self.folded || !has(&p["turn_id"]) || self.material(p).is_none()
+        {
             return None;
         }
         if crate::spoken::cancelled(text) {
             return Some("discard".into());
         }
-        let i=crate::spoken::choice(text,p["choices"].as_array()?.iter().map(|v|s(&v["label"])))?;
-        Some(format!("task_inline.choose_{i}.{}",s(&p["turn_id"])))
+        let i = crate::spoken::choice(
+            text,
+            p["choices"].as_array()?.iter().map(|v| s(&v["label"])),
+        )?;
+        Some(format!("task_inline.choose_{i}.{}", s(&p["turn_id"])))
     }
 
     fn chat_actions(&self, ui: &mut Ui) {
@@ -1234,21 +1324,41 @@ impl Page for Screen {
         }
         if self.ready_for_install() {
             let name = self.detail["skill"]["name"].as_str().unwrap_or("这项技能");
-            let install = if self.detail["previous"].is_null() {"安装"} else {"替换当前版本"};
+            let install = if self.detail["previous"].is_null() {
+                "安装"
+            } else {
+                "替换当前版本"
+            };
             ui.muted(&format!("「{name}」已通过测试。安装后可在本机重复使用。"));
             ui.actions(&[
-                (&format!("task_inline.install.{}",self.job), install),
-                (&format!("task_inline.once.{}",self.job), "只用这次"),
-                (&format!("task_inline.hide.{}",self.job), "稍后再说"),
+                (&format!("task_inline.install.{}", self.job), install),
+                (&format!("task_inline.once.{}", self.job), "只用这次"),
+                (&format!("task_inline.hide.{}", self.job), "稍后再说"),
             ]);
             return;
         }
         let p = &self.state["proposal"];
-        if p["kind"] == "choose" && has(&p["turn_id"]) && self.material(p).is_some() && !self.folded {
+        if p["kind"] == "choose" && has(&p["turn_id"]) && self.material(p).is_some() && !self.folded
+        {
             ui.muted("想让谁来做？可以直接说名字或第几个。");
-            let choices: Vec<_> = p["choices"].as_array().into_iter().flatten().enumerate()
-                .map(|(i,c)| (format!("task_inline.choose_{i}.{}",s(&p["turn_id"])),s(&c["label"]))).collect();
-            ui.actions(&choices.iter().map(|(k,label)|(k.as_str(),*label)).collect::<Vec<_>>());
+            let choices: Vec<_> = p["choices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .map(|(i, c)| {
+                    (
+                        format!("task_inline.choose_{i}.{}", s(&p["turn_id"])),
+                        s(&c["label"]),
+                    )
+                })
+                .collect();
+            ui.actions(
+                &choices
+                    .iter()
+                    .map(|(k, label)| (k.as_str(), *label))
+                    .collect::<Vec<_>>(),
+            );
         }
     }
 
@@ -1364,7 +1474,9 @@ impl Page for Screen {
                     if fresh {
                         self.fresh_turn = Some(s(&v["turn_id"]).to_owned());
                         // Discard any status query sent before this turn finished.
-                        if self.reading { self.next(); }
+                        if self.reading {
+                            self.next();
+                        }
                     }
                     self.state(cx);
                 }
@@ -1402,7 +1514,7 @@ impl Page for Screen {
                 {
                     self.state(cx);
                 }
-                if self.tick % 2 == 0
+                if self.tick.is_multiple_of(2)
                     && !self.job.is_empty()
                     && (self.detail.is_null() || self.detail["state"] == "running")
                 {
@@ -1421,7 +1533,11 @@ impl Page for Screen {
             _ => {}
         }
         if self.review.from_chat && !self.error.is_empty() && self.error != prior_error {
-            cx.answer(&format!("blocked:{}",s(&self.review.proposal["turn_id"])), "任务", &self.error);
+            cx.answer(
+                &format!("blocked:{}", s(&self.review.proposal["turn_id"])),
+                "任务",
+                &self.error,
+            );
         }
     }
 }
@@ -1466,44 +1582,62 @@ mod tests {
 
     #[test]
     fn typed_follow_up_only_acts_on_visible_choices() {
-        let mut page=Screen::default();
-        page.state=json!({"proposal":{"kind":"choose","turn_id":"new","token":"proposal",
-            "choices":[{"id":"a","label":"甲"},{"id":"b","label":"Claude Code"}]}});
-        assert_eq!(page.task_reply("用第二个"),None);
+        let mut page = Screen {
+            state: json!({"proposal":{"kind":"choose","turn_id":"new","token":"proposal",
+                "choices":[{"id":"a","label":"甲"},{"id":"b","label":"Claude Code"}]}}),
+            ..Default::default()
+        };
+        assert_eq!(page.task_reply("用第二个"), None);
         page.remember(&json!({"turn_id":"new","request":"帮我处理","body":"合成输入"}));
-        assert_eq!(page.task_reply("不要用第二个"),None);
-        assert_eq!(page.task_reply("用第二个").as_deref(),Some("task_inline.choose_1.new"));
-        assert_eq!(page.task_reply("就用 Claude Code").as_deref(),Some("task_inline.choose_1.new"));
-        assert_eq!(page.task_reply("算了").as_deref(),Some("discard"));
-        page.folded=true;
-        assert_eq!(page.task_reply("用第二个"),None);
+        assert_eq!(page.task_reply("不要用第二个"), None);
+        assert_eq!(
+            page.task_reply("用第二个").as_deref(),
+            Some("task_inline.choose_1.new")
+        );
+        assert_eq!(
+            page.task_reply("就用 Claude Code").as_deref(),
+            Some("task_inline.choose_1.new")
+        );
+        assert_eq!(page.task_reply("算了").as_deref(), Some("discard"));
+        page.folded = true;
+        assert_eq!(page.task_reply("用第二个"), None);
     }
 
     #[test]
     fn inline_choices_are_bound_to_one_verified_job_and_never_install_on_refresh() {
-        let (mut page,mut cx)=(Screen::default(),Ctx::default());
-        page.job="fresh".into();
-        let detail=json!({"job_id":"fresh","state":"review","installable":true,"verified":true,
+        let (mut page, mut cx) = (Screen::default(), Ctx::default());
+        page.job = "fresh".into();
+        let detail = json!({"job_id":"fresh","state":"review","installable":true,"verified":true,
             "skill":{"name":"清单"},"output":"本次答案","seal":"verified"});
-        page.accept_job(&mut cx,&detail);
-        assert!(matches!(cx.effects.pop(),Some(Effect::Answer(_,_,_))));
+        page.accept_job(&mut cx, &detail);
+        assert!(matches!(cx.effects.pop(), Some(Effect::Answer(_, _, _))));
         assert!(page.task_reply("不要安装这个技能").is_none());
         assert!(page.task_reply("安装这个技能是什么意思").is_none());
-        assert_eq!(page.task_reply("安装这个技能吧").as_deref(),Some("task_inline.install.fresh"));
-        assert_eq!(page.task_reply("先不装").as_deref(),Some("task_inline.hide.fresh"));
-        let mut ui=Ui::default();
+        assert_eq!(
+            page.task_reply("安装这个技能吧").as_deref(),
+            Some("task_inline.install.fresh")
+        );
+        assert_eq!(
+            page.task_reply("先不装").as_deref(),
+            Some("task_inline.hide.fresh")
+        );
+        let mut ui = Ui::default();
         page.chat_actions(&mut ui);
         assert!(ui.rows.iter().any(|node|matches!(node,crate::ui::Node::Actions(keys,_) if keys.iter().any(|(k,_)|k=="task_inline.install.fresh"))));
-        page.handle("task_inline.install.stale",&mut cx);
+        page.handle("task_inline.install.stale", &mut cx);
         assert!(cx.effects.is_empty());
-        page.handle("task_inline.install.fresh",&mut cx);
-        page.handle("task_inline.install.fresh",&mut cx);
-        let (tag,req)=take(&mut cx,"decide");
-        assert_eq!(req["decision"],"install");
-        assert_eq!(req["seal"],"verified");
-        page.reply(&mut cx,&tag,&Ok(json!({"installed":true,"job_id":"fresh"})));
+        page.handle("task_inline.install.fresh", &mut cx);
+        page.handle("task_inline.install.fresh", &mut cx);
+        let (tag, req) = take(&mut cx, "decide");
+        assert_eq!(req["decision"], "install");
+        assert_eq!(req["seal"], "verified");
+        page.reply(
+            &mut cx,
+            &tag,
+            &Ok(json!({"installed":true,"job_id":"fresh"})),
+        );
         assert!(matches!(cx.effects.first(),Some(Effect::Answer(_,_,v)) if v.contains("已安装")));
-        let mut ui=Ui::default();
+        let mut ui = Ui::default();
         page.chat_actions(&mut ui);
         assert!(ui.rows.is_empty());
     }
@@ -1511,96 +1645,127 @@ mod tests {
     #[test]
     fn chat_reuse_takes_no_additional_clicks_and_frees_the_worker_after_showing_output() {
         let (mut page, mut cx) = (Screen::default(), Ctx::default());
-        let material=json!({"turn_id":"now","request":"整理变更\napps/demo/lib.rs","body":"apps/demo/lib.rs"});
-        let proposal=json!({"proposal":{"kind":"reuse","mode":"local","token":"token","turn_id":"now","input_bound":true}});
-        page.accept_state(&mut cx,&proposal);
-        assert!(cx.effects.is_empty(), "Opening a page cannot activate a prior proposal");
-        page.on(&Event::Push("chat_material".into(),material), &mut cx);
-        let (state,_)=take(&mut cx,"chat_tool_state");
-        page.reply(&mut cx,&state,&Ok(proposal.clone()));
-        let (preview,req)=take(&mut cx,"preview_chat_proposal");
-        assert_eq!(req["input"],"apps/demo/lib.rs");
-        let plan=json!({"state":"confirm_reuse","seal":"plan","turn_id":"now","route":{"mode":"local"}});
-        page.reply(&mut cx,&preview,&Ok(plan.clone()));
-        page.reply(&mut cx,&preview,&Ok(plan));
-        let (start,req)=take(&mut cx,"confirm_chat_reuse");
-        assert_eq!(req["seal"],"plan");
-        page.reply(&mut cx,&start,&Ok(json!({"job_id":"r1"})));
+        let material = json!({"turn_id":"now","request":"整理变更\napps/demo/lib.rs","body":"apps/demo/lib.rs"});
+        let proposal = json!({"proposal":{"kind":"reuse","mode":"local","token":"token","turn_id":"now","input_bound":true}});
+        page.accept_state(&mut cx, &proposal);
+        assert!(
+            cx.effects.is_empty(),
+            "Opening a page cannot activate a prior proposal"
+        );
+        page.on(&Event::Push("chat_material".into(), material), &mut cx);
+        let (state, _) = take(&mut cx, "chat_tool_state");
+        page.reply(&mut cx, &state, &Ok(proposal.clone()));
+        let (preview, req) = take(&mut cx, "preview_chat_proposal");
+        assert_eq!(req["input"], "apps/demo/lib.rs");
+        let plan =
+            json!({"state":"confirm_reuse","seal":"plan","turn_id":"now","route":{"mode":"local"}});
+        page.reply(&mut cx, &preview, &Ok(plan.clone()));
+        page.reply(&mut cx, &preview, &Ok(plan));
+        let (start, req) = take(&mut cx, "confirm_chat_reuse");
+        assert_eq!(req["seal"], "plan");
+        page.reply(&mut cx, &start, &Ok(json!({"job_id":"r1"})));
         cx.effects.clear();
-        let detail=json!({"job_id":"r1","state":"review","local_reuse":true,
+        let detail = json!({"job_id":"r1","state":"review","local_reuse":true,
             "verified":true,"installable":false,"can_preset":false,"output":"demo · 1","seal":"done"});
-        page.accept_job(&mut cx,&detail);
-        page.accept_job(&mut cx,&detail);
+        page.accept_job(&mut cx, &detail);
+        page.accept_job(&mut cx, &detail);
         assert!(matches!(cx.effects.remove(0),Effect::Answer(_,_,ref s) if s=="demo · 1"));
-        let (done,req)=take(&mut cx,"decide");
-        assert_eq!(req["decision"],"once");
-        assert_eq!(req["accepted"],false);
-        page.reply(&mut cx,&done,&Ok(json!({"job_id":"r1","state":"delivered"})));
+        let (done, req) = take(&mut cx, "decide");
+        assert_eq!(req["decision"], "once");
+        assert_eq!(req["accepted"], false);
+        page.reply(
+            &mut cx,
+            &done,
+            &Ok(json!({"job_id":"r1","state":"delivered"})),
+        );
         assert!(page.job.is_empty());
-        assert_eq!(page.detail["state"],"displayed");
-        assert_eq!(page.detail["output"],"demo · 1");
+        assert_eq!(page.detail["state"], "displayed");
+        assert_eq!(page.detail["output"], "demo · 1");
         cx.effects.clear();
-        page.accept_state(&mut cx,&proposal);
+        page.accept_state(&mut cx, &proposal);
         assert!(cx.effects.is_empty());
     }
 
     #[test]
     fn offline_execution_and_explicit_connection_check_have_no_modal() {
-        for (kind,state,action) in [("consult","confirm_consult","confirm_consult"),("skill","confirm_author","confirm_author")] {
-            let (mut page,mut cx)=(Screen::default(),Ctx::default());
-            page.state=json!({"proposal":{"token":"tok","turn_id":"new","kind":kind,"mode":"offline"}});
-            cx.set("body_new","test");
-            page.handle("execute",&mut cx);
-            let (tag,_)=take(&mut cx,"preview_chat_proposal");
+        for (kind, state, action) in [
+            ("consult", "confirm_consult", "confirm_consult"),
+            ("skill", "confirm_author", "confirm_author"),
+        ] {
+            let (mut page, mut cx) = (Screen::default(), Ctx::default());
+            page.state =
+                json!({"proposal":{"token":"tok","turn_id":"new","kind":kind,"mode":"offline"}});
+            cx.set("body_new", "test");
+            page.handle("execute", &mut cx);
+            let (tag, _) = take(&mut cx, "preview_chat_proposal");
             page.reply(&mut cx,&tag,&Ok(json!({"turn_id":"new","state":state,"seal":"sealed","route":{"mode":"offline"}})));
-            let (_,req)=take(&mut cx,action);
-            assert_eq!(req["input"],"test");
+            let (_, req) = take(&mut cx, action);
+            assert_eq!(req["input"], "test");
         }
-        let (mut page,mut cx)=(Screen::default(),Ctx::default());
-        page.state=json!({"connection":{"job_id":"check","state":"confirm_cli_connection","seal":"only"}});
-        page.handle("connect",&mut cx);
-        page.handle("connect",&mut cx);
-        let (_,req)=take(&mut cx,"confirm_cli_connection");
-        assert_eq!(req["job_id"],"check");
-        assert_eq!(req["seal"],"only");
+        let (mut page, mut cx) = (Screen::default(), Ctx::default());
+        page.state =
+            json!({"connection":{"job_id":"check","state":"confirm_cli_connection","seal":"only"}});
+        page.handle("connect", &mut cx);
+        page.handle("connect", &mut cx);
+        let (_, req) = take(&mut cx, "confirm_cli_connection");
+        assert_eq!(req["job_id"], "check");
+        assert_eq!(req["seal"], "only");
     }
 
     #[test]
     fn fresh_chat_handoff_requests_one_scoped_decision_in_chat() {
-        let (mut page,mut cx)=(Screen::default(),Ctx::default());
-        let info=json!({"adapter":"claude-code","sha256":"digest","mode":"manual","supports_handoff":true,
+        let (mut page, mut cx) = (Screen::default(), Ctx::default());
+        let info = json!({"adapter":"claude-code","sha256":"digest","mode":"manual","supports_handoff":true,
             "kind":"skill","turn_id":"this","token":"token"});
-        page.on(&Event::Push("chat_material".into(), json!({"turn_id":"this","body":"private-test"})), &mut cx);
-        let (tag,_)=take(&mut cx,"chat_tool_state");
-        page.reply(&mut cx,&tag,&Ok(json!({"proposal":info})));
-        let (tag,_)=take(&mut cx,"preview_chat_proposal");
-        page.reply(&mut cx,&tag,&Ok(json!({"state":"confirm_author","turn_id":"this","review_id":"r","seal":"plan",
-                "allow_rhai":false,"route":info})));
-        let (tag,_)=take(&mut cx,"status");
+        page.on(
+            &Event::Push(
+                "chat_material".into(),
+                json!({"turn_id":"this","body":"private-test"}),
+            ),
+            &mut cx,
+        );
+        let (tag, _) = take(&mut cx, "chat_tool_state");
+        page.reply(&mut cx, &tag, &Ok(json!({"proposal":info})));
+        let (tag, _) = take(&mut cx, "preview_chat_proposal");
+        page.reply(
+            &mut cx,
+            &tag,
+            &Ok(
+                json!({"state":"confirm_author","turn_id":"this","review_id":"r","seal":"plan",
+                "allow_rhai":false,"route":info}),
+            ),
+        );
+        let (tag, _) = take(&mut cx, "status");
         page.reply(&mut cx,&tag,&Ok(json!({"handoff_models":[{"id":"local","model":"fixture","provider":"strata","billing":"local"}]})));
-        let (tag,_)=take(&mut cx,"check_handoff");
-        page.reply(&mut cx,&tag,&Ok(json!({"ready":true,"id":"local","model":"fixture"})));
-        let (tag,_)=take(&mut cx,"chat_tool_state");
-        let conn=json!({"pending_review":{"review_id":"r"},"connection":{"job_id":"c",
+        let (tag, _) = take(&mut cx, "check_handoff");
+        page.reply(
+            &mut cx,
+            &tag,
+            &Ok(json!({"ready":true,"id":"local","model":"fixture"})),
+        );
+        let (tag, _) = take(&mut cx, "chat_tool_state");
+        let conn = json!({"pending_review":{"review_id":"r"},"connection":{"job_id":"c",
             "adapter":"claude-code","sha256":"digest","state":"confirm_cli_connection",
             "seal":"connection","protocol":"claude_print","supports_local_handoff":true}});
-        page.reply(&mut cx,&tag,&Ok(conn));
-        assert_eq!(cx.effects.len(),1);
-        let Effect::Confirm(k,_,msg)=cx.effects.pop().unwrap() else {panic!("no decision")};
+        page.reply(&mut cx, &tag, &Ok(conn));
+        assert_eq!(cx.effects.len(), 1);
+        let Effect::Confirm(k, _, msg) = cx.effects.pop().unwrap() else {
+            panic!("no decision")
+        };
         assert!(k.starts_with("chat_handoff:"));
         #[cfg(windows)]
         {
-            assert!(crate::app::prompt_here("chat","tasks",&k));
-            assert!(!crate::app::prompt_here("settings","tasks",&k));
-            assert!(!crate::app::prompt_here("chat","tasks","handoff:other"));
+            assert!(crate::app::prompt_here("chat", "tasks", &k));
+            assert!(!crate::app::prompt_here("settings", "tasks", &k));
+            assert!(!crate::app::prompt_here("chat", "tasks", "handoff:other"));
         }
         assert!(!msg.contains("private-test") && msg.contains("费用"));
-        page.confirm(&k,true,&mut cx);
-        page.confirm(&k,true,&mut cx);
-        let (_,req)=take(&mut cx,"start_cli_handoff");
-        assert_eq!(req["seal"],"plan");
-        assert_eq!(req["model_id"],"local");
-        assert_eq!(req["input"],"private-test");
+        page.confirm(&k, true, &mut cx);
+        page.confirm(&k, true, &mut cx);
+        let (_, req) = take(&mut cx, "start_cli_handoff");
+        assert_eq!(req["seal"], "plan");
+        assert_eq!(req["model_id"], "local");
+        assert_eq!(req["input"], "private-test");
     }
 
     #[test]
@@ -1701,7 +1866,7 @@ mod tests {
         screen.review.proposal = json!({"adapter":"claude-code","sha256":"digest","kind":"skill","supports_handoff":true});
         screen.review.data = json!({"allow_rhai":false,"route":route,"state":"confirm_author","seal":"review","review_id":"r"});
         screen.review.input = "private-synthetic-path".into();
-        screen.start_review(&mut cx,false);
+        screen.start_review(&mut cx, false);
         let (m, _) = take(&mut cx, "check_handoff");
         screen.reply(
             &mut cx,
@@ -1723,19 +1888,23 @@ mod tests {
 
     #[test]
     fn clicking_the_scoped_task_action_never_prompts_twice() {
-        let (mut screen,mut cx,state,_)=await_confirmation();
+        let (mut screen, mut cx, state, _) = await_confirmation();
         screen.confirmation.clear();
-        screen.flow=None;
-        screen.handle("run_review",&mut cx);
-        let (tag,_)=take(&mut cx,"check_handoff");
-        screen.reply(&mut cx,&tag,&Ok(json!({"ready":true,"id":"local","model":"fixture"})));
-        let (tag,_)=take(&mut cx,"chat_tool_state");
-        screen.reply(&mut cx,&tag,&Ok(state.clone()));
-        screen.reply(&mut cx,&tag,&Ok(state));
-        screen.handle("run_review",&mut cx);
-        let (_,request)=take(&mut cx,"start_cli_handoff");
-        assert_eq!(request["seal"],"review");
-        assert_eq!(request["model_id"],"local");
+        screen.flow = None;
+        screen.handle("run_review", &mut cx);
+        let (tag, _) = take(&mut cx, "check_handoff");
+        screen.reply(
+            &mut cx,
+            &tag,
+            &Ok(json!({"ready":true,"id":"local","model":"fixture"})),
+        );
+        let (tag, _) = take(&mut cx, "chat_tool_state");
+        screen.reply(&mut cx, &tag, &Ok(state.clone()));
+        screen.reply(&mut cx, &tag, &Ok(state));
+        screen.handle("run_review", &mut cx);
+        let (_, request) = take(&mut cx, "start_cli_handoff");
+        assert_eq!(request["seal"], "review");
+        assert_eq!(request["model_id"], "local");
         assert!(cx.effects.is_empty() && screen.confirmation.is_empty());
     }
 

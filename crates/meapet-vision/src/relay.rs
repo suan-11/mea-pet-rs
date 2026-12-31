@@ -52,14 +52,17 @@ pub async fn relay_observe_image(
         return Err("中转视觉模型缺少 API Key。".to_string());
     }
 
-    let client_cfg = DirectClientConfig::new(protocol, &endpoint, api_key)
-        .map_err(|e| e.safe_message)?;
+    let client_cfg =
+        DirectClientConfig::new(protocol, &endpoint, api_key).map_err(|e| e.safe_message)?;
     let client = DirectClient::new(client_cfg).map_err(|e| e.safe_message)?;
 
     let prompt_text = if user_hint.trim().is_empty() {
         "请描述当前屏幕内容并输出规范 JSON 摘要。".to_string()
     } else {
-        format!("结合用户关注点「{}」，描述当前屏幕内容并输出规范 JSON 摘要。", user_hint.trim())
+        format!(
+            "结合用户关注点「{}」，描述当前屏幕内容并输出规范 JSON 摘要。",
+            user_hint.trim()
+        )
     };
 
     let mut req = CanonicalChatRequest::new(
@@ -100,6 +103,5 @@ pub async fn relay_observe_image(
         Err(_) => return Err("中转视觉模型任务异常中止。".to_string()),
     }
 
-    parse_vision_observation(&acc)
-        .ok_or_else(|| "中转视觉模型未返回可解析的屏幕摘要。".to_string())
+    parse_vision_observation(&acc).ok_or_else(|| "中转视觉模型未返回可解析的屏幕摘要。".to_string())
 }

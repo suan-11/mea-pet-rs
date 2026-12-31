@@ -24,7 +24,7 @@ use windows_sys::Win32::Graphics::GdiPlus::{
 const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
 
 pub(super) const fn rgb(hex: u32) -> u32 {
-    (hex & 0x00FF_00) | ((hex & 0x0000_FF) << 16) | ((hex & 0xFF00_00) >> 16)
+    (hex & 0x0000_FF00) | ((hex & 0x0000_00FF) << 16) | ((hex & 0x00FF_0000) >> 16)
 }
 pub(super) const fn argb(a: u8, hex: u32) -> u32 {
     ((a as u32) << 24) | (hex & 0x00FF_FFFF)
@@ -896,12 +896,24 @@ pub(super) unsafe fn draw(info: &DRAWITEMSTRUCT) -> isize {
                 use crate::ui::TreeRole::*;
                 let active = matches!(role, Model(true) | Automatic(true));
                 if active || hover || down {
-                    let bg = if down { p.button_down_hex } else if active { p.tint_hex } else { p.button_hover_hex };
+                    let bg = if down {
+                        p.button_down_hex
+                    } else if active {
+                        p.tint_hex
+                    } else {
+                        p.button_hover_hex
+                    };
                     fill_round_rect(dc, r, d(8), argb(255, bg));
                 }
                 let mark = RECT { right: d(28), ..r };
                 if let Model(false) | Automatic(false) = role {
-                    fill_circle(dc, d(14) as f32, h as f32 / 2.0, d(5) as f32, argb(170, p.rose_hex));
+                    fill_circle(
+                        dc,
+                        d(14) as f32,
+                        h as f32 / 2.0,
+                        d(5) as f32,
+                        argb(170, p.rose_hex),
+                    );
                 } else {
                     let icon = match role {
                         Provider(true) => "\u{E70D}",
@@ -910,8 +922,17 @@ pub(super) unsafe fn draw(info: &DRAWITEMSTRUCT) -> isize {
                     };
                     print(dc, f[4], rgb(p.rose_hex), mark, icon, ONE | DT_CENTER);
                 }
-                let font = if matches!(role, Provider(_)) { f[5] } else { f[0] };
-                let body = RECT {left:d(28), right:r.right-d(4), top:d(4), ..r};
+                let font = if matches!(role, Provider(_)) {
+                    f[5]
+                } else {
+                    f[0]
+                };
+                let body = RECT {
+                    left: d(28),
+                    right: r.right - d(4),
+                    top: d(4),
+                    ..r
+                };
                 print(dc, font, p.ink, body, text, WRAP);
             }
             Skin::Section(active) => {

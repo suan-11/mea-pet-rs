@@ -6,9 +6,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Local, TimeZone};
 use rusqlite::{params, Connection};
 
-use crate::embedding::{
-    build_fts5_match_query, cosine_similarity_dense, decode_dense_f32, jieba,
-};
+use crate::embedding::{build_fts5_match_query, cosine_similarity_dense, decode_dense_f32, jieba};
 use crate::schema::is_fts5_available;
 use crate::types::{
     slot_label, ChatRecord, CoreProfileSlot, DiaryEntry, DirectPromptBundle, ForesightItem,
@@ -222,7 +220,9 @@ pub fn load_active_foresights_conn(
         .map_err(|e| format!("prepare load_active_foresights failed: {e}"))?;
     let rows = stmt
         .query_map(params![scope, now, limit as i64], |r| {
-            let src_raw: String = r.get::<_, Option<String>>(6)?.unwrap_or_else(|| "[]".into());
+            let src_raw: String = r
+                .get::<_, Option<String>>(6)?
+                .unwrap_or_else(|| "[]".into());
             Ok(ForesightItem {
                 id: r.get(0)?,
                 scope: r.get(1)?,
@@ -261,8 +261,12 @@ pub fn load_recent_diaries_conn(
         .map_err(|e| format!("prepare load_recent_diaries failed: {e}"))?;
     let rows = stmt
         .query_map(params![scope, limit as i64], |r| {
-            let hl_raw: String = r.get::<_, Option<String>>(6)?.unwrap_or_else(|| "[]".into());
-            let src_raw: String = r.get::<_, Option<String>>(7)?.unwrap_or_else(|| "[]".into());
+            let hl_raw: String = r
+                .get::<_, Option<String>>(6)?
+                .unwrap_or_else(|| "[]".into());
+            let src_raw: String = r
+                .get::<_, Option<String>>(7)?
+                .unwrap_or_else(|| "[]".into());
             Ok(DiaryEntry {
                 id: r.get(0)?,
                 scope: r.get(1)?,
@@ -305,7 +309,9 @@ pub fn search_memories_hybrid_conn(
     let kind_opt = kind_filter.filter(|s| !s.trim().is_empty());
     let fts_query = build_fts5_match_query(query);
     let has_dense = query_embedding.map(|v| !v.is_empty()).unwrap_or(false)
-        && embedding_model.map(|s| !s.trim().is_empty()).unwrap_or(false);
+        && embedding_model
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
 
     // If query is completely empty and no vector provided, return highest-priority active memories.
     if fts_query.is_none() && !has_dense {
@@ -444,7 +450,8 @@ pub fn search_memories_hybrid_conn(
                     // Slight semantic preference (1.2x) when dense embeddings are configured
                     *rrf_scores.entry(id).or_insert(0.0) += 1.2 / (RRF_K + rank as f64 + 1.0);
                     if let std::collections::hash_map::Entry::Vacant(e) = records_by_id.entry(id) {
-                        let fetch_sql = format!("SELECT {SELECT_MEMORY_COLS} FROM memories m WHERE m.id = ?1");
+                        let fetch_sql =
+                            format!("SELECT {SELECT_MEMORY_COLS} FROM memories m WHERE m.id = ?1");
                         if let Ok(rec) = conn.query_row(&fetch_sql, params![id], row_to_memory) {
                             e.insert(rec);
                         }
@@ -760,13 +767,22 @@ pub fn build_direct_context_conn(
     let mut dynamic_lines: Vec<String> = Vec::new();
 
     // 3a. Lorebook deterministic keyword triggers
-    let matched_lorebook =
-        match_lorebook_conn(conn, &scope_str, current_query, last_user_text, opts.max_lorebook)?;
+    let matched_lorebook = match_lorebook_conn(
+        conn,
+        &scope_str,
+        current_query,
+        last_user_text,
+        opts.max_lorebook,
+    )?;
     let matched_lorebook_ids: Vec<i64> = matched_lorebook.iter().map(|l| l.id).collect();
     if !matched_lorebook.is_empty() {
         dynamic_lines.push("### [世界书触发]".to_string());
         for entry in &matched_lorebook {
-            dynamic_lines.push(format!("- 【{}】{}", entry.title.trim(), entry.content.trim()));
+            dynamic_lines.push(format!(
+                "- 【{}】{}",
+                entry.title.trim(),
+                entry.content.trim()
+            ));
         }
     }
 
@@ -842,7 +858,11 @@ pub fn build_direct_context_conn(
             if !m.tags.is_empty() {
                 meta_parts.push(m.tags.join("/"));
             }
-            dynamic_lines.push(format!("- [{}] {}", meta_parts.join(" · "), m.content.trim()));
+            dynamic_lines.push(format!(
+                "- [{}] {}",
+                meta_parts.join(" · "),
+                m.content.trim()
+            ));
         }
     }
 

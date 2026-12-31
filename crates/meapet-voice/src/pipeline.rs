@@ -19,17 +19,9 @@ use crate::vad::{build_vad_backend, VadSegmenter, VOICE_VAD_SAMPLE_RATE};
 /// High-level voice input events emitted to `meapet-core` / desktop bubbles / panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VoicePipelineEvent {
-    StateChanged {
-        state: String,
-        detail: String,
-    },
-    TranscriptReady {
-        text: String,
-        auto_send: bool,
-    },
-    Error {
-        safe_message: String,
-    },
+    StateChanged { state: String, detail: String },
+    TranscriptReady { text: String, auto_send: bool },
+    Error { safe_message: String },
 }
 
 /// Pure stateful voice processing core (`cpal` or synthetic PCM -> EchoGate -> VAD/Toggle -> ASR).
@@ -63,7 +55,11 @@ impl VoicePipelineProcessor {
     }
 
     /// Feeds mono PCM samples at `sample_rate` through EchoGate -> VAD/buffer -> ASR.
-    pub fn feed_mono_samples(&mut self, samples: &[f32], sample_rate: u32) -> Vec<VoicePipelineEvent> {
+    pub fn feed_mono_samples(
+        &mut self,
+        samples: &[f32],
+        sample_rate: u32,
+    ) -> Vec<VoicePipelineEvent> {
         let pcm16k = resample_linear(samples, sample_rate, VOICE_VAD_SAMPLE_RATE);
         if pcm16k.is_empty() {
             return Vec::new();
@@ -199,11 +195,7 @@ impl LiveVoiceSession {
         let (vad_backend, vad_kind) = build_vad_backend(explicit_lib, &cfg.vad);
         let vad = VadSegmenter::new(vad_backend, echo_gate.clone());
         let processor = Arc::new(Mutex::new(VoicePipelineProcessor::new(
-            hands_free,
-            auto_send,
-            echo_gate,
-            vad,
-            asr,
+            hands_free, auto_send, echo_gate, vad, asr,
         )));
 
         let stop_flag = Arc::new(AtomicBool::new(false));
@@ -266,8 +258,7 @@ impl LiveVoiceSession {
                         )
                     }
                     other => {
-                        let _ = ready_tx
-                            .send(Err(format!("不支持的麦克风采样格式: {other:?}")));
+                        let _ = ready_tx.send(Err(format!("不支持的麦克风采样格式: {other:?}")));
                         return;
                     }
                 };
@@ -383,17 +374,10 @@ mod tests {
             Box::new(EnergyVadBackend::new(0.08, 0.1, 0.15, 10.0)),
             Some(gate.clone()),
         );
-        let mut proc = VoicePipelineProcessor::new(
-            true,
-            true,
-            Some(gate.clone()),
-            vad,
-            Arc::new(MockAsr),
-        );
+        let mut proc =
+            VoicePipelineProcessor::new(true, true, Some(gate.clone()), vad, Arc::new(MockAsr));
 
-        let mut speech: Vec<f32> = (0..8000)
-            .map(|i| ((i as f32) * 0.17).sin() * 0.4)
-            .collect();
+        let mut speech: Vec<f32> = (0..8000).map(|i| ((i as f32) * 0.17).sin() * 0.4).collect();
         speech.extend(vec![0.0f32; 4800]);
 
         // While TTS playback is active, EchoGate drops frames -> zero transcripts
@@ -420,13 +404,8 @@ mod tests {
             Some(gate.clone()),
         );
         // hands_free = false -> manual PTT/toggle buffering mode
-        let mut proc = VoicePipelineProcessor::new(
-            false,
-            false,
-            Some(gate.clone()),
-            vad,
-            Arc::new(MockAsr),
-        );
+        let mut proc =
+            VoicePipelineProcessor::new(false, false, Some(gate.clone()), vad, Arc::new(MockAsr));
 
         let speech: Vec<f32> = (0..8000)
             .map(|i| ((i as f32) * 0.15).sin() * 0.35)

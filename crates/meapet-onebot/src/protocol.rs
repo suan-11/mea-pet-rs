@@ -119,7 +119,10 @@ fn parse_segment_object(obj: &Map<String, Value>) -> Option<MessageSegment> {
 /// - `String`: CQ-parsed and unescaped
 /// - `Array`: array of segment objects (NOT unescaped)
 /// - `Object`: single segment object (NOT unescaped)
-pub fn normalize_message(raw_message: Option<&Value>, fallback_raw: Option<&str>) -> Vec<MessageSegment> {
+pub fn normalize_message(
+    raw_message: Option<&Value>,
+    fallback_raw: Option<&str>,
+) -> Vec<MessageSegment> {
     match raw_message {
         Some(Value::String(s)) => parse_cq_string(s),
         Some(Value::Array(arr)) => arr
@@ -134,7 +137,9 @@ pub fn normalize_message(raw_message: Option<&Value>, fallback_raw: Option<&str>
 
 /// Converts normalized segments into safe plain text for LLM consumption (never fetches external
 /// URLs for SSRF safety) and extracts mentioned QQ IDs (`@` segments).
-pub fn segments_to_plain_text_and_mentions(segments: &[MessageSegment]) -> (String, Vec<i64>, bool) {
+pub fn segments_to_plain_text_and_mentions(
+    segments: &[MessageSegment],
+) -> (String, Vec<i64>, bool) {
     let mut out = String::new();
     let mut mentions = Vec::new();
     let mut mentions_all = false;
@@ -249,7 +254,10 @@ fn parse_i64_flexible(val: Option<&Value>) -> Option<i64> {
 }
 
 /// Defensively parses a OneBot v11 `post_type = "message"` event into an [`IncomingMessage`].
-pub fn parse_incoming_message(payload: &Value, source: impl Into<String>) -> Option<IncomingMessage> {
+pub fn parse_incoming_message(
+    payload: &Value,
+    source: impl Into<String>,
+) -> Option<IncomingMessage> {
     let obj = payload.as_object()?;
     if obj.get("post_type").and_then(Value::as_str) != Some("message") {
         return None;

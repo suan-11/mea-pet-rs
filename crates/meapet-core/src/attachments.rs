@@ -150,7 +150,9 @@ impl Attachments {
     }
 
     pub fn has_images(&self) -> bool {
-        self.items.iter().any(|(_, part)| matches!(part, ContentPart::Image { .. }))
+        self.items
+            .iter()
+            .any(|(_, part)| matches!(part, ContentPart::Image { .. }))
     }
 
     pub fn has_text(&self) -> bool {

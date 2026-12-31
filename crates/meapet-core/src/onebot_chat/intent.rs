@@ -40,9 +40,11 @@ impl Letter {
 
 // This only constrains the *source* of a draft brief. The selector still
 // decides if this is a request to compose, literal material or a new topic.
-static WRITE_ORDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+static WRITE_ORDER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
     r"^(?:(?:那|就|请|麻烦|你|帮我|帮忙|替我|自己|来|看着|看情况|随便|自由发挥|代|随意|先|给我|\s))*(?:写|拟|起草|代笔|编一)"
-).unwrap());
+).unwrap()
+});
 
 // Only inspect the part after an explicit send request. “说…”, a colon and
 // quoted text keep their exact meaning, even when the body resembles a goal.
@@ -84,8 +86,15 @@ fn author_request(raw: &str) -> Option<Letter> {
                 || (!requested && contains(t, &["说", "告诉"]))
                 || t.chars().count() > 60
                 || withdrawal(t)
-                || t.chars().any(|c| c.is_control() || matches!(c, '：' | ':' | '？' | '?' | '“' | '”' | '"' | '「' | '」' | '『' | '』'))
-                || t.split(|c:char| !c.is_numeric()).any(|s| s.chars().count() >= 5)
+                || t.chars().any(|c| {
+                    c.is_control()
+                        || matches!(
+                            c,
+                            '：' | ':' | '？' | '?' | '“' | '”' | '"' | '「' | '」' | '『' | '』'
+                        )
+                })
+                || t.split(|c: char| !c.is_numeric())
+                    .any(|s| s.chars().count() >= 5)
                 || contains(
                     t,
                     &[
@@ -254,7 +263,11 @@ pub(super) fn literal(text: &str) -> Result<String, &'static str> {
             }
             // Outer whitespace separates the command. Spaces within the
             // explicit quotes belong to the user's verbatim payload.
-            return Ok(if inner.trim().is_empty() { String::new() } else { inner.to_owned() });
+            return Ok(if inner.trim().is_empty() {
+                String::new()
+            } else {
+                inner.to_owned()
+            });
         }
     }
     Ok(text.to_owned())
@@ -373,19 +386,27 @@ pub(super) fn unrelated_body(text: &str) -> bool {
 }
 // An explicitly delimited verbatim payload is data, even when the literal
 // words mean "cancel". Validate the envelope separately from its content.
-static EXACT: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+static EXACT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
     r#"(?s)^([^\n：:“「『"]+?)(?:原样(?:转)?发(?:送)?|照抄(?:发(?:送)?)?|按原文发(?:送)?|原封不动(?:地)?发(?:送)?)\s*(?:[：:]\s*(.+)|([“「『"].+))$"#
-).unwrap());
+).unwrap()
+});
 pub(super) fn parse(raw: &str) -> Option<Intent> {
-    if let Some(m)=EXACT.captures(raw.trim()) {
-        let to=m[1].trim_end_matches(['，',',',' ']);
-        let body=m.get(2).or_else(||m.get(3))?.as_str();
-        if !withdrawal(to) && (m.get(2).is_some() || body.ends_with(['”','」','』','"'])) {
-            let body=literal(body).ok().filter(|s| !s.is_empty())?;
+    if let Some(m) = EXACT.captures(raw.trim()) {
+        let to = m[1].trim_end_matches(['，', ',', ' ']);
+        let body = m.get(2).or_else(|| m.get(3))?.as_str();
+        if !withdrawal(to) && (m.get(2).is_some() || body.ends_with(['”', '」', '』', '"'])) {
+            let body = literal(body).ok().filter(|s| !s.is_empty())?;
             return match parse_envelope(&format!("{to}发消息")) {
-                Some(Intent::Message{to,group,text}) if text.is_empty()=>Some(Intent::Message{group,to,text:body.into()}),
-                Some(Intent::Personal(t)) if t.is_empty()=>Some(Intent::Personal(body.into())),
-                _=>None
+                Some(Intent::Message { to, group, text }) if text.is_empty() => {
+                    Some(Intent::Message {
+                        group,
+                        to,
+                        text: body.into(),
+                    })
+                }
+                Some(Intent::Personal(t)) if t.is_empty() => Some(Intent::Personal(body.into())),
+                _ => None,
             };
         }
         return None;

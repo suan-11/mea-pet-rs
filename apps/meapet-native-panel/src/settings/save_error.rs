@@ -25,12 +25,30 @@ const RULES: &[(&str, &str)] = &[
 ];
 
 const STORAGE: &[(&str, &str)] = &[
-    ("failed to create config dir", "无法创建设置目录，请检查档案目录的写入权限。"),
-    ("failed to open temp config", "无法创建临时设置文件，请检查档案目录的写入权限。"),
-    ("failed to write temp config", "无法写入设置，请检查磁盘空间和档案目录的写入权限。"),
-    ("failed to atomically replace config", "无法替换旧设置文件，请检查文件是否只读或被其他程序占用。"),
-    ("failed to serialize ConfigV2", "桌宠无法生成设置文件，请检查面板与桌宠版本是否一致。"),
-    ("配置 JSON 格式错误", "桌宠无法读取这份设置，请确认面板和桌宠来自同一版本。"),
+    (
+        "failed to create config dir",
+        "无法创建设置目录，请检查档案目录的写入权限。",
+    ),
+    (
+        "failed to open temp config",
+        "无法创建临时设置文件，请检查档案目录的写入权限。",
+    ),
+    (
+        "failed to write temp config",
+        "无法写入设置，请检查磁盘空间和档案目录的写入权限。",
+    ),
+    (
+        "failed to atomically replace config",
+        "无法替换旧设置文件，请检查文件是否只读或被其他程序占用。",
+    ),
+    (
+        "failed to serialize ConfigV2",
+        "桌宠无法生成设置文件，请检查面板与桌宠版本是否一致。",
+    ),
+    (
+        "配置 JSON 格式错误",
+        "桌宠无法读取这份设置，请确认面板和桌宠来自同一版本。",
+    ),
 ];
 
 pub(crate) fn classify(raw: &str) -> Option<String> {
@@ -42,7 +60,10 @@ pub(crate) fn classify(raw: &str) -> Option<String> {
     }
     let mut keys = Vec::new();
     for issue in raw.split('。') {
-        if let Some((key, _)) = RULES.iter().find(|(prefix, _)| issue.trim().starts_with(prefix)) {
+        if let Some((key, _)) = RULES
+            .iter()
+            .find(|(prefix, _)| issue.trim().starts_with(prefix))
+        {
             if !keys.contains(key) {
                 keys.push(*key);
             }
@@ -55,8 +76,14 @@ pub(super) fn explain(keys: &str) -> Option<(bool, String)> {
     if let Some((_, hint)) = STORAGE.iter().find(|(key, _)| *key == keys) {
         return Some((false, format!("未保存，输入已保留。{hint}")));
     }
-    let hints: Vec<_> = keys.lines().filter_map(|key| {
-        RULES.iter().find(|(prefix, _)| *prefix == key).map(|(_, hint)| *hint)
-    }).collect();
+    let hints: Vec<_> = keys
+        .lines()
+        .filter_map(|key| {
+            RULES
+                .iter()
+                .find(|(prefix, _)| *prefix == key)
+                .map(|(_, hint)| *hint)
+        })
+        .collect();
     (!hints.is_empty()).then(|| (true, format!("未保存，输入已保留。{}", hints.join(" "))))
 }

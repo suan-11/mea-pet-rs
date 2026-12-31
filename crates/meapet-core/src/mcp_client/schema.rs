@@ -116,15 +116,9 @@ fn fields(schema: &Value) -> Option<Value> {
                     "enum"
                         if !value.as_array()?.is_empty()
                             && value.as_array()?.len() <= 64
-                            && value.as_array()?.iter().all(|v| scalar(kind, v)) =>
-                    {
-                        ()
-                    }
+                            && value.as_array()?.iter().all(|v| scalar(kind, v)) => {}
                     "minimum" | "maximum"
-                        if matches!(kind, "integer" | "number") && value.is_number() =>
-                    {
-                        ()
-                    }
+                        if matches!(kind, "integer" | "number") && value.is_number() => {}
                     "minLength" | "maxLength" if kind == "string" && value.is_u64() => (),
                     _ => return None,
                 }

@@ -281,31 +281,66 @@ fn category(text: &str) -> Option<Purpose> {
 impl Intent {
     /// Bind the explicit model selection to an exact catalogue ID. The
     /// application, not the model, supplies any material and its origin.
-    pub fn model_connector(id:&str, purpose:&str, source:&str, material:&str) -> Option<Self> {
-        if !super::valid_id(id) {return None}
-        let goal=match purpose {
-            "review"=>Goal::Consult(Purpose::Review), "diagnose"=>Goal::Consult(Purpose::Diagnose),
-            "plan"=>Goal::Consult(Purpose::Plan), "explain"=>Goal::Consult(Purpose::Explain),
-            "ask"=>Goal::Consult(Purpose::Ask), "connect"=>Goal::Status,
-            _=>return None,
+    pub fn model_connector(id: &str, purpose: &str, source: &str, material: &str) -> Option<Self> {
+        if !super::valid_id(id) {
+            return None;
+        }
+        let goal = match purpose {
+            "review" => Goal::Consult(Purpose::Review),
+            "diagnose" => Goal::Consult(Purpose::Diagnose),
+            "plan" => Goal::Consult(Purpose::Plan),
+            "explain" => Goal::Consult(Purpose::Explain),
+            "ask" => Goal::Consult(Purpose::Ask),
+            "connect" => Goal::Status,
+            _ => return None,
         };
-        let span=if material.is_empty(){None}else{
-            let from=source.find(material)?;
-            let begin=source[..from].encode_utf16().count();
-            Some([begin,begin+material.encode_utf16().count()])
+        let span = if material.is_empty() {
+            None
+        } else {
+            let from = source.find(material)?;
+            let begin = source[..from].encode_utf16().count();
+            Some([begin, begin + material.encode_utf16().count()])
         };
         // Automatic text egress still requires a valid single-use grant and
         // evidence of a direct request for exactly this material. An inferred
         // call alone may only create an explicit, reviewable handoff.
-        let body=if span.is_some() && goal!=Goal::Status {
-            Self::recognize(source).filter(|i|i.goal==goal && !i.workspace
-                && !i.target.invalid && i.target.names.iter().all(|n|n==id || builtin_id(n)==Some(id)))
-                .and_then(|i|i.body).filter(|s|s==material)
-        }else{None};
-        Some(Self{goal,handoff:super::HandoffScope::Blocked,query:source.to_owned(),
-            list:false,overview:false,explicit:true,model_connection:goal==Goal::Status,has_material:span.is_some(),
-            target:language::Target{names:vec![id.to_owned()],directed:true,connection:goal==Goal::Status,invalid:false},
-            workspace:false,material:span,implicit_task:false,body,origin:None})
+        let body = if span.is_some() && goal != Goal::Status {
+            Self::recognize(source)
+                .filter(|i| {
+                    i.goal == goal
+                        && !i.workspace
+                        && !i.target.invalid
+                        && i.target
+                            .names
+                            .iter()
+                            .all(|n| n == id || builtin_id(n) == Some(id))
+                })
+                .and_then(|i| i.body)
+                .filter(|s| s == material)
+        } else {
+            None
+        };
+        Some(Self {
+            goal,
+            handoff: super::HandoffScope::Blocked,
+            query: source.to_owned(),
+            list: false,
+            overview: false,
+            explicit: true,
+            model_connection: goal == Goal::Status,
+            has_material: span.is_some(),
+            target: language::Target {
+                names: vec![id.to_owned()],
+                directed: true,
+                connection: goal == Goal::Status,
+                invalid: false,
+            },
+            workspace: false,
+            material: span,
+            implicit_task: false,
+            body,
+            origin: None,
+        })
     }
 
     pub fn recognize(text: &str) -> Option<Self> {

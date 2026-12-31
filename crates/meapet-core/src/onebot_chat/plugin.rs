@@ -180,7 +180,8 @@ impl AppRuntime {
                 v
             }
             Err(owner_dialogue::Unavailable::NoModel)
-                if pending.is_none() && !stale && self.outgoing_pin(None).is_err() => {
+                if pending.is_none() && !stale && self.outgoing_pin(None).is_err() =>
+            {
                 // The private selector is restricted to free local inference.
                 // An offline bridge needs no tool invocation or extra paid
                 // classification. Let the ordinary chat model explain it.
@@ -241,7 +242,13 @@ impl AppRuntime {
         Some(reply)
     }
 
-    pub(super) fn prepare_selected(&self, req: &Value, name: &str, mode: &str, start: &str) -> Value {
+    pub(super) fn prepare_selected(
+        &self,
+        req: &Value,
+        name: &str,
+        mode: &str,
+        start: &str,
+    ) -> Value {
         let text = req["text"].as_str().unwrap_or_default().trim();
         let key = key(req);
         let follow = if !key.is_empty() {
@@ -365,7 +372,7 @@ impl AppRuntime {
         let ids: Vec<&str> = ID.find_iter(text).map(|m| m.as_str()).collect();
         let to = if !recipient_arg.trim().is_empty() {
             let trimmed = recipient_arg.trim();
-            if ids.iter().any(|found| *found == trimmed) {
+            if ids.contains(&trimmed) {
                 intent::number(trimmed)
             } else {
                 return None;
@@ -374,7 +381,9 @@ impl AppRuntime {
             intent::number(ids[0])
         } else if !group
             && ids.is_empty()
-            && ["我", "咱", "自己", "本人"].iter().any(|k| text.contains(k))
+            && ["我", "咱", "自己", "本人"]
+                .iter()
+                .any(|k| text.contains(k))
         {
             self.onebot_chat.lock().unwrap().owner
         } else {
@@ -386,8 +395,9 @@ impl AppRuntime {
                     Letter::Exact(String::new())
                 } else {
                     let pos = text.rfind(start)?;
-                    let slice = text[pos..]
-                        .trim_end_matches(['”', '」', '』', '"', '吧', '啦', '呀', '。', '！', '!']);
+                    let slice = text[pos..].trim_end_matches([
+                        '”', '」', '』', '"', '吧', '啦', '呀', '。', '！', '!',
+                    ]);
                     let body = intent::literal(slice).ok().filter(|s| !s.is_empty())?;
                     Letter::Exact(body)
                 }
@@ -469,8 +479,8 @@ impl AppRuntime {
                     };
                 }
                 let owner = self.onebot_chat.lock().unwrap().owner;
-                let self_target = remember
-                    || matches!(&to, Target::Private{user_id} if Some(*user_id)==owner);
+                let self_target =
+                    remember || matches!(&to, Target::Private{user_id} if Some(*user_id)==owner);
                 if mode == "literal" {
                     if let Some(body) = anchored_literal(text, start) {
                         // Explicit addressee changes take precedence over a
@@ -601,12 +611,26 @@ fn audience_matches(text: &str, body: &str, owner: bool, group: bool) -> bool {
         Some(n) if n > 0 => &text[..n],
         _ => text,
     };
-    let outer = lead.split(['“', '「', '『', '"', '\n', '：', ':']).next().unwrap_or_default();
+    let outer = lead
+        .split(['“', '「', '『', '"', '\n', '：', ':'])
+        .next()
+        .unwrap_or_default();
     let request = outer.split_whitespace().collect::<String>();
     let mentions_owner = ["给我发", "发给我", "给咱发", "发给咱"]
-        .iter().any(|v| request.contains(v));
-    let mentions_other = ["跟他说", "跟她说", "给他发", "给她发", "发给他", "发给她", "告诉他", "告诉她"]
-        .iter().any(|v| request.contains(v));
+        .iter()
+        .any(|v| request.contains(v));
+    let mentions_other = [
+        "跟他说",
+        "跟她说",
+        "给他发",
+        "给她发",
+        "发给他",
+        "发给她",
+        "告诉他",
+        "告诉她",
+    ]
+    .iter()
+    .any(|v| request.contains(v));
     (!mentions_owner || owner) && (!mentions_other || (!owner && !group))
 }
 
@@ -704,22 +728,44 @@ mod tests {
 
     #[test]
     fn courtesy_cannot_change_a_bound_recipient_but_quoted_mentions_are_data() {
-        for input in ["请给我发：晚安", "麻烦你给我发“晚安”", "那就给咱发『晚安』"] {
+        for input in ["请给我发：晚安", "麻烦你给我发“晚安”", "那就给咱发『晚安』"]
+        {
             assert!(!audience_matches(input, "晚安", false, true));
             assert!(!audience_matches(input, "晚安", false, false));
             assert!(audience_matches(input, "晚安", true, false));
         }
         assert!(!audience_matches("那就跟她说：晚安", "晚安", true, false));
-        assert!(!audience_matches("给我发，内容是：晚安", "晚安", false, true));
+        assert!(!audience_matches(
+            "给我发，内容是：晚安",
+            "晚安",
+            false,
+            true
+        ));
         assert!(!audience_matches("给她发一句问候", "", false, true));
         assert!(audience_matches("请跟他说：晚安", "晚安", false, false));
-        assert!(audience_matches("帮我发“给我发这个”", "给我发这个", false, true));
-        assert!(audience_matches("内容是跟他说一声", "跟他说一声", true, false));
+        assert!(audience_matches(
+            "帮我发“给我发这个”",
+            "给我发这个",
+            false,
+            true
+        ));
+        assert!(audience_matches(
+            "内容是跟他说一声",
+            "跟他说一声",
+            true,
+            false
+        ));
         assert_eq!(one_number("我的QQ是 23456789", true, true), None);
         assert_eq!(one_number("我的QQ是 23456789", false, true), Some(23456789));
-        assert_eq!(one_number("我刚才说错了，换成 23456789", true, true), Some(23456789));
+        assert_eq!(
+            one_number("我刚才说错了，换成 23456789", true, true),
+            Some(23456789)
+        );
         assert_eq!(one_number("群号 23456789", true, true), Some(23456789));
-        assert_eq!(anchored_literal("照抄：『  第一行\n  第二行  』", "第一行").as_deref(), Some("  第一行\n  第二行  "));
+        assert_eq!(
+            anchored_literal("照抄：『  第一行\n  第二行  』", "第一行").as_deref(),
+            Some("  第一行\n  第二行  ")
+        );
         assert!(anchored_literal("照抄：“   ”", " ").is_none());
     }
 

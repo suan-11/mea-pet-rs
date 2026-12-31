@@ -31,11 +31,11 @@ use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWi
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, SendMessageW, SetWindowPos, ShowWindow, UpdateLayeredWindow,
     GWL_EXSTYLE, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, STYLESTRUCT, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_ERASEBKGND,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_NCDESTROY, WM_NCHITTEST, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_STYLECHANGING,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_EX_WINDOWEDGE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
+    WM_ERASEBKGND, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_STYLECHANGING, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE,
 };
 use winit::window::Window;
 
@@ -148,7 +148,12 @@ impl Win32LayeredBackend {
         });
         let raw_ref_data = Arc::into_raw(Arc::clone(&state));
         let ok = unsafe {
-            SetWindowSubclass(hwnd, Some(pet_subclass_proc), SUBCLASS_ID, raw_ref_data as usize)
+            SetWindowSubclass(
+                hwnd,
+                Some(pet_subclass_proc),
+                SUBCLASS_ID,
+                raw_ref_data as usize,
+            )
         };
         if ok == 0 {
             // Reclaim the cloned Arc since the subclass was not installed.
@@ -220,9 +225,7 @@ impl Win32LayeredBackend {
                 );
                 if dib.is_null() || bits_ptr.is_null() {
                     DeleteDC(mem_dc);
-                    return Err(WindowError::Platform(
-                        "CreateDIBSection failed".to_string(),
-                    ));
+                    return Err(WindowError::Platform("CreateDIBSection failed".to_string()));
                 }
                 let prev_obj = SelectObject(mem_dc, dib as HGDIOBJ);
                 self.cached_dib = Some(CachedLayeredDib {
@@ -300,7 +303,9 @@ impl PetRenderer for Win32LayeredBackend {
 
         let screen_dc = unsafe { GetDC(ptr::null_mut()) };
         if screen_dc.is_null() {
-            return Err(WindowError::Platform("GetDC(NULL) returned null".to_string()));
+            return Err(WindowError::Platform(
+                "GetDC(NULL) returned null".to_string(),
+            ));
         }
 
         let present_result = (|| -> Result<(), WindowError> {
@@ -531,7 +536,10 @@ unsafe extern "system" fn pet_subclass_proc(
     }
 
     // Prevent winit or Windows from stripping WS_EX_LAYERED / WS_EX_TOPMOST on style updates.
-    if msg == WM_STYLECHANGING && wparam == (GWL_EXSTYLE as usize) && lparam != 0 && dw_ref_data != 0
+    if msg == WM_STYLECHANGING
+        && wparam == (GWL_EXSTYLE as usize)
+        && lparam != 0
+        && dw_ref_data != 0
     {
         let state = &*(dw_ref_data as *const Win32SubclassState);
         let style_struct = &mut *(lparam as *mut STYLESTRUCT);
@@ -694,12 +702,18 @@ fn set_window_ex_style(hwnd: HWND, style: isize) {
 
 #[cfg(target_pointer_width = "32")]
 fn get_window_ex_style(hwnd: HWND) -> isize {
-    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongW(hwnd, GWL_EXSTYLE) as isize }
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongW(hwnd, GWL_EXSTYLE) as isize
+    }
 }
 
 #[cfg(target_pointer_width = "32")]
 fn set_window_ex_style(hwnd: HWND, style: isize) {
     unsafe {
-        windows_sys::Win32::UI::WindowsAndMessaging::SetWindowLongW(hwnd, GWL_EXSTYLE, style as i32);
+        windows_sys::Win32::UI::WindowsAndMessaging::SetWindowLongW(
+            hwnd,
+            GWL_EXSTYLE,
+            style as i32,
+        );
     }
 }

@@ -218,20 +218,30 @@ impl Fixture {
 }
 #[tokio::test]
 async fn a_stale_optional_classifier_does_not_block_unrelated_settings() {
-    let dir=std::env::temp_dir().join(format!("mea-inactive-{}",meapet_config::generate_hex_id(12)));
+    let dir = std::env::temp_dir().join(format!(
+        "mea-inactive-{}",
+        meapet_config::generate_hex_id(12)
+    ));
     std::fs::create_dir(&dir).unwrap();
-    let f=Fixture(dir,None);
-    let mut old=meapet_config::ConfigV2::default();
-    old.tts.enabled=false;
-    old.model_router.classifier="removed-legacy-classifier".into();
+    let f = Fixture(dir, None);
+    let mut old = meapet_config::ConfigV2::default();
+    old.tts.enabled = false;
+    old.model_router.classifier = "removed-legacy-classifier".into();
     old.save(&f.0.join("config.json")).unwrap();
-    let rt=f.open().await;
-    let mut edit=rt.config_snapshot().redacted_for_panel();
+    let rt = f.open().await;
+    let mut edit = rt.config_snapshot().redacted_for_panel();
     assert!(edit.model_router.validate().is_err());
-    edit.llm.direct.timeout_seconds=600;
-    let (ok,_,_)=invoke(&rt,true,PanelCommand::SaveConfig{config_json:serde_json::to_string(&edit).unwrap()}).await;
+    edit.llm.direct.timeout_seconds = 600;
+    let (ok, _, _) = invoke(
+        &rt,
+        true,
+        PanelCommand::SaveConfig {
+            config_json: serde_json::to_string(&edit).unwrap(),
+        },
+    )
+    .await;
     assert!(ok);
-    assert_eq!(rt.config_snapshot().llm.direct.timeout_seconds,600);
+    assert_eq!(rt.config_snapshot().llm.direct.timeout_seconds, 600);
     let mut invalid = rt.config_snapshot();
     invalid.model_router.classifier = "different-bad-id".into();
     assert!(rt.reload_config(invalid).await.is_err());
@@ -248,23 +258,29 @@ async fn stale_model_pool_with_sealed_key_and_virtual_provider_does_not_block_un
     let f = Fixture(dir, None);
     let mut old = meapet_config::ConfigV2::default();
     old.tts.enabled = false;
-    old.model_router.providers.push(serde_json::from_value(json!({
-        "id": "prov-cloud",
-        "name": "Cloud",
-        "protocol": "openai_chat",
-        "api_base": "https://api.example.com/v1",
-        "sealed_key": "sk-test-secret-value"
-    })).unwrap());
+    old.model_router.providers.push(
+        serde_json::from_value(json!({
+            "id": "prov-cloud",
+            "name": "Cloud",
+            "protocol": "openai_chat",
+            "api_base": "https://api.example.com/v1",
+            "sealed_key": "sk-test-secret-value"
+        }))
+        .unwrap(),
+    );
     // Legacy model with empty provider_id (panel expands virtual imported-1) + invalid URL
-    old.model_router.models.push(serde_json::from_value(json!({
-        "id": "legacy-broken",
-        "model": "old-model",
-        "api_base": "http://not-https.example.com/v1",
-        "protocol": "openai_chat",
-        "billing": "pay_as_you_go",
-        "authorized": false,
-        "uses": ["chat"]
-    })).unwrap());
+    old.model_router.models.push(
+        serde_json::from_value(json!({
+            "id": "legacy-broken",
+            "model": "old-model",
+            "api_base": "http://not-https.example.com/v1",
+            "protocol": "openai_chat",
+            "billing": "pay_as_you_go",
+            "authorized": false,
+            "uses": ["chat"]
+        }))
+        .unwrap(),
+    );
     old.model_router.capability_order.insert(
         meapet_config::router::Capability::Chat,
         vec!["dangling-removed-model".into()],
@@ -307,7 +323,12 @@ async fn stale_model_pool_with_sealed_key_and_virtual_provider_does_not_block_un
 
 #[tokio::test]
 async fn reload_preserves_active_turn_on_unrelated_or_failed_save_and_cancels_on_llm_change() {
-    use axum::{body::Body, response::IntoResponse, routing::{get, post}, Json, Router};
+    use axum::{
+        body::Body,
+        response::IntoResponse,
+        routing::{get, post},
+        Json, Router,
+    };
     use meapet_core::RuntimeEvent;
     use tokio::sync::{mpsc, oneshot};
 
@@ -393,7 +414,9 @@ async fn reload_preserves_active_turn_on_unrelated_or_failed_save_and_cancels_on
     timeout(Duration::from_secs(4), async {
         loop {
             match bus.recv().await.unwrap() {
-                RuntimeEvent::BubbleFinalize { turn_id, segment, .. } if turn_id == turn1 => {
+                RuntimeEvent::BubbleFinalize {
+                    turn_id, segment, ..
+                } if turn_id == turn1 => {
                     finished1.push_str(&segment.display_text);
                 }
                 RuntimeEvent::TurnCancelled { turn_id } if turn_id == turn1 => {
@@ -447,7 +470,9 @@ async fn reload_preserves_active_turn_on_unrelated_or_failed_save_and_cancels_on
     timeout(Duration::from_secs(4), async {
         loop {
             match bus.recv().await.unwrap() {
-                RuntimeEvent::BubbleFinalize { turn_id, segment, .. } if turn_id == turn3 => {
+                RuntimeEvent::BubbleFinalize {
+                    turn_id, segment, ..
+                } if turn_id == turn3 => {
                     finished3.push_str(&segment.display_text);
                 }
                 RuntimeEvent::TurnCancelled { turn_id } if turn_id == turn3 => {

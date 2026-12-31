@@ -9,11 +9,11 @@ pub mod hit_mask;
 pub mod image_surface;
 pub mod interaction;
 pub mod live2d_host;
-#[cfg(any(feature = "live2d", test))]
-mod viewport;
 pub mod metrics;
 pub mod platform;
 pub mod renderer;
+#[cfg(any(feature = "live2d", test))]
+mod viewport;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -305,12 +305,21 @@ enum RenderSource {
 }
 
 enum PetControlAction {
-    SummonPanel { reason: String },
+    SummonPanel {
+        reason: String,
+    },
     ToggleVisibility,
-    TriggerMotion { group: String, index: Option<i32> },
-    SetExpression { name: String },
+    TriggerMotion {
+        group: String,
+        index: Option<i32>,
+    },
+    SetExpression {
+        name: String,
+    },
     ToggleStandbyClickThrough,
-    SetStandbyClickThrough { enabled: bool },
+    SetStandbyClickThrough {
+        enabled: bool,
+    },
     SetAppearance {
         model: Option<PathBuf>,
         sprite: Option<PathBuf>,
@@ -328,8 +337,13 @@ enum PetControlAction {
         live2d_offset_y: Option<f32>,
         fps: Option<u32>,
     },
-    SetPosition { x: i32, y: i32 },
-    RecordChat { text: String },
+    SetPosition {
+        x: i32,
+        y: i32,
+    },
+    RecordChat {
+        text: String,
+    },
     Shutdown,
 }
 
@@ -341,7 +355,9 @@ pub struct PetControlHandle {
 
 impl PetControlHandle {
     pub fn toggle_visibility(&self) {
-        let _ = self.proxy.send_event(PetUserEvent::Control(PetControlAction::ToggleVisibility));
+        let _ = self
+            .proxy
+            .send_event(PetUserEvent::Control(PetControlAction::ToggleVisibility));
     }
 
     pub fn summon_panel(&self, reason: impl Into<String>) {
@@ -370,9 +386,9 @@ impl PetControlHandle {
     }
 
     pub fn toggle_standby_click_through(&self) {
-        let _ = self
-            .proxy
-            .send_event(PetUserEvent::Control(PetControlAction::ToggleStandbyClickThrough));
+        let _ = self.proxy.send_event(PetUserEvent::Control(
+            PetControlAction::ToggleStandbyClickThrough,
+        ));
     }
 
     pub fn set_standby_click_through(&self, enabled: bool) {
@@ -382,9 +398,13 @@ impl PetControlHandle {
     }
 
     pub fn set_appearance(&self, model: Option<PathBuf>, sprite: Option<PathBuf>) {
-        let _ = self.proxy.send_event(PetUserEvent::Control(
-            PetControlAction::SetAppearance { model, sprite, on_ready: None },
-        ));
+        let _ = self
+            .proxy
+            .send_event(PetUserEvent::Control(PetControlAction::SetAppearance {
+                model,
+                sprite,
+                on_ready: None,
+            }));
     }
 
     /// A picker change must present the requested source before the host
@@ -395,22 +415,36 @@ impl PetControlHandle {
         sprite: Option<PathBuf>,
         on_ready: impl FnOnce(bool) + Send + 'static,
     ) -> bool {
-        self.proxy.send_event(PetUserEvent::Control(
-            PetControlAction::SetAppearance { model, sprite, on_ready: Some(Box::new(on_ready)) },
-        )).is_ok()
+        self.proxy
+            .send_event(PetUserEvent::Control(PetControlAction::SetAppearance {
+                model,
+                sprite,
+                on_ready: Some(Box::new(on_ready)),
+            }))
+            .is_ok()
     }
 
     pub fn switch_renderer(&self, model: Option<PathBuf>) {
-        let _ = self.proxy.send_event(PetUserEvent::Control(
-            PetControlAction::SwitchRenderer { model, on_ready: None },
-        ));
+        let _ = self
+            .proxy
+            .send_event(PetUserEvent::Control(PetControlAction::SwitchRenderer {
+                model,
+                on_ready: None,
+            }));
     }
 
     /// The callback sees whether the requested source was actually loaded.
-    pub fn switch_renderer_then(&self, model: Option<PathBuf>, on_ready: impl FnOnce(bool) + Send + 'static) {
-        let _ = self.proxy.send_event(PetUserEvent::Control(
-            PetControlAction::SwitchRenderer { model, on_ready: Some(Box::new(on_ready)) },
-        ));
+    pub fn switch_renderer_then(
+        &self,
+        model: Option<PathBuf>,
+        on_ready: impl FnOnce(bool) + Send + 'static,
+    ) {
+        let _ = self
+            .proxy
+            .send_event(PetUserEvent::Control(PetControlAction::SwitchRenderer {
+                model,
+                on_ready: Some(Box::new(on_ready)),
+            }));
     }
 
     pub fn apply_display_tuning(
@@ -433,7 +467,11 @@ impl PetControlHandle {
         ));
     }
 
-    pub fn apply_config_display(&self, display: &meapet_config::DisplayConfig, live: &meapet_config::Live2dConfig) {
+    pub fn apply_config_display(
+        &self,
+        display: &meapet_config::DisplayConfig,
+        live: &meapet_config::Live2dConfig,
+    ) {
         let _ = self.proxy.send_event(PetUserEvent::Control(
             PetControlAction::ApplyDisplayTuning {
                 viewport: Some(live.viewport.clone()),
@@ -462,7 +500,10 @@ impl PetControlHandle {
     pub fn set_position(&self, x: i32, y: i32) {
         let _ = self
             .proxy
-            .send_event(PetUserEvent::Control(PetControlAction::SetPosition { x, y }));
+            .send_event(PetUserEvent::Control(PetControlAction::SetPosition {
+                x,
+                y,
+            }));
     }
 
     pub fn record_chat(&self, text: impl Into<String>) {
@@ -544,7 +585,11 @@ fn load_render_source(
         config.live2d_model_path
     {
         let need_straight_rgba = cfg!(target_os = "linux");
-        let live2d_scale = canvas_scale(config.scale, initial_size_factor, config.live2d_viewport_scale);
+        let live2d_scale = canvas_scale(
+            config.scale,
+            initial_size_factor,
+            config.live2d_viewport_scale,
+        );
         match Live2dSession::new(
             model_path,
             live2d_scale,
@@ -561,16 +606,25 @@ fn load_render_source(
                 // Render initial frame synchronously so window dimensions, alpha stats, and
                 // hit-test mask are populated before the window becomes visible.
                 session.set_viewport_tuning(1.0, config.live2d_offset[0], config.live2d_offset[1]);
-                if let Err(err) = session.configure_surface(session.full_size(), &config.viewport)
+                if let Err(err) = session
+                    .configure_surface(session.full_size(), &config.viewport)
                     .and_then(|_| {
                         for _ in 0..4 {
                             session.render_frame(1.0 / 60.0, None)?;
-                            if session.frame().premul_bgra.chunks_exact(4).any(|p| p[3] > config.alpha_threshold) {
+                            if session
+                                .frame()
+                                .premul_bgra
+                                .chunks_exact(4)
+                                .any(|p| p[3] > config.alpha_threshold)
+                            {
                                 return Ok(());
                             }
                         }
-                        Err(WindowError::Platform("Live2D returned no visible pixels".into()))
-                    }) {
+                        Err(WindowError::Platform(
+                            "Live2D returned no visible pixels".into(),
+                        ))
+                    })
+                {
                     let msg = format!("initial Live2D frame failed: {err}");
                     eprintln!("[pet-window] live2d_load_failed: {msg}");
                     if config.has_static_sprite() {
@@ -600,8 +654,8 @@ fn load_render_source(
 
     #[cfg(not(feature = "live2d"))]
     if config.live2d_model_path.is_some() {
-        let msg = "Live2D support is disabled in this build (rebuild with --features live2d)"
-            .to_string();
+        let msg =
+            "Live2D support is disabled in this build (rebuild with --features live2d)".to_string();
         eprintln!("[pet-window] live2d_load_failed: {msg}");
         if config.has_static_sprite() {
             fallback_reason = Some(msg);
@@ -614,18 +668,10 @@ fn load_render_source(
         #[cfg(feature = "live2d")]
         if let Some(session) = live2d_attempt {
             let (w, h) = session.dimensions();
-            let hit_mask = AlphaHitMask::from_rgba(
-                &session.frame().premul_bgra,
-                w,
-                h,
-                config.alpha_threshold,
-            );
-            let alpha_stats = alpha_stats_from_4bpp(
-                &session.frame().premul_bgra,
-                w,
-                h,
-                config.alpha_threshold,
-            );
+            let hit_mask =
+                AlphaHitMask::from_rgba(&session.frame().premul_bgra, w, h, config.alpha_threshold);
+            let alpha_stats =
+                alpha_stats_from_4bpp(&session.frame().premul_bgra, w, h, config.alpha_threshold);
             let fps = config.fps.clamp(1, 120);
             let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
             let now = Instant::now();
@@ -713,7 +759,9 @@ pub fn run_pet_window_with_hooks(
         // XShape cannot attach to an already-created Wayland window.
         if let Err(err) = meapet_layer_shell::LayerShell::init() {
             if !std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty()) {
-                return Err(WindowError::Platform(format!("{err}; no X11 DISPLAY for fallback")));
+                return Err(WindowError::Platform(format!(
+                    "{err}; no X11 DISPLAY for fallback"
+                )));
             }
             eprintln!("[pet-window] Wayland layer-shell unavailable ({err}); using X11 XShape");
             winit::platform::x11::EventLoopBuilderExtX11::with_x11(&mut builder);
@@ -806,7 +854,6 @@ pub fn run_pet_window_with_hooks(
     ];
     let initial_fps = config.fps.clamp(1, 120);
 
-
     let mut app = PetWindowApp {
         proxy: event_loop.create_proxy(),
         blink: None,
@@ -826,7 +873,9 @@ pub fn run_pet_window_with_hooks(
         window: None,
         backend: None,
         ipc_server,
-        on_render_source_ready: hooks.as_ref().and_then(|h| h.on_render_source_ready.clone()),
+        on_render_source_ready: hooks
+            .as_ref()
+            .and_then(|h| h.on_render_source_ready.clone()),
         on_geometry_changed,
         on_pet_event,
         on_chat_requested: hooks.as_ref().and_then(|h| h.on_chat_requested.clone()),
@@ -875,21 +924,42 @@ pub fn run_pet_window_with_hooks(
 const DEFAULT_EMBEDDED_FALLBACK_WIDTH_PX: u32 = 128;
 
 fn pet_work_areas() -> Vec<meapet_config::ScreenRect> {
-    platform::monitor_work_areas().into_iter()
-        .map(|(x, y, width, height)| meapet_config::ScreenRect { x, y, width, height })
+    platform::monitor_work_areas()
+        .into_iter()
+        .map(|(x, y, width, height)| meapet_config::ScreenRect {
+            x,
+            y,
+            width,
+            height,
+        })
         .collect()
 }
 
 #[cfg(feature = "live2d")]
 fn live_work_area((x, y): (i32, i32), (width, height): (u32, u32)) -> Option<(u32, u32)> {
     meapet_config::phase3::work_area_for_window(
-        meapet_config::ScreenRect { x, y, width, height }, &pet_work_areas(),
-    ).map(|area| (area.width, area.height))
+        meapet_config::ScreenRect {
+            x,
+            y,
+            width,
+            height,
+        },
+        &pet_work_areas(),
+    )
+    .map(|area| (area.width, area.height))
 }
 
 fn fit_pet(x: i32, y: i32, width: u32, height: u32) -> (i32, i32) {
     use meapet_config::{fit_resized_window, ScreenRect};
-    fit_resized_window(ScreenRect { x, y, width, height }, &pet_work_areas())
+    fit_resized_window(
+        ScreenRect {
+            x,
+            y,
+            width,
+            height,
+        },
+        &pet_work_areas(),
+    )
 }
 
 #[derive(PartialEq, Eq)]
@@ -925,11 +995,18 @@ fn load_static_source(
         // Size new local illustrations by their aspect ratio, independent of
         // the placeholder. Use only a width so the decoder keeps the ratio.
         if config.width.is_none() && config.height.is_none() {
-            if let Some((w, h)) = config.sprite_path.as_ref().and_then(|p| image::image_dimensions(p).ok()) {
-                external.width = Some(((400.0 * w as f64 / h.max(1) as f64).round() as u32).clamp(48, 280));
+            if let Some((w, h)) = config
+                .sprite_path
+                .as_ref()
+                .and_then(|p| image::image_dimensions(p).ok())
+            {
+                external.width =
+                    Some(((400.0 * w as f64 / h.max(1) as f64).round() as u32).clamp(48, 280));
             }
         }
-        if let Ok(source) = load_static_source(&external, fallback_reason.clone(), initial_size_factor) {
+        if let Ok(source) =
+            load_static_source(&external, fallback_reason.clone(), initial_size_factor)
+        {
             return Ok(source);
         }
         let mut gray = config.clone();
@@ -1055,7 +1132,11 @@ impl PanelProcess {
     }
 
     fn busy(&mut self) -> bool {
-        if self.starting.as_ref().is_some_and(|start| !start.is_finished()) {
+        if self
+            .starting
+            .as_ref()
+            .is_some_and(|start| !start.is_finished())
+        {
             return true;
         }
         self.finish_start();
@@ -1216,7 +1297,12 @@ impl PetWindowApp {
         }
     }
 
-    fn switch_renderer(&mut self, model: Option<PathBuf>, sprite: Option<PathBuf>, kind: SwitchKind) -> Result<(), WindowError> {
+    fn switch_renderer(
+        &mut self,
+        model: Option<PathBuf>,
+        sprite: Option<PathBuf>,
+        kind: SwitchKind,
+    ) -> Result<(), WindowError> {
         // Cubism's GL state belongs to a single current context. Release the
         // previous Live2D session on its owning thread before loading another.
         #[cfg(feature = "live2d")]
@@ -1240,13 +1326,24 @@ impl PetWindowApp {
         // Keep the current static fallback and hit mask intact until ready.
         #[allow(unused_mut)]
         let mut loaded = load_render_source(&next, self.size_factor)?;
-        if kind == SwitchKind::Picked &&
-            matches!(loaded.source, RenderSource::Static { fallback_reason: Some(_), .. }) {
+        if kind == SwitchKind::Picked
+            && matches!(
+                loaded.source,
+                RenderSource::Static {
+                    fallback_reason: Some(_),
+                    ..
+                }
+            )
+        {
             return Err(WindowError::Platform("选择的形象无法显示".into()));
         }
         #[cfg(feature = "live2d")]
         if kind == SwitchKind::FrameFailure {
-            if let RenderSource::Static { ref mut fallback_reason, .. } = loaded.source {
+            if let RenderSource::Static {
+                ref mut fallback_reason,
+                ..
+            } = loaded.source
+            {
                 *fallback_reason = Some("Live2D 渲染中断".into());
             }
         }
@@ -1255,9 +1352,17 @@ impl PetWindowApp {
         let y = self.window_origin.y + self.window_size.1 as i32 - h as i32;
         let (x, y) = fit_pet(x, y, w, h);
         let (frame, mode, embedded, fallback) = match &loaded.source {
-            RenderSource::Static { frame, sprite_source, fallback_reason } => (
+            RenderSource::Static {
                 frame,
-                if fallback_reason.is_some() { "sprite_fallback" } else { "sprite" },
+                sprite_source,
+                fallback_reason,
+            } => (
+                frame,
+                if fallback_reason.is_some() {
+                    "sprite_fallback"
+                } else {
+                    "sprite"
+                },
                 matches!(sprite_source, StaticSpriteSource::Embedded { .. }),
                 fallback_reason.as_deref(),
             ),
@@ -1360,7 +1465,9 @@ impl PetWindowApp {
                 self.sprite_generation = self.sprite_generation.wrapping_add(1);
                 *frame = new_frame;
                 self.prepare_blink();
-                let RenderSource::Static { frame, .. } = &mut self.source else { unreachable!() };
+                let RenderSource::Static { frame, .. } = &mut self.source else {
+                    unreachable!()
+                };
                 frame.release_buffers();
                 if let Some(ref cb) = self.on_geometry_changed {
                     cb(
@@ -1385,51 +1492,90 @@ impl PetWindowApp {
             self.fps = new_fps.clamp(1, 120);
         }
         #[cfg(feature = "live2d")]
-        if let RenderSource::Live2d { session, frame_interval, next_frame_at, .. } = &mut self.source {
+        if let RenderSource::Live2d {
+            session,
+            frame_interval,
+            next_frame_at,
+            ..
+        } = &mut self.source
+        {
             let (cw, ch) = session.sizing_extent();
-            let work = live_work_area((self.window_origin.x, self.window_origin.y), self.window_size);
-            let size = live2d_host::fit_surface(live2d_host::compute_aspect_preserving_size(
-                cw, ch, canvas_scale(self.config.scale, self.size_factor, self.live2d_scale),
-                self.config.width, self.config.height, live2d_host::DEFAULT_LIVE2D_LONG_EDGE,
-            ), work);
+            let work = live_work_area(
+                (self.window_origin.x, self.window_origin.y),
+                self.window_size,
+            );
+            let size = live2d_host::fit_surface(
+                live2d_host::compute_aspect_preserving_size(
+                    cw,
+                    ch,
+                    canvas_scale(self.config.scale, self.size_factor, self.live2d_scale),
+                    self.config.width,
+                    self.config.height,
+                    live2d_host::DEFAULT_LIVE2D_LONG_EDGE,
+                ),
+                work,
+            );
             session.set_viewport_tuning(1.0, self.live2d_offset[0], self.live2d_offset[1]);
             session.set_target_fps(self.fps);
             *frame_interval = Duration::from_secs_f64(1.0 / self.fps as f64);
-            if size != session.full_size() || viewport.as_ref().is_some_and(|v| v != &self.config.viewport) {
+            if size != session.full_size()
+                || viewport
+                    .as_ref()
+                    .is_some_and(|v| v != &self.config.viewport)
+            {
                 let view = viewport.as_ref().unwrap_or(&self.config.viewport);
                 // Use the requested anchor for both layouts. Moving the anchor
                 // alone sets the pivot for future resizes without moving the pet.
                 let old = session.layout().local_anchor(view.placement_anchor);
-                session.configure_surface(size, view).map_err(|e| e.to_string())?;
+                session
+                    .configure_surface(size, view)
+                    .map_err(|e| e.to_string())?;
                 session.render_frame(0.0, None).map_err(|e| e.to_string())?;
                 let new = session.layout().local_anchor(view.placement_anchor);
                 let x = self.window_origin.x + old.0 - new.0;
                 let y = self.window_origin.y + old.1 - new.1;
                 let (w, h) = session.dimensions();
                 let (x, y) = fit_pet(x, y, w, h);
-                let mask = AlphaHitMask::from_rgba(&session.frame().premul_bgra,w,h,self.config.alpha_threshold);
+                let mask = AlphaHitMask::from_rgba(
+                    &session.frame().premul_bgra,
+                    w,
+                    h,
+                    self.config.alpha_threshold,
+                );
                 if let Some(win) = self.window.as_ref() {
                     let _ = win.request_inner_size(PhysicalSize::new(w, h));
                 }
                 if let Some(backend) = self.backend.as_mut() {
-                    backend.update_hit_mask(mask.clone()).map_err(|e| e.to_string())?;
-                    backend.present(session.frame(), (x, y)).map_err(|e| e.to_string())?;
+                    backend
+                        .update_hit_mask(mask.clone())
+                        .map_err(|e| e.to_string())?;
+                    backend
+                        .present(session.frame(), (x, y))
+                        .map_err(|e| e.to_string())?;
                 }
                 self.window_origin = ScreenPoint { x, y };
                 self.window_size = (w, h);
                 self.hit_mask_rect_count = mask.to_rects().len();
                 self.hit_mask = mask;
                 *next_frame_at = Instant::now() + *frame_interval;
-                if let Some(cb) = &self.on_geometry_changed { cb(x, y, w, h); }
+                if let Some(cb) = &self.on_geometry_changed {
+                    cb(x, y, w, h);
+                }
             }
         }
-        if let Some(viewport) = viewport { self.config.viewport = viewport; }
+        if let Some(viewport) = viewport {
+            self.config.viewport = viewport;
+        }
         self.config.size_factor = self.size_factor;
         self.config.live2d_viewport_scale = self.live2d_scale;
         self.config.live2d_offset = self.live2d_offset;
         Ok(format!(
             "display updated: size_factor={:.2} live2d_scale={:.2} offset=({:.2},{:.2}) fps={}",
-            self.size_factor, self.live2d_scale, self.live2d_offset[0], self.live2d_offset[1], self.fps
+            self.size_factor,
+            self.live2d_scale,
+            self.live2d_offset[0],
+            self.live2d_offset[1],
+            self.fps
         ))
     }
 
@@ -1456,21 +1602,39 @@ impl PetWindowApp {
 
     fn prepare_blink(&mut self) {
         #[allow(irrefutable_let_patterns)]
-        let RenderSource::Static { sprite_source: StaticSpriteSource::Path(path), frame, .. } = &self.source else { return };
-        let Some(closed) = self.config.expression_image(path, "blink") else { return };
-        if path == &closed || path.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.ends_with("_012")) {
+        let RenderSource::Static {
+            sprite_source: StaticSpriteSource::Path(path),
+            frame,
+            ..
+        } = &self.source
+        else {
+            return;
+        };
+        let Some(closed) = self.config.expression_image(path, "blink") else {
+            return;
+        };
+        if path == &closed
+            || path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.ends_with("_012"))
+        {
             return;
         }
         let size = self.window_size;
-        if u64::from(size.0) * u64::from(size.1) > 2_000_000 { return }
+        if u64::from(size.0) * u64::from(size.1) > 2_000_000 {
+            return;
+        }
         let proxy = self.proxy.clone();
         let generation = self.sprite_generation;
         self.blink = Some(expressions::Blink::new(frame));
-        let _ = std::thread::Builder::new().name("mea-blink".into()).spawn(move || {
-            if let Ok(image) = PremultipliedFrame::load_from_path(&closed, 1.0, Some(size)) {
-                let _ = proxy.send_event(PetUserEvent::BlinkReady(generation, Box::new(image)));
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("mea-blink".into())
+            .spawn(move || {
+                if let Ok(image) = PremultipliedFrame::load_from_path(&closed, 1.0, Some(size)) {
+                    let _ = proxy.send_event(PetUserEvent::BlinkReady(generation, Box::new(image)));
+                }
+            });
     }
 
     fn apply_expression(&mut self, name: &str) -> Result<String, String> {
@@ -1487,14 +1651,25 @@ impl PetWindowApp {
                 if let StaticSpriteSource::Path(current) = sprite_source {
                     if let Some(next) = self.config.expression_image(current, name) {
                         if *current != next {
-                            let image = PremultipliedFrame::load_from_path(&next, 1.0, Some(self.window_size))
-                                .map_err(|e| e.to_string())?;
-                            let mask = AlphaHitMask::from_rgba(&image.straight_rgba, image.width,
-                                image.height, self.config.alpha_threshold);
+                            let image = PremultipliedFrame::load_from_path(
+                                &next,
+                                1.0,
+                                Some(self.window_size),
+                            )
+                            .map_err(|e| e.to_string())?;
+                            let mask = AlphaHitMask::from_rgba(
+                                &image.straight_rgba,
+                                image.width,
+                                image.height,
+                                self.config.alpha_threshold,
+                            );
                             if let Some(backend) = self.backend.as_mut() {
-                                backend.present(&image, (self.window_origin.x, self.window_origin.y))
-                                    .map_err(|e|e.to_string())?;
-                                backend.update_hit_mask(mask.clone()).map_err(|e|e.to_string())?;
+                                backend
+                                    .present(&image, (self.window_origin.x, self.window_origin.y))
+                                    .map_err(|e| e.to_string())?;
+                                backend
+                                    .update_hit_mask(mask.clone())
+                                    .map_err(|e| e.to_string())?;
                             }
                             self.hit_mask_rect_count = mask.to_rects().len();
                             self.hit_mask = mask;
@@ -1502,10 +1677,14 @@ impl PetWindowApp {
                             self.sprite_generation = self.sprite_generation.wrapping_add(1);
                             self.blink = None;
                             #[allow(irrefutable_let_patterns)]
-                            if let RenderSource::Static { frame, .. } = &mut self.source { *frame = image; }
+                            if let RenderSource::Static { frame, .. } = &mut self.source {
+                                *frame = image;
+                            }
                             self.prepare_blink();
                             #[allow(irrefutable_let_patterns)]
-                            if let RenderSource::Static { frame, .. } = &mut self.source { frame.release_buffers(); }
+                            if let RenderSource::Static { frame, .. } = &mut self.source {
+                                frame.release_buffers();
+                            }
                         }
                         self.last_expression = Some(name.to_string());
                         return Ok(format!("sprite expression applied: {name}"));
@@ -1518,12 +1697,18 @@ impl PetWindowApp {
     }
 
     fn set_visibility(&mut self, visible: bool) -> bool {
-        let Some(notify) = &self.on_visibility_changed else { return false };
+        let Some(notify) = &self.on_visibility_changed else {
+            return false;
+        };
         let already_visible = !self.hidden;
         if visible == already_visible {
             return true;
         }
-        if !self.backend.as_mut().is_some_and(|b| b.set_visibility(visible)) {
+        if !self
+            .backend
+            .as_mut()
+            .is_some_and(|b| b.set_visibility(visible))
+        {
             return false;
         }
         self.hidden = !visible;
@@ -1551,10 +1736,9 @@ impl PetWindowApp {
         }
 
         let current_exe = std::env::current_exe().ok();
-        let Some(panel_bin) = resolve_panel_binary(
-            self.config.panel_bin.as_deref(),
-            current_exe.as_deref(),
-        ) else {
+        let Some(panel_bin) =
+            resolve_panel_binary(self.config.panel_bin.as_deref(), current_exe.as_deref())
+        else {
             eprintln!(
                 "[pet-window] summon_panel failed: meapet-panel binary not found (pass --panel-bin <path>)"
             );
@@ -1588,9 +1772,12 @@ impl PetWindowApp {
                 if let RenderSource::Live2d { session, .. } = &self.source {
                     let (width, height) = session.full_size();
                     let image = session.preview();
-                    let (canvas_x, canvas_y) = session.layout().full_origin(self.window_origin.x, self.window_origin.y);
+                    let (canvas_x, canvas_y) = session
+                        .layout()
+                        .full_origin(self.window_origin.x, self.window_origin.y);
                     return PetToPanel::JsonResponse {
-                        id, ok: image.is_ok(),
+                        id,
+                        ok: image.is_ok(),
                         detail: image.as_ref().err().cloned().unwrap_or_default(),
                         payload: serde_json::json!({
                             "image": image.ok(), "width":width, "height":height,
@@ -1599,7 +1786,9 @@ impl PetWindowApp {
                     };
                 }
                 PetToPanel::JsonResponse {
-                    id, ok: false, detail: "请先启用 Live2D 并保存，再刷新预览。".into(),
+                    id,
+                    ok: false,
+                    detail: "请先启用 Live2D 并保存，再刷新预览。".into(),
                     payload: serde_json::json!({}),
                 }
             }
@@ -1620,7 +1809,11 @@ impl PetWindowApp {
                     self.chat_count
                 );
                 let mut ok = true;
-                let mut detail = format!("chat accepted (#{}): {} chars", self.chat_count, text.chars().count());
+                let mut detail = format!(
+                    "chat accepted (#{}): {} chars",
+                    self.chat_count,
+                    text.chars().count()
+                );
                 if let Some(group) = motion_group.filter(|g| !g.trim().is_empty()) {
                     match self.apply_motion(&group, motion_index) {
                         Ok(msg) => detail = format!("{detail}; {msg}"),
@@ -1692,7 +1885,9 @@ impl PetWindowApp {
                 }
                 match res {
                     Ok(()) => {
-                        eprintln!("[pet-window] ipc_standby_click_through id={id} enabled={enabled}");
+                        eprintln!(
+                            "[pet-window] ipc_standby_click_through id={id} enabled={enabled}"
+                        );
                         PetToPanel::CommandAck {
                             id,
                             ok: true,
@@ -1756,65 +1951,80 @@ impl PetWindowApp {
         }
     }
 
-    fn handle_button(&mut self, ptr_button: PointerButton, state: ElementState, event_loop: &ActiveEventLoop) {
-                let screen = self.current_screen_cursor();
-                let client = self.resolve_button_client_cursor(screen);
+    fn handle_button(
+        &mut self,
+        ptr_button: PointerButton,
+        state: ElementState,
+        event_loop: &ActiveEventLoop,
+    ) {
+        let screen = self.current_screen_cursor();
+        let client = self.resolve_button_client_cursor(screen);
 
-                match state {
-                    ElementState::Pressed => {
-                        let is_opaque = self.hit_mask.is_opaque(client.x, client.y);
-                        let zone = self.hit_mask.classify_zone(client.x, client.y);
-                        let events = self.interaction.on_window_button_down(
-                            ptr_button,
-                            client,
-                            screen,
-                            self.window_origin,
-                            self.window_size.1,
-                            is_opaque.then_some(zone),
-                        );
-                        if ptr_button == PointerButton::Left && is_opaque {
-                            if let Some(win) = self.window.as_ref() {
-                                set_pointer_capture(win, true);
-                            }
-                        }
-                        self.handle_pet_events(events, event_loop);
-                    }
-                    ElementState::Released => {
-                        if ptr_button == PointerButton::Left {
-                            if let Some(win) = self.window.as_ref() {
-                                set_pointer_capture(win, false);
-                            }
-                        }
-                        let events = self.interaction.on_button_up(
-                            ptr_button,
-                            client,
-                            screen,
-                            Instant::now(),
-                        );
-                        self.handle_pet_events(events, event_loop);
+        match state {
+            ElementState::Pressed => {
+                let is_opaque = self.hit_mask.is_opaque(client.x, client.y);
+                let zone = self.hit_mask.classify_zone(client.x, client.y);
+                let events = self.interaction.on_window_button_down(
+                    ptr_button,
+                    client,
+                    screen,
+                    self.window_origin,
+                    self.window_size.1,
+                    is_opaque.then_some(zone),
+                );
+                if ptr_button == PointerButton::Left && is_opaque {
+                    if let Some(win) = self.window.as_ref() {
+                        set_pointer_capture(win, true);
                     }
                 }
-
+                self.handle_pet_events(events, event_loop);
+            }
+            ElementState::Released => {
+                if ptr_button == PointerButton::Left {
+                    if let Some(win) = self.window.as_ref() {
+                        set_pointer_capture(win, false);
+                    }
+                }
+                let events =
+                    self.interaction
+                        .on_button_up(ptr_button, client, screen, Instant::now());
+                self.handle_pet_events(events, event_loop);
+            }
+        }
     }
 
     #[cfg(target_os = "linux")]
-    fn layer_pointer(&mut self, event: meapet_layer_shell::PointerEvent, event_loop: &ActiveEventLoop) {
+    fn layer_pointer(
+        &mut self,
+        event: meapet_layer_shell::PointerEvent,
+        event_loop: &ActiveEventLoop,
+    ) {
         use meapet_layer_shell::PointerEvent;
         match event {
-            PointerEvent::Motion {x,y} => {
-                self.last_client_cursor = ClientPoint{x,y};
+            PointerEvent::Motion { x, y } => {
+                self.last_client_cursor = ClientPoint { x, y };
                 self.has_cursor_moved = true;
-                let events = self.interaction.on_pointer_move(self.current_screen_cursor());
+                let events = self
+                    .interaction
+                    .on_pointer_move(self.current_screen_cursor());
                 self.handle_pet_events(events, event_loop);
             }
-            PointerEvent::Button{code,pressed} => {
+            PointerEvent::Button { code, pressed } => {
                 let button = match code {
                     0x110 => PointerButton::Left,
                     0x111 => PointerButton::Right,
                     0x112 => PointerButton::Middle,
                     _ => return,
                 };
-                self.handle_button(button, if pressed {ElementState::Pressed} else {ElementState::Released}, event_loop);
+                self.handle_button(
+                    button,
+                    if pressed {
+                        ElementState::Pressed
+                    } else {
+                        ElementState::Released
+                    },
+                    event_loop,
+                );
             }
             PointerEvent::Leave => {
                 self.has_cursor_moved = false;
@@ -1905,7 +2115,8 @@ impl PetWindowApp {
                 PetEvent::DragMove { new_window_origin } => {
                     self.window_origin = new_window_origin;
                     if let Some(backend) = self.backend.as_mut() {
-                        if let Err(err) = backend.set_position(new_window_origin.x, new_window_origin.y)
+                        if let Err(err) =
+                            backend.set_position(new_window_origin.x, new_window_origin.y)
                         {
                             eprintln!("[pet-window] set_position error: {err}");
                         }
@@ -1932,11 +2143,17 @@ impl PetWindowApp {
                     // once the target monitor and its actual work area are known.
                     #[cfg(feature = "live2d")]
                     if matches!(self.source, RenderSource::Live2d { .. }) {
-                        if let Err(err) = self.apply_display_tuning(None, None, None, None, None, None) {
+                        if let Err(err) =
+                            self.apply_display_tuning(None, None, None, None, None, None)
+                        {
                             eprintln!("[pet-window] monitor change: {err}");
                         }
-                        let (x, y) = fit_pet(self.window_origin.x, self.window_origin.y,
-                            self.window_size.0, self.window_size.1);
+                        let (x, y) = fit_pet(
+                            self.window_origin.x,
+                            self.window_origin.y,
+                            self.window_size.0,
+                            self.window_size.1,
+                        );
                         if (x, y) != (self.window_origin.x, self.window_origin.y) {
                             self.window_origin = ScreenPoint { x, y };
                             if let Some(backend) = self.backend.as_mut() {
@@ -1990,36 +2207,41 @@ impl PetWindowApp {
 
         // Global cursor mouse-follow (works even when cursor is outside the pet window).
         let gaze_target = if !self.interaction.is_dragging() {
-            global_cursor_position().or_else(|| self.has_cursor_moved.then_some(ScreenPoint{
-                x:self.window_origin.x+self.last_client_cursor.x, y:self.window_origin.y+self.last_client_cursor.y,
-            })).map(|cursor| {
-                let (w, h) = session.full_size();
-                let (left, top) = session.layout().full_origin(self.window_origin.x, self.window_origin.y);
-                GazeTracker::normalize_screen_cursor(
-                    cursor.x,
-                    cursor.y,
-                    left,
-                    top,
-                    w,
-                    h,
-                )
-            })
+            global_cursor_position()
+                .or_else(|| {
+                    self.has_cursor_moved.then_some(ScreenPoint {
+                        x: self.window_origin.x + self.last_client_cursor.x,
+                        y: self.window_origin.y + self.last_client_cursor.y,
+                    })
+                })
+                .map(|cursor| {
+                    let (w, h) = session.full_size();
+                    let (left, top) = session
+                        .layout()
+                        .full_origin(self.window_origin.x, self.window_origin.y);
+                    GazeTracker::normalize_screen_cursor(cursor.x, cursor.y, left, top, w, h)
+                })
         } else {
             None
         };
 
         if session.render_frame(dt, gaze_target).is_err() {
             eprintln!("[pet-window] live2d render interrupted, restoring static source");
-            return match self.switch_renderer(None, self.config.sprite_path.clone(), SwitchKind::FrameFailure) {
+            return match self.switch_renderer(
+                None,
+                self.config.sprite_path.clone(),
+                SwitchKind::FrameFailure,
+            ) {
                 Ok(()) => None,
                 Err(_) => Some(next),
             };
         }
 
         if let Some(backend) = self.backend.as_mut() {
-            if let Err(err) =
-                backend.present(session.frame(), (self.window_origin.x, self.window_origin.y))
-            {
+            if let Err(err) = backend.present(
+                session.frame(),
+                (self.window_origin.x, self.window_origin.y),
+            ) {
                 eprintln!("[pet-window] live2d present error: {err}");
             }
 
@@ -2046,7 +2268,11 @@ impl PetWindowApp {
         let now = Instant::now();
         let mut earliest_deadline: Option<Instant> = None;
 
-        if let Some(blink) = self.blink.as_mut().filter(|b| !self.hidden && b.closed.is_some()) {
+        if let Some(blink) = self
+            .blink
+            .as_mut()
+            .filter(|b| !self.hidden && b.closed.is_some())
+        {
             if let Some(frame) = blink.tick(now) {
                 if let Some(backend) = self.backend.as_mut() {
                     let _ = backend.present(frame, (self.window_origin.x, self.window_origin.y));
@@ -2116,7 +2342,9 @@ impl PetWindowApp {
             .as_ref()
             .and_then(|b| b.probe_live_hit_test(&self.hit_mask));
         let settle_ms = match (self.window_ready_at, self.settle_deadline) {
-            (Some(ready), Some(settle)) => settle.saturating_duration_since(ready).as_millis() as u64,
+            (Some(ready), Some(settle)) => {
+                settle.saturating_duration_since(ready).as_millis() as u64
+            }
             _ => 0,
         };
 
@@ -2186,7 +2414,9 @@ impl ApplicationHandler<PetUserEvent> for PetWindowApp {
         match event {
             PetUserEvent::BlinkReady(generation, frame) => {
                 if generation == self.sprite_generation {
-                    if let Some(blink) = self.blink.as_mut() { blink.closed = Some(*frame); }
+                    if let Some(blink) = self.blink.as_mut() {
+                        blink.closed = Some(*frame);
+                    }
                 }
             }
             #[cfg(target_os = "linux")]
@@ -2226,8 +2456,16 @@ impl ApplicationHandler<PetUserEvent> for PetWindowApp {
                         cb(enabled);
                     }
                 }
-                PetControlAction::SetAppearance { model, sprite, on_ready } => {
-                    let kind = if on_ready.is_some() { SwitchKind::Picked } else { SwitchKind::Plugin };
+                PetControlAction::SetAppearance {
+                    model,
+                    sprite,
+                    on_ready,
+                } => {
+                    let kind = if on_ready.is_some() {
+                        SwitchKind::Picked
+                    } else {
+                        SwitchKind::Plugin
+                    };
                     let result = self.switch_renderer(model, sprite, kind);
                     if let Some(cb) = on_ready {
                         cb(result.is_ok());
@@ -2237,12 +2475,17 @@ impl ApplicationHandler<PetUserEvent> for PetWindowApp {
                 }
                 PetControlAction::SwitchRenderer { model, on_ready } => {
                     let requested_live = model.is_some();
-                    let result = self.switch_renderer(model, self.config.sprite_path.clone(), SwitchKind::Plugin);
+                    let result = self.switch_renderer(
+                        model,
+                        self.config.sprite_path.clone(),
+                        SwitchKind::Plugin,
+                    );
                     if let Err(ref err) = result {
                         eprintln!("[pet-window] renderer switch failed: {err}");
                     }
                     if let Some(cb) = on_ready {
-                        cb(result.is_ok() && self.config.live2d_model_path.is_some() == requested_live);
+                        cb(result.is_ok()
+                            && self.config.live2d_model_path.is_some() == requested_live);
                     }
                 }
                 PetControlAction::ApplyDisplayTuning {
@@ -2346,14 +2589,20 @@ impl ApplicationHandler<PetUserEvent> for PetWindowApp {
 
         #[cfg(target_os = "linux")]
         if backend.backend_kind() == RenderBackendKind::LinuxWaylandLayer {
-            let (tx,rx) = mpsc::channel();
+            let (tx, rx) = mpsc::channel();
             let proxy = self.proxy.clone();
             if let Err(err) = backend.listen(tx).and_then(|_| {
-                std::thread::Builder::new().name("meapet-layer-input".into()).spawn(move || {
-                    for ev in rx {
-                        if proxy.send_event(PetUserEvent::LayerPointer(ev)).is_err() {break}
-                    }
-                }).map(|_|()).map_err(|e|WindowError::Platform(e.to_string()))
+                std::thread::Builder::new()
+                    .name("meapet-layer-input".into())
+                    .spawn(move || {
+                        for ev in rx {
+                            if proxy.send_event(PetUserEvent::LayerPointer(ev)).is_err() {
+                                break;
+                            }
+                        }
+                    })
+                    .map(|_| ())
+                    .map_err(|e| WindowError::Platform(e.to_string()))
             }) {
                 self.fatal_error = Some(err);
                 event_loop.exit();
@@ -2599,7 +2848,9 @@ mod tests {
         let (release, pending) = std::sync::mpsc::channel::<()>();
         let mut panel = PanelProcess {
             starting: Some(std::thread::spawn(move || {
-                pending.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                pending
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
                 None
             })),
             running: None,
@@ -2614,18 +2865,13 @@ mod tests {
     #[test]
     fn resolve_panel_binary_prefers_explicit_override() {
         let explicit = PathBuf::from(r"C:\custom\meapet-panel.exe");
-        assert_eq!(
-            resolve_panel_binary(Some(&explicit), None),
-            Some(explicit)
-        );
+        assert_eq!(resolve_panel_binary(Some(&explicit), None), Some(explicit));
     }
 
     #[test]
     fn resolve_panel_binary_discovers_sibling_executable() {
-        let dir = std::env::temp_dir().join(format!(
-            "meapet_panel_sibling_test_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("meapet_panel_sibling_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let current = dir.join("meapet-pet-window.exe");
         let sibling_name = if cfg!(target_os = "windows") {
@@ -2684,7 +2930,8 @@ mod placeholder_tests {
     #[test]
     fn single_file_picker_never_opens_an_unselected_expression_or_blink_image() {
         let dir = std::env::temp_dir().join(format!(
-            "single-image-{}", meapet_config::generate_hex_id(8)
+            "single-image-{}",
+            meapet_config::generate_hex_id(8)
         ));
         std::fs::create_dir(&dir).unwrap();
         let selected = dir.join("measurement_001.png");
@@ -2693,7 +2940,10 @@ mod placeholder_tests {
         let mut config = PetWindowConfig::placeholder();
         config.sprite_path = Some(selected.clone());
         for name in ["blink", "talking", "011"] {
-            assert_eq!(expressions::expression_path(&selected, name), Some(neighbor.clone()));
+            assert_eq!(
+                expressions::expression_path(&selected, name),
+                Some(neighbor.clone())
+            );
             assert_eq!(config.expression_image(&selected, name), None);
         }
         std::fs::remove_file(neighbor).unwrap();
@@ -2703,7 +2953,8 @@ mod placeholder_tests {
     #[test]
     fn user_webp_preserves_alpha_size_and_rejects_an_invisible_replacement() {
         let path = std::env::temp_dir().join(format!(
-            "mea-合成立绘-{}.webp", meapet_config::generate_hex_id(8)
+            "mea-合成立绘-{}.webp",
+            meapet_config::generate_hex_id(8)
         ));
         let mut image = image::RgbaImage::new(80, 120);
         for y in 20..100 {
@@ -2715,14 +2966,28 @@ mod placeholder_tests {
         let mut cfg = PetWindowConfig::placeholder();
         cfg.sprite_path = Some(path.clone());
         let picture = load_render_source(&cfg, 1.25).unwrap();
-        let (w,h) = picture.initial_size;
+        let (w, h) = picture.initial_size;
         assert!((3 * w).abs_diff(2 * h) <= 2);
-        assert!(picture.alpha_stats.fully_transparent > 0 && picture.alpha_stats.above_threshold > 0);
-        assert!(matches!(picture.source, RenderSource::Static { fallback_reason: None, .. }));
+        assert!(
+            picture.alpha_stats.fully_transparent > 0 && picture.alpha_stats.above_threshold > 0
+        );
+        assert!(matches!(
+            picture.source,
+            RenderSource::Static {
+                fallback_reason: None,
+                ..
+            }
+        ));
         image::RgbaImage::new(80, 120).save(&path).unwrap();
         let empty = load_render_source(&cfg, 1.0).unwrap();
-        assert_eq!(empty.initial_size, (128,128));
-        assert!(matches!(empty.source, RenderSource::Static { fallback_reason: Some(_), .. }));
+        assert_eq!(empty.initial_size, (128, 128));
+        assert!(matches!(
+            empty.source,
+            RenderSource::Static {
+                fallback_reason: Some(_),
+                ..
+            }
+        ));
         std::fs::remove_file(path).unwrap();
     }
 
@@ -2730,26 +2995,62 @@ mod placeholder_tests {
     fn switching_from_a_small_photo_respects_monitor_origins_and_work_area() {
         use meapet_config::{fit_resized_window, ScreenRect};
         let work = [
-            ScreenRect { x: -1200, y: 0, width: 1200, height: 900 },
-            ScreenRect { x: 0, y: 0, width: 1440, height: 860 },
+            ScreenRect {
+                x: -1200,
+                y: 0,
+                width: 1200,
+                height: 900,
+            },
+            ScreenRect {
+                x: 0,
+                y: 0,
+                width: 1440,
+                height: 860,
+            },
         ];
-        assert_eq!(fit_resized_window(ScreenRect { x: -133, y: -491, width: 750, height: 750 }, &work), (0, 0));
-        assert_eq!(fit_resized_window(ScreenRect { x: -1220, y: 501, width: 240, height: 400 }, &work), (-1200, 500));
+        assert_eq!(
+            fit_resized_window(
+                ScreenRect {
+                    x: -133,
+                    y: -491,
+                    width: 750,
+                    height: 750
+                },
+                &work
+            ),
+            (0, 0)
+        );
+        assert_eq!(
+            fit_resized_window(
+                ScreenRect {
+                    x: -1220,
+                    y: 501,
+                    width: 240,
+                    height: 400
+                },
+                &work
+            ),
+            (-1200, 500)
+        );
     }
 
     #[test]
     fn uncustomized_window_and_bad_asset_are_plain_gray_squares() {
         let mut cfg = PetWindowConfig::placeholder();
-        cfg.width=Some(128);
-        for broken in [false,true] {
-            if broken {cfg.sprite_path=Some(PathBuf::from("not-installed-resource.png"));}
-            let source=load_render_source(&cfg,1.0).unwrap();
-            assert_eq!(source.initial_size,(128,128));
+        cfg.width = Some(128);
+        for broken in [false, true] {
+            if broken {
+                cfg.sprite_path = Some(PathBuf::from("not-installed-resource.png"));
+            }
+            let source = load_render_source(&cfg, 1.0).unwrap();
+            assert_eq!(source.initial_size, (128, 128));
             match source.source {
-                RenderSource::Static{frame,..}=>assert!(frame.straight_rgba.chunks_exact(4)
-                    .all(|px|px==[128,128,128,255])),
-                #[cfg(feature="live2d")]
-                _=>panic!("placeholder must use the static renderer"),
+                RenderSource::Static { frame, .. } => assert!(frame
+                    .straight_rgba
+                    .chunks_exact(4)
+                    .all(|px| px == [128, 128, 128, 255])),
+                #[cfg(feature = "live2d")]
+                _ => panic!("placeholder must use the static renderer"),
             }
         }
     }

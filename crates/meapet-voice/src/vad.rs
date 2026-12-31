@@ -23,25 +23,19 @@ pub const VOICE_VAD_SAMPLE_RATE: u32 = 16_000;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum VadDoctorStatus {
-    Ready {
-        backend: String,
-        model_path: String,
-    },
-    MissingLibrary {
-        searched_paths: Vec<String>,
-    },
-    MissingModel {
-        path: String,
-    },
-    LoadFailed {
-        reason: String,
-    },
+    Ready { backend: String, model_path: String },
+    MissingLibrary { searched_paths: Vec<String> },
+    MissingModel { path: String },
+    LoadFailed { reason: String },
 }
 
 /// Validates VAD numeric parameters eagerly before initializing any detector.
 pub fn validate_vad_params(cfg: &VoiceVadConfig) -> Result<(), String> {
     if !(0.01..=0.99).contains(&cfg.threshold) || !cfg.threshold.is_finite() {
-        return Err(format!("VAD threshold '{}' 超出合理范围 (0.01..=0.99)", cfg.threshold));
+        return Err(format!(
+            "VAD threshold '{}' 超出合理范围 (0.01..=0.99)",
+            cfg.threshold
+        ));
     }
     if !(0.05..=10.0).contains(&cfg.min_silence_duration) || !cfg.min_silence_duration.is_finite() {
         return Err("VAD min_silence_duration 超出合理范围".to_string());
@@ -56,10 +50,7 @@ pub fn validate_vad_params(cfg: &VoiceVadConfig) -> Result<(), String> {
 }
 
 /// Honest probe for Silero VAD readiness (`--doctor --doctor-format json`).
-pub fn probe_vad_status(
-    sherpa_lib: Option<&Path>,
-    vad_cfg: &VoiceVadConfig,
-) -> VadDoctorStatus {
+pub fn probe_vad_status(sherpa_lib: Option<&Path>, vad_cfg: &VoiceVadConfig) -> VadDoctorStatus {
     if let Err(reason) = validate_vad_params(vad_cfg) {
         return VadDoctorStatus::LoadFailed { reason };
     }
@@ -75,7 +66,10 @@ pub fn probe_vad_status(
     }
     match probe_sherpa_library(sherpa_lib) {
         Ok((lib, lib_path)) => {
-            if lib.symbol("SherpaOnnxCreateVoiceActivityDetector").is_none() {
+            if lib
+                .symbol("SherpaOnnxCreateVoiceActivityDetector")
+                .is_none()
+            {
                 return VadDoctorStatus::LoadFailed {
                     reason: format!(
                         "library '{}' missing SherpaOnnxCreateVoiceActivityDetector",
@@ -139,7 +133,10 @@ impl EnergyVadBackend {
     }
 
     fn finalize_if_long_enough(&mut self) {
-        if self.in_speech && self.speech_windows >= self.min_speech_windows && !self.current.is_empty() {
+        if self.in_speech
+            && self.speech_windows >= self.min_speech_windows
+            && !self.current.is_empty()
+        {
             let seg = std::mem::take(&mut self.current);
             self.ready.push(seg);
         } else {
@@ -246,12 +243,16 @@ struct SherpaOnnxSpeechSegment {
     n: c_int,
 }
 
-type CreateVadFn =
-    unsafe extern "C" fn(*const SherpaOnnxVadModelConfig, c_float) -> *const SherpaOnnxVoiceActivityDetector;
+type CreateVadFn = unsafe extern "C" fn(
+    *const SherpaOnnxVadModelConfig,
+    c_float,
+) -> *const SherpaOnnxVoiceActivityDetector;
 type DestroyVadFn = unsafe extern "C" fn(*const SherpaOnnxVoiceActivityDetector);
-type AcceptWaveformFn = unsafe extern "C" fn(*const SherpaOnnxVoiceActivityDetector, *const c_float, c_int);
+type AcceptWaveformFn =
+    unsafe extern "C" fn(*const SherpaOnnxVoiceActivityDetector, *const c_float, c_int);
 type EmptyFn = unsafe extern "C" fn(*const SherpaOnnxVoiceActivityDetector) -> c_int;
-type FrontFn = unsafe extern "C" fn(*const SherpaOnnxVoiceActivityDetector) -> *const SherpaOnnxSpeechSegment;
+type FrontFn =
+    unsafe extern "C" fn(*const SherpaOnnxVoiceActivityDetector) -> *const SherpaOnnxSpeechSegment;
 type DestroySegFn = unsafe extern "C" fn(*const SherpaOnnxSpeechSegment);
 type PopFn = unsafe extern "C" fn(*const SherpaOnnxVoiceActivityDetector);
 type FlushFn = unsafe extern "C" fn(*const SherpaOnnxVoiceActivityDetector);
@@ -286,7 +287,10 @@ impl SherpaSileroVadBackend {
         }
         let (lib, lib_path) = probe_sherpa_library(sherpa_lib).map_err(|(searched, reason)| {
             reason.unwrap_or_else(|| {
-                format!("未找到 sherpa-onnx 动态库 (searched: {})", searched.join(", "))
+                format!(
+                    "未找到 sherpa-onnx 动态库 (searched: {})",
+                    searched.join(", ")
+                )
             })
         })?;
 
@@ -301,7 +305,10 @@ impl SherpaSileroVadBackend {
 
         let create = sym!("SherpaOnnxCreateVoiceActivityDetector", CreateVadFn);
         let destroy = sym!("SherpaOnnxDestroyVoiceActivityDetector", DestroyVadFn);
-        let accept = sym!("SherpaOnnxVoiceActivityDetectorAcceptWaveform", AcceptWaveformFn);
+        let accept = sym!(
+            "SherpaOnnxVoiceActivityDetectorAcceptWaveform",
+            AcceptWaveformFn
+        );
         let empty = sym!("SherpaOnnxVoiceActivityDetectorEmpty", EmptyFn);
         let front = sym!("SherpaOnnxVoiceActivityDetectorFront", FrontFn);
         let destroy_seg = sym!("SherpaOnnxDestroySpeechSegment", DestroySegFn);

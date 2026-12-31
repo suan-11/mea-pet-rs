@@ -350,7 +350,10 @@ pub fn migrate_schema(conn: &Connection, now: f64) -> Result<(), String> {
             ("consolidated", "INTEGER NOT NULL DEFAULT 0"),
         ];
         for (col, ty) in chat_v7_cols {
-            let _ = conn.execute(&format!("ALTER TABLE chat_history ADD COLUMN {col} {ty}"), []);
+            let _ = conn.execute(
+                &format!("ALTER TABLE chat_history ADD COLUMN {col} {ty}"),
+                [],
+            );
         }
 
         // Preserve already-summarized legacy chat rows as consolidated so they won't be re-extracted.

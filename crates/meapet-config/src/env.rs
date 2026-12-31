@@ -74,7 +74,10 @@ mod tests {
 
     #[test]
     fn env_placeholder_parsing_and_resolution() {
-        assert_eq!(parse_env_var_name("$MEAPET_API_KEY"), Some("MEAPET_API_KEY"));
+        assert_eq!(
+            parse_env_var_name("$MEAPET_API_KEY"),
+            Some("MEAPET_API_KEY")
+        );
         assert_eq!(
             parse_env_var_name("${AGENT_LINK_TOKEN}"),
             Some("AGENT_LINK_TOKEN")
@@ -99,7 +102,10 @@ mod tests {
     #[test]
     fn redact_preserves_env_placeholder_and_masks_plaintext() {
         assert_eq!(redact_secret_for_display(""), "");
-        assert_eq!(redact_secret_for_display("$MEAPET_API_KEY"), "$MEAPET_API_KEY");
+        assert_eq!(
+            redact_secret_for_display("$MEAPET_API_KEY"),
+            "$MEAPET_API_KEY"
+        );
         assert_eq!(redact_secret_for_display("${TOKEN}"), "${TOKEN}");
         assert_eq!(redact_secret_for_display("sk-live-secret"), "***");
     }

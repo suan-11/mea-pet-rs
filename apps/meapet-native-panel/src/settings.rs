@@ -142,7 +142,8 @@ fn merge(original: &Value, fresh: &Value, edits: &Edits) -> Result<Value, String
     }
     // Only an explicit address edit opts into a wider bind. Merely opening
     // or saving an old profile must not turn a blocked listener into a server.
-    if edits.contains_key(REVERSE_HOST) && yes(&next, "/onebot/enabled")
+    if edits.contains_key(REVERSE_HOST)
+        && yes(&next, "/onebot/enabled")
         && yes(&next, "/onebot/reverse_ws/enabled")
     {
         let remote = reverse_scope(text(&next, REVERSE_HOST))
@@ -194,7 +195,7 @@ impl Screen {
                 f.render(ui, &raw);
                 if f.0 == MODEL_WAIT {
                     ui.muted("每次等模型回复的时间。慢模型可以填 300 或 600，QQ 等待发送结果的时间不变。");
-                    ui.button("reply_wait_default","恢复默认 60 秒");
+                    ui.button("reply_wait_default", "恢复默认 60 秒");
                 } else if f.0 == "/llm/direct/max_tokens" {
                     ui.muted("最高 1,000,000。实际能回复多长取决于服务和剩余上下文。");
                 } else if f.0 == REVERSE_HOST {
@@ -276,7 +277,7 @@ impl Screen {
                     ui.muted("暂未启用通信通道，OneBot 保持空闲。");
                 } else {
                     ui.muted(&format!("已选择 {active} 个通道。连接情况可到诊断查看。"));
-                    if !yes(cfg,"/onebot/allow/private") && !yes(cfg,"/onebot/allow/groups") {
+                    if !yes(cfg, "/onebot/allow/private") && !yes(cfg, "/onebot/allow/groups") {
                         ui.muted("私聊和群聊均已关闭。可以保持连接，桌宠不会收发聊天消息。");
                     }
                 }
@@ -298,23 +299,31 @@ impl Screen {
                                 .pointer("/onebot/reverse_ws/port")
                                 .and_then(Value::as_u64)
                                 .unwrap_or(14321);
-                            if p == 0 { "14321".into() } else { p.to_string() }
+                            if p == 0 {
+                                "14321".into()
+                            } else {
+                                p.to_string()
+                            }
                         });
                     let path = self
                         .edits
                         .get(REVERSE_PATH)
                         .map(String::as_str)
                         .unwrap_or_else(|| text(&self.config, REVERSE_PATH));
-                    let path = if path.is_empty() { "/onebot/v11/ws" } else { path };
+                    let path = if path.is_empty() {
+                        "/onebot/v11/ws"
+                    } else {
+                        path
+                    };
                     ui.pair("本机反向连接地址", &format!("ws://{host}:{port}{path}"));
                     ui.pair("已生成反向连接令牌", &self.generated_onebot_token);
                     ui.button("copy_onebot_token", "复制连接令牌");
                 }
                 if self.test_busy {
                     ui.progress("正在准备测试消息或等候发送结果…");
-                    ui.button("stop_private_reply","停止代写");
+                    ui.button("stop_private_reply", "停止代写");
                 } else if yes(cfg, "/onebot/enabled") && yes(cfg, "/onebot/reverse_ws/enabled") {
-                    if cfg.pointer("/onebot/allow/private")==Some(&Value::Bool(false)) {
+                    if cfg.pointer("/onebot/allow/private") == Some(&Value::Bool(false)) {
                         ui.muted("要测试私聊，可打开上方的私聊开关。");
                     } else if self.edits.keys().any(|p| p.starts_with("/onebot/")) {
                         ui.muted("消息接入有未保存的修改，保存后可测试私聊。");
@@ -405,9 +414,15 @@ impl Screen {
                 self.refresh_base(&result["saved_settings"]);
                 cx.clear_form();
                 let status = match result["reverse_status"].as_str() {
-                    Some("onebot_listening") => "已保存，反向连接正在监听。机器人连上后可测试私聊。",
-                    Some("onebot_busy") => "已保存，但监听端口被占用。请检查是否有其他服务正在使用同一端口。",
-                    Some("onebot_interface") => "已保存，但监听地址不属于当前可用网卡。请改填本机 IP 或 0.0.0.0。",
+                    Some("onebot_listening") => {
+                        "已保存，反向连接正在监听。机器人连上后可测试私聊。"
+                    }
+                    Some("onebot_busy") => {
+                        "已保存，但监听端口被占用。请检查是否有其他服务正在使用同一端口。"
+                    }
+                    Some("onebot_interface") => {
+                        "已保存，但监听地址不属于当前可用网卡。请改填本机 IP 或 0.0.0.0。"
+                    }
                     _ => "已保存，但消息服务未能启动。请检查网卡、端口和系统权限。",
                 };
                 if result["reverse_status"] != "onebot_listening" {
@@ -488,10 +503,16 @@ impl Screen {
                 }
             }
         }
-        let refresh_scope = f.0 == REVERSE_HOST && reverse_scope(&input) != reverse_scope(
-            self.edits.get(REVERSE_HOST).map(String::as_str).unwrap_or_else(|| text(&self.config, REVERSE_HOST))
-        );
-        let explicit_remote = f.0 == REVERSE_HOST && reverse_scope(&input) == Some(true)
+        let refresh_scope = f.0 == REVERSE_HOST
+            && reverse_scope(&input)
+                != reverse_scope(
+                    self.edits
+                        .get(REVERSE_HOST)
+                        .map(String::as_str)
+                        .unwrap_or_else(|| text(&self.config, REVERSE_HOST)),
+                );
+        let explicit_remote = f.0 == REVERSE_HOST
+            && reverse_scope(&input) == Some(true)
             && !yes(&self.config, REVERSE_SCOPE);
         if input == f.current(&self.config) && !explicit_remote {
             self.edits.remove(f.0);
@@ -513,7 +534,8 @@ impl Screen {
             self.expanded[i] = true;
         }
         self.edits.insert("/onebot/enabled", "true".into());
-        self.edits.insert("/onebot/reverse_ws/enabled", "true".into());
+        self.edits
+            .insert("/onebot/reverse_ws/enabled", "true".into());
         self.edits.insert("/onebot/allow/private", "true".into());
         let host = self
             .edits
@@ -618,10 +640,13 @@ impl Page for Screen {
             }
             Event::Action(key) if self.pending.is_none() => match key.as_str() {
                 "reply_wait_default" => {
-                    if let Some(field) = all_fields().find(|f|f.0 == MODEL_WAIT) {
-                        let key=field.key();
-                        cx.set(&key,&meapet_config::model_reply_default_seconds().to_string());
-                        self.edit(&key,cx);
+                    if let Some(field) = all_fields().find(|f| f.0 == MODEL_WAIT) {
+                        let key = field.key();
+                        cx.set(
+                            &key,
+                            &meapet_config::model_reply_default_seconds().to_string(),
+                        );
+                        self.edit(&key, cx);
                         cx.redraw();
                     }
                 }
@@ -635,13 +660,16 @@ impl Page for Screen {
                     cx.status("正在停止代写。若消息已经提交，仍会显示发送结果。");
                 }
                 "test_private" => {
-                    if self.test_busy || !yes(&self.config, "/onebot/enabled")
+                    if self.test_busy
+                        || !yes(&self.config, "/onebot/enabled")
                         || !yes(&self.config, "/onebot/reverse_ws/enabled")
                         || self.edits.keys().any(|p| p.starts_with("/onebot/"))
                     {
                         return;
                     }
-                    let Some(recipient) = meapet_protocol::messages::TestRecipient::parse(&cx.get("test_recipient")) else {
+                    let Some(recipient) =
+                        meapet_protocol::messages::TestRecipient::parse(&cx.get("test_recipient"))
+                    else {
                         self.test_result = "请输入一个有效的个人 QQ 号，只填数字。未发送。";
                         cx.status(self.test_result);
                         return;
@@ -649,7 +677,10 @@ impl Page for Screen {
                     self.test_busy = true;
                     self.test_result = "";
                     cx.reset("test_recipient");
-                    cx.request("private_result", PanelCommand::TestOnebotPrivate { recipient });
+                    cx.request(
+                        "private_result",
+                        PanelCommand::TestOnebotPrivate { recipient },
+                    );
                     cx.status("正在准备测试消息…");
                 }
                 "save" if self.edits.is_empty() => cx.status("设置没有变化。"),
@@ -703,7 +734,10 @@ impl Page for Screen {
                     return;
                 }
                 self.test_busy = false;
-                let status = outcome.as_ref().ok().and_then(|v| v["test_status"].as_str());
+                let status = outcome
+                    .as_ref()
+                    .ok()
+                    .and_then(|v| v["test_status"].as_str());
                 self.test_result = match status {
                     Some("accepted") => "机器人已确认发送测试私聊。是否收到请以 QQ 为准。",
                     Some("already") => "刚刚发起过测试，请几秒后再试。",
@@ -820,39 +854,51 @@ mod tests {
 
     #[test]
     fn model_reply_wait_visible_save_and_reset_do_not_touch_permissions() {
-        let mut cfg=meapet_config::ConfigV2::default();
-        cfg.llm.mode="direct".into();
-        assert_eq!(cfg.llm.direct.timeout_seconds,60);
-        cfg.llm.direct.timeout_seconds=300;
-        let cfg=serde_json::to_value(cfg).unwrap();
-        let mut page=Screen::default();
-        let mut cx=Ctx::default();
-        page.on(&Event::Open("models".into()),&mut cx);
-        page.on(&Event::Reply("config".into(),Ok(cfg.clone())),&mut cx);
-        let mut ui=Ui::default();
+        let mut cfg = meapet_config::ConfigV2::default();
+        cfg.llm.mode = "direct".into();
+        assert_eq!(cfg.llm.direct.timeout_seconds, 60);
+        cfg.llm.direct.timeout_seconds = 300;
+        let cfg = serde_json::to_value(cfg).unwrap();
+        let mut page = Screen::default();
+        let mut cx = Ctx::default();
+        page.on(&Event::Open("models".into()), &mut cx);
+        page.on(&Event::Reply("config".into(), Ok(cfg.clone())), &mut cx);
+        let mut ui = Ui::default();
         page.render(&mut ui);
-        let key="set_llm_direct_timeout_seconds";
-        assert!(ui.rows.iter().any(|n|matches!(n,Node::Field{key:k,..} if k==key)));
-        let field=all_fields().find(|f|f.0==MODEL_WAIT).unwrap();
-        assert_eq!(field.1,"模型回复最长等待时间（秒）");
-        assert_eq!(field.current(&cfg),"300");
-        for invalid in ["","0","-1","5.5","abc","86401"]{
+        let key = "set_llm_direct_timeout_seconds";
+        assert!(ui
+            .rows
+            .iter()
+            .any(|n| matches!(n,Node::Field{key:k,..} if k==key)));
+        let field = all_fields().find(|f| f.0 == MODEL_WAIT).unwrap();
+        assert_eq!(field.1, "模型回复最长等待时间（秒）");
+        assert_eq!(field.current(&cfg), "300");
+        for invalid in ["", "0", "-1", "5.5", "abc", "86401"] {
             assert!(field.parse(invalid).is_err());
         }
-        for valid in ["60","120","180","300","600","1800"]{
-            assert_eq!(field.parse(valid).unwrap(),json!(valid.parse::<u64>().unwrap()));
+        for valid in ["60", "120", "180", "300", "600", "1800"] {
+            assert_eq!(
+                field.parse(valid).unwrap(),
+                json!(valid.parse::<u64>().unwrap())
+            );
         }
-        page.on(&Event::Action("reply_wait_default".into()),&mut cx);
-        assert_eq!(cx.get(key),"60");
-        assert_eq!(merge(&cfg,&cfg,&page.edits).unwrap().pointer(MODEL_WAIT),Some(&json!(60)));
-        cx.set(key,"600");
-        page.on(&Event::Edited(key.into()),&mut cx);
-        page.on(&Event::Action("save".into()),&mut cx);
-        page.on(&Event::Reply("prepare".into(),Ok(cfg.clone())),&mut cx);
-        let Some(Effect::Request(_,PanelCommand::SaveConfig{config_json}))=cx.effects.last() else {panic!("missing save")};
-        let mut wanted=cfg;
-        *wanted.pointer_mut(MODEL_WAIT).unwrap()=json!(600);
-        assert_eq!(serde_json::from_str::<Value>(config_json).unwrap(),wanted);
+        page.on(&Event::Action("reply_wait_default".into()), &mut cx);
+        assert_eq!(cx.get(key), "60");
+        assert_eq!(
+            merge(&cfg, &cfg, &page.edits).unwrap().pointer(MODEL_WAIT),
+            Some(&json!(60))
+        );
+        cx.set(key, "600");
+        page.on(&Event::Edited(key.into()), &mut cx);
+        page.on(&Event::Action("save".into()), &mut cx);
+        page.on(&Event::Reply("prepare".into(), Ok(cfg.clone())), &mut cx);
+        let Some(Effect::Request(_, PanelCommand::SaveConfig { config_json })) = cx.effects.last()
+        else {
+            panic!("missing save")
+        };
+        let mut wanted = cfg;
+        *wanted.pointer_mut(MODEL_WAIT).unwrap() = json!(600);
+        assert_eq!(serde_json::from_str::<Value>(config_json).unwrap(), wanted);
     }
 
     #[test]
@@ -955,8 +1001,12 @@ mod tests {
         page.on(&Event::Action("save".into()), &mut cx);
         page.on(&Event::Reply("prepare".into(), Ok(config)), &mut cx);
         let Some(Effect::Request(_, PanelCommand::SaveConfig { config_json })) = cx.effects.last()
-        else { panic!("no settings request") };
-        let cfg = serde_json::from_str::<meapet_config::ConfigV2>(config_json).unwrap().onebot;
+        else {
+            panic!("no settings request")
+        };
+        let cfg = serde_json::from_str::<meapet_config::ConfigV2>(config_json)
+            .unwrap()
+            .onebot;
         assert!(cfg.enabled && cfg.reverse_ws.enabled && !cfg.forward_ws.enabled);
         assert_eq!(cfg.reply_mode, "hub");
         assert!(!cfg.hub.enabled && !cfg.allow.private && !cfg.allow.groups);
@@ -971,15 +1021,23 @@ mod tests {
         let mut page = Screen::default();
         let mut cx = Ctx::default();
         for (state, expected) in [
-            ("onebot_busy","占用"), ("onebot_interface","网卡"),
-            ("onebot_not_listening","未能启动"), ("onebot_listening","正在监听"),
+            ("onebot_busy", "占用"),
+            ("onebot_interface", "网卡"),
+            ("onebot_not_listening", "未能启动"),
+            ("onebot_listening", "正在监听"),
         ] {
             page.pending = Some("save");
             page.notice.clear();
             page.edits.insert(REVERSE_PATH, "/ws".into());
-            page.on(&Event::Reply("save".into(), Ok(json!({
-                "reverse_status": state, "saved_settings":profile()
-            }))), &mut cx);
+            page.on(
+                &Event::Reply(
+                    "save".into(),
+                    Ok(json!({
+                        "reverse_status": state, "saved_settings":profile()
+                    })),
+                ),
+                &mut cx,
+            );
             assert!(cx.message.contains(expected) && cx.message.contains("已保存"));
             assert!(page.edits.is_empty() && page.config.get("reverse_status").is_none());
             assert_eq!(page.notice.is_empty(), state == "onebot_listening");
@@ -992,14 +1050,27 @@ mod tests {
         cfg["onebot"]["enabled"] = json!(true);
         cfg["onebot"]["reverse_ws"]["enabled"] = json!(true);
         cfg["onebot"]["reverse_ws"]["access_token"] = json!("***");
-        let mut page = Screen { config: cfg.clone(), ..Default::default() };
+        let mut page = Screen {
+            config: cfg.clone(),
+            ..Default::default()
+        };
         let mut cx = Ctx::default();
-        for host in ["0.0.0.0", "192.0.2.12", "[2001:db8::12]", "127.0.0.2", "::1", "localhost"] {
+        for host in [
+            "0.0.0.0",
+            "192.0.2.12",
+            "[2001:db8::12]",
+            "127.0.0.2",
+            "::1",
+            "localhost",
+        ] {
             cx.set("set_onebot_reverse_ws_host", host);
             page.on(&Event::Edited("set_onebot_reverse_ws_host".into()), &mut cx);
             let out = merge(&cfg, &cfg, &page.edits).unwrap();
             assert_eq!(out.pointer(REVERSE_HOST).unwrap(), host);
-            assert_eq!(yes(&out, REVERSE_SCOPE), matches!(host, "0.0.0.0" | "192.0.2.12" | "[2001:db8::12]"));
+            assert_eq!(
+                yes(&out, REVERSE_SCOPE),
+                matches!(host, "0.0.0.0" | "192.0.2.12" | "[2001:db8::12]")
+            );
             assert_eq!(out["onebot"]["reverse_ws"]["access_token"], "***");
             assert_eq!(out["onebot"]["hub"], cfg["onebot"]["hub"]);
             assert_eq!(out["onebot"]["http_post"], cfg["onebot"]["http_post"]);
@@ -1014,7 +1085,10 @@ mod tests {
         page.on(&Event::Edited("set_onebot_reverse_ws_host".into()), &mut cx);
         assert!(yes(&merge(&cfg, &cfg, &page.edits).unwrap(), REVERSE_SCOPE));
         cfg["onebot"]["reverse_ws"]["enabled"] = json!(false);
-        assert!(!yes(&merge(&cfg, &cfg, &page.edits).unwrap(), REVERSE_SCOPE));
+        assert!(!yes(
+            &merge(&cfg, &cfg, &page.edits).unwrap(),
+            REVERSE_SCOPE
+        ));
     }
 
     #[test]
@@ -1030,10 +1104,23 @@ mod tests {
         let mut cx = Ctx::default();
         let mut ui = Ui::default();
         page.render(&mut ui);
-        assert!(ui.rows.iter().any(|r| matches!(r, Node::Field{key,..} if key=="test_recipient")));
-        assert!(ui.rows.iter().any(|r| matches!(r, Node::Label(_,s) if s.contains("聊天模型写"))));
+        assert!(ui
+            .rows
+            .iter()
+            .any(|r| matches!(r, Node::Field{key,..} if key=="test_recipient")));
+        assert!(ui
+            .rows
+            .iter()
+            .any(|r| matches!(r, Node::Label(_,s) if s.contains("聊天模型写"))));
         let send = Event::Action("test_private".into());
-        for bad in ["", "01", "10001,10002", "12345\n54321", "group:10001", "-10001"] {
+        for bad in [
+            "",
+            "01",
+            "10001,10002",
+            "12345\n54321",
+            "group:10001",
+            "-10001",
+        ] {
             cx.set("test_recipient", bad);
             page.on(&send, &mut cx);
             assert!(cx.effects.is_empty());
@@ -1045,13 +1132,25 @@ mod tests {
         page.on(&send, &mut cx);
         assert!(cx.get("test_recipient").is_empty() && page.test_busy);
         assert_eq!(cx.effects.len(), 1);
-        let Some(Effect::Request(_, cmd @ PanelCommand::TestOnebotPrivate { .. })) = cx.effects.first() else {
+        let Some(Effect::Request(_, cmd @ PanelCommand::TestOnebotPrivate { .. })) =
+            cx.effects.first()
+        else {
             panic!("missing fixed test action");
         };
         assert!(!format!("{cmd:?}").contains("1111122222"));
         assert!(!page.config.to_string().contains("1111122222"));
-        assert!(!serde_json::to_value(cmd).unwrap().as_object().unwrap().contains_key("message"));
-        page.on(&Event::Reply("private_result".into(), Ok(json!({"test_status":"accepted","text":"untrusted"}))), &mut cx);
+        assert!(!serde_json::to_value(cmd)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("message"));
+        page.on(
+            &Event::Reply(
+                "private_result".into(),
+                Ok(json!({"test_status":"accepted","text":"untrusted"})),
+            ),
+            &mut cx,
+        );
         assert!(!page.test_busy);
         assert!(page.test_result.contains("确认发送") && !page.test_result.contains("untrusted"));
         // Re-testing is no longer permanently latched in UI; cooldown is enforced by host.
@@ -1066,9 +1165,13 @@ mod tests {
         let mut page = Screen::default();
         let mut cx = Ctx::default();
         page.on(&Event::Open("messages_preset".into()), &mut cx);
-        assert!(matches!(cx.effects.pop(), Some(Effect::Request(tag, PanelCommand::GetConfig)) if tag == "config"));
+        assert!(
+            matches!(cx.effects.pop(), Some(Effect::Request(tag, PanelCommand::GetConfig)) if tag == "config")
+        );
         page.on(&Event::Reply("config".into(), Ok(config.clone())), &mut cx);
-        assert!(matches!(cx.effects.pop(), Some(Effect::Request(tag, PanelCommand::GetConfig)) if tag == "prepare"));
+        assert!(
+            matches!(cx.effects.pop(), Some(Effect::Request(tag, PanelCommand::GetConfig)) if tag == "prepare")
+        );
         page.on(&Event::Reply("prepare".into(), Ok(config)), &mut cx);
         let Some(Effect::Request(_, PanelCommand::SaveConfig { config_json })) = cx.effects.pop()
         else {
@@ -1086,10 +1189,15 @@ mod tests {
             .access_token
             .bytes()
             .all(|b| b.is_ascii_hexdigit()));
-        assert_eq!(page.generated_onebot_token, saved.onebot.reverse_ws.access_token);
+        assert_eq!(
+            page.generated_onebot_token,
+            saved.onebot.reverse_ws.access_token
+        );
         page.pending = None;
         page.on(&Event::Action("copy_onebot_token".into()), &mut cx);
-        assert!(matches!(cx.effects.pop(), Some(Effect::Copy(t)) if t == saved.onebot.reverse_ws.access_token));
+        assert!(
+            matches!(cx.effects.pop(), Some(Effect::Copy(t)) if t == saved.onebot.reverse_ws.access_token)
+        );
     }
 
     #[test]
@@ -1100,7 +1208,10 @@ mod tests {
             ..Default::default()
         };
         let mut cx = Ctx::default();
-        page.edits.insert("/onebot/reverse_ws/access_token", "synthetic-private".into());
+        page.edits.insert(
+            "/onebot/reverse_ws/access_token",
+            "synthetic-private".into(),
+        );
         page.edits.insert("/audio/tts_volume_percent", "42".into());
         let before = page.edits.clone();
         let errors = save_error::classify("OneBot 私聊与群聊开关同时关闭，桌宠不会处理任何 QQ 消息。。onebot.reverse_ws 监听非回环地址需显式开启 allow_insecure_remote。").unwrap();
@@ -1111,7 +1222,8 @@ mod tests {
         assert!(GROUPS[i].key == "messages" && page.expanded[i]);
         assert_eq!(page.edits, before);
         page.pending = Some("save");
-        let storage = save_error::classify("failed to write temp config 'synthetic-private': full").unwrap();
+        let storage =
+            save_error::classify("failed to write temp config 'synthetic-private': full").unwrap();
         page.on(&Event::Reply("save".into(), Err(storage)), &mut cx);
         assert!(page.notice.contains("磁盘空间") && !page.notice.contains("synthetic-private"));
         assert_eq!(page.edits, before);

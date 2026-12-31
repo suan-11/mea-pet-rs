@@ -197,7 +197,7 @@ impl TaskService {
             host,
             resolve,
             chat_registry,
-            generation_seconds:AtomicU64::new(60),
+            generation_seconds: AtomicU64::new(60),
             pending: Mutex::new(None),
             chat: Mutex::default(),
         });
@@ -208,8 +208,9 @@ impl TaskService {
 
     // Only the host profile sets this. Neither a tool nor a generated
     // workflow can lengthen its own execution window.
-    pub fn set_model_wait(&self, seconds:u64) {
-        self.generation_seconds.store(seconds.clamp(1,86400),Ordering::Relaxed);
+    pub fn set_model_wait(&self, seconds: u64) {
+        self.generation_seconds
+            .store(seconds.clamp(1, 86400), Ordering::Relaxed);
     }
 
     pub fn shutdown(&self) {
@@ -381,11 +382,18 @@ impl TaskService {
                     }
                     _ => return Err("执行方式与已审核内容不同".into()),
                 };
-                let mut job = if matches!(kind, "generate"|"cli_handoff") {
-                    let seconds=self.generation_seconds.load(Ordering::Relaxed);
-                    self.host.generate_with_budget(grant.contract,input,grant.allow_rhai,author,Duration::from_secs(seconds))?
-                }else{
-                    self.host.generate(grant.contract,input,grant.allow_rhai,author)?
+                let mut job = if matches!(kind, "generate" | "cli_handoff") {
+                    let seconds = self.generation_seconds.load(Ordering::Relaxed);
+                    self.host.generate_with_budget(
+                        grant.contract,
+                        input,
+                        grant.allow_rhai,
+                        author,
+                        Duration::from_secs(seconds),
+                    )?
+                } else {
+                    self.host
+                        .generate(grant.contract, input, grant.allow_rhai, author)?
                 };
                 if let Some(chat) = grant.chat {
                     job["turn_id"] = json!(chat.turn_id);

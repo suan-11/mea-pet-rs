@@ -152,19 +152,31 @@ fn builtins() -> Result<Vec<Package>> {
 /// Read-only discovery for a model request. Do not open a worker, create a
 /// catalogue, recover jobs or expose package source, labels or test inputs.
 pub fn conversation_contracts(data: &Path) -> Vec<Contract> {
-    let mut out=BUILTINS.iter().map(|(c,_)|*c).collect::<Vec<_>>();
-    let Ok(base)=crate::isolate::checked_root(data) else {return out};
-    let dir=base.join("skills");
-    let file=dir.join("catalog.db");
-    if !crate::isolate::ordinary(&dir,true) || !crate::isolate::ordinary(&file,false){return out;}
-    let flags=rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let Ok(db)=Connection::open_with_flags(file,flags) else {return out};
-    let _=db.busy_timeout(Duration::from_millis(30));
-    let Ok(mut st)=db.prepare("SELECT contract FROM skills WHERE active=1 ORDER BY id LIMIT 64") else {return out};
-    if let Ok(rows)=st.query_map([],|r|r.get::<_,String>(0)){
+    let mut out = BUILTINS.iter().map(|(c, _)| *c).collect::<Vec<_>>();
+    let Ok(base) = crate::isolate::checked_root(data) else {
+        return out;
+    };
+    let dir = base.join("skills");
+    let file = dir.join("catalog.db");
+    if !crate::isolate::ordinary(&dir, true) || !crate::isolate::ordinary(&file, false) {
+        return out;
+    }
+    let flags =
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let Ok(db) = Connection::open_with_flags(file, flags) else {
+        return out;
+    };
+    let _ = db.busy_timeout(Duration::from_millis(30));
+    let Ok(mut st) = db.prepare("SELECT contract FROM skills WHERE active=1 ORDER BY id LIMIT 64")
+    else {
+        return out;
+    };
+    if let Ok(rows) = st.query_map([], |r| r.get::<_, String>(0)) {
         for row in rows.flatten() {
-            if let Ok(c)=serde_json::from_str::<Contract>(&row) {
-                if c!=Contract::Preview && !out.contains(&c){out.push(c);}
+            if let Ok(c) = serde_json::from_str::<Contract>(&row) {
+                if c != Contract::Preview && !out.contains(&c) {
+                    out.push(c);
+                }
             }
         }
     }
@@ -470,11 +482,13 @@ impl Catalog {
     // Keep only the adapter revision and a job marker for crash recovery. A
     // consultation is never a successful skill use or a training sample.
     pub fn reserve_consult(&self, id: &str, sha: &str) -> Result<()> {
-        self.db.execute(
-            "INSERT INTO jobs(id,sig,sha,input_tag,started,state,policy,attempt)
+        self.db
+            .execute(
+                "INSERT INTO jobs(id,sig,sha,input_tag,started,state,policy,attempt)
              VALUES(?,'cli-text-v1',?,'',unixepoch(),'running',?,1)",
-            params![id, sha, VERSION],
-        ).map_err(db_error)?;
+                params![id, sha, VERSION],
+            )
+            .map_err(db_error)?;
         Ok(())
     }
 

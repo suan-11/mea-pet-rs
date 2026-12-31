@@ -1,9 +1,19 @@
-use meapet_protocol::{make_pong, IpcClient, IpcServer, PanelCommand, PetToPanel, messages::TestRecipient};
-use std::{sync::Arc, sync::atomic::{AtomicUsize, Ordering}, time::Duration};
+use meapet_protocol::{
+    make_pong, messages::TestRecipient, IpcClient, IpcServer, PanelCommand, PetToPanel,
+};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    sync::Arc,
+    time::Duration,
+};
 
 #[test]
 fn private_probe_non_panel_cannot_spend_the_action_by_registering() {
-    let endpoint = format!("isolated-probe-{}-{}", std::process::id(), meapet_protocol::unix_nanos_now());
+    let endpoint = format!(
+        "isolated-probe-{}-{}",
+        std::process::id(),
+        meapet_protocol::unix_nanos_now()
+    );
     let actions = Arc::new(AtomicUsize::new(0));
     let count = actions.clone();
     let _server = IpcServer::bind(&endpoint, move |req| {
@@ -11,13 +21,23 @@ fn private_probe_non_panel_cannot_spend_the_action_by_registering() {
             count.fetch_add(1, Ordering::Relaxed);
         }
         make_pong(&req)
-    }).unwrap();
+    })
+    .unwrap();
     let client = IpcClient::connect(&endpoint).unwrap();
     let wait = Duration::from_secs(3);
-    for register in [false,true] {
-        if register { client.send_command_and_wait_reply(PanelCommand::RegisterPanel, wait).unwrap(); }
-        let cmd = PanelCommand::TestOnebotPrivate { recipient: TestRecipient::parse("10001").unwrap() };
-        assert!(matches!(client.send_command_and_wait_reply(cmd,wait).unwrap(), PetToPanel::JsonResponse {ok:false,..}));
+    for register in [false, true] {
+        if register {
+            client
+                .send_command_and_wait_reply(PanelCommand::RegisterPanel, wait)
+                .unwrap();
+        }
+        let cmd = PanelCommand::TestOnebotPrivate {
+            recipient: TestRecipient::parse("10001").unwrap(),
+        };
+        assert!(matches!(
+            client.send_command_and_wait_reply(cmd, wait).unwrap(),
+            PetToPanel::JsonResponse { ok: false, .. }
+        ));
     }
-    assert_eq!(actions.load(Ordering::Relaxed),0);
+    assert_eq!(actions.load(Ordering::Relaxed), 0);
 }

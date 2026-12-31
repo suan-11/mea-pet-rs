@@ -146,7 +146,14 @@ impl InteractionStateMachine {
         is_opaque: bool,
         zone: InteractionZone,
     ) -> Vec<PetEvent> {
-        self.begin_press(button, client, screen, window_origin, is_opaque.then_some(zone), zone == InteractionZone::Upper)
+        self.begin_press(
+            button,
+            client,
+            screen,
+            window_origin,
+            is_opaque.then_some(zone),
+            zone == InteractionZone::Upper,
+        )
     }
 
     /// The original stroke gesture uses the visible window height. The click
@@ -200,7 +207,12 @@ impl InteractionStateMachine {
         const HEAD_STROKE_PX: u32 = 40;
         let (press_screen, window_origin, mut head_pat_pending, start) = match self.left {
             LeftGestureState::Idle => return Vec::new(),
-            LeftGestureState::Pressed { press_screen, window_origin, head, .. } => {
+            LeftGestureState::Pressed {
+                press_screen,
+                window_origin,
+                head,
+                ..
+            } => {
                 let dx = screen.x.abs_diff(press_screen.x) as f32;
                 let dy = screen.y.abs_diff(press_screen.y) as f32;
                 if dx.hypot(dy) < self.config.drag_threshold_px {
@@ -209,7 +221,10 @@ impl InteractionStateMachine {
                 (press_screen, window_origin, head, true)
             }
             LeftGestureState::Dragging {
-                press_screen, window_origin, last_origin, head_pat_pending,
+                press_screen,
+                window_origin,
+                last_origin,
+                head_pat_pending,
             } => {
                 if last_origin.x - window_origin.x == screen.x - press_screen.x
                     && last_origin.y - window_origin.y == screen.y - press_screen.y
@@ -221,7 +236,10 @@ impl InteractionStateMachine {
         };
         let mut events = Vec::with_capacity(if start { 3 } else { 1 });
         if start {
-            events.push(PetEvent::DragStart { window_origin, grab_screen: press_screen });
+            events.push(PetEvent::DragStart {
+                window_origin,
+                grab_screen: press_screen,
+            });
         }
         // The window moves under the cursor. Measure total horizontal travel
         // in screen coordinates, independent of frame rate and move coalescing.
@@ -239,7 +257,9 @@ impl InteractionStateMachine {
             last_origin: new_origin,
             head_pat_pending,
         };
-        events.push(PetEvent::DragMove { new_window_origin: new_origin });
+        events.push(PetEvent::DragMove {
+            new_window_origin: new_origin,
+        });
         events
     }
 
@@ -265,17 +285,16 @@ impl InteractionStateMachine {
                     LeftGestureState::Pressed {
                         press_client, zone, ..
                     } => {
-                        let is_double =
-                            if let Some((prev_time, prev_pt)) = self.last_left_click {
-                                let within_time =
-                                    now.saturating_duration_since(prev_time) <= self.config.double_click_window;
-                                let dx = (press_client.x - prev_pt.x) as f32;
-                                let dy = (press_client.y - prev_pt.y) as f32;
-                                let dist = (dx * dx + dy * dy).sqrt();
-                                within_time && dist <= self.config.double_click_radius_px
-                            } else {
-                                false
-                            };
+                        let is_double = if let Some((prev_time, prev_pt)) = self.last_left_click {
+                            let within_time = now.saturating_duration_since(prev_time)
+                                <= self.config.double_click_window;
+                            let dx = (press_client.x - prev_pt.x) as f32;
+                            let dy = (press_client.y - prev_pt.y) as f32;
+                            let dist = (dx * dx + dy * dy).sqrt();
+                            within_time && dist <= self.config.double_click_radius_px
+                        } else {
+                            false
+                        };
 
                         if is_double {
                             self.last_left_click = None;
@@ -436,8 +455,9 @@ mod tests {
                 PointerButton::Left,
                 ClientPoint { x: 8, y },
                 ScreenPoint { x: 100, y: 100 },
-                ScreenPoint { x: 92, y: 100-y },
-                200, zone,
+                ScreenPoint { x: 92, y: 100 - y },
+                200,
+                zone,
             );
             let events = sm.on_pointer_move(ScreenPoint { x: 141, y: 100 });
             assert_eq!(events.contains(&PetEvent::HeadPat), expect);
@@ -451,20 +471,33 @@ mod tests {
             let mut sm = InteractionStateMachine::new(InteractionConfig::default());
             for delta in [41, -60] {
                 sm.on_button_down(
-                    PointerButton::Left, ClientPoint { x: 10, y: 10 },
-                    ScreenPoint { x: 150, y: 150 }, ScreenPoint { x: 140, y: 140 }, true, zone,
+                    PointerButton::Left,
+                    ClientPoint { x: 10, y: 10 },
+                    ScreenPoint { x: 150, y: 150 },
+                    ScreenPoint { x: 140, y: 140 },
+                    true,
+                    zone,
                 );
                 if delta > 0 {
                     let events = sm.on_pointer_move(ScreenPoint { x: 190, y: 240 });
                     assert!(!events.contains(&PetEvent::HeadPat));
                 }
-                let events = sm.on_pointer_move(ScreenPoint { x: 150 + delta, y: 150 });
-                assert_eq!(events.contains(&PetEvent::HeadPat), zone == InteractionZone::Upper);
+                let events = sm.on_pointer_move(ScreenPoint {
+                    x: 150 + delta,
+                    y: 150,
+                });
+                assert_eq!(
+                    events.contains(&PetEvent::HeadPat),
+                    zone == InteractionZone::Upper
+                );
                 assert!(matches!(events.last(), Some(PetEvent::DragMove { .. })));
                 let next = sm.on_pointer_move(ScreenPoint { x: 250, y: 150 });
                 assert_eq!(next.len(), 1);
                 assert!(matches!(next[0], PetEvent::DragMove { .. }));
-                assert!(matches!(sm.on_capture_lost().as_slice(), [PetEvent::DragEnd { .. }]));
+                assert!(matches!(
+                    sm.on_capture_lost().as_slice(),
+                    [PetEvent::DragEnd { .. }]
+                ));
             }
         }
     }

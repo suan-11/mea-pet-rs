@@ -400,7 +400,9 @@ fn manual(m: &Value) -> bool {
     }
 }
 fn reported_window(v: &Value) -> Option<u32> {
-    u32::try_from(v.as_u64()?).ok().filter(|n| (1..=Model::MAX_CONTEXT).contains(n))
+    u32::try_from(v.as_u64()?)
+        .ok()
+        .filter(|n| (1..=Model::MAX_CONTEXT).contains(n))
 }
 fn auto_context(m: &Value, report: &Value) -> u32 {
     reported_window(&report["reported"])
@@ -426,7 +428,9 @@ fn edit_context(m: &mut Value, val: &str, report: &Value) {
         let n = if val.eq_ignore_ascii_case("1M") {
             Some(Model::DEFAULT_CONTEXT)
         } else {
-            val.parse::<u32>().ok().filter(|n| (1..=Model::MAX_CONTEXT).contains(n))
+            val.parse::<u32>()
+                .ok()
+                .filter(|n| (1..=Model::MAX_CONTEXT).contains(n))
         };
         m["context_mode"] = json!("manual");
         // Invalid partial input is an editor draft only. Never send it to the host.
@@ -454,7 +458,7 @@ pub(crate) fn apply_catalog(m: &mut Value, raw: &Value) {
         m["context_window"] = json!(auto_context(m, &Value::Null));
     }
 }
-fn options<'a>(rows: &'a [(String, String)]) -> Vec<(&'a str, &'a str)> {
+fn options(rows: &[(String, String)]) -> Vec<(&str, &str)> {
     rows.iter()
         .map(|(id, name)| (id.as_str(), name.as_str()))
         .collect()
@@ -474,7 +478,10 @@ fn preserve_legacy_limit(m: &mut Value) {
 }
 fn bind(m: &mut Value, p: &Value) {
     preserve_legacy_limit(m);
-    if m["provider_id"] != p["id"] || m["api_base"] != p["api_base"] || m["protocol"] != p["protocol"] {
+    if m["provider_id"] != p["id"]
+        || m["api_base"] != p["api_base"]
+        || m["protocol"] != p["protocol"]
+    {
         apply_catalog(m, &Value::Null);
     }
     m["provider_id"] = p["id"].clone();
@@ -668,7 +675,12 @@ impl Screen {
             preserve_legacy_limit(m);
             let prior = model(&self.base, &self.selected)
                 .filter(|old| old["model"] == val && old["provider_id"] == m["provider_id"]);
-            apply_catalog(m, prior.map(|old| &old["catalog_info"]).unwrap_or(&Value::Null));
+            apply_catalog(
+                m,
+                prior
+                    .map(|old| &old["catalog_info"])
+                    .unwrap_or(&Value::Null),
+            );
             if !manual(m) {
                 cx.reset("model.context");
             }
@@ -755,8 +767,10 @@ impl Screen {
                 return;
             }
             "model.save" => {
-                if let Some(bad) = list(&self.draft["models"]).iter()
-                    .find(|m| reported_window(&m["context_window"]).is_none()) {
+                if let Some(bad) = list(&self.draft["models"])
+                    .iter()
+                    .find(|m| reported_window(&m["context_window"]).is_none())
+                {
                     self.selected = s(&bad["id"]).into();
                     self.expanded = true;
                     self.redraw(cx);
@@ -865,7 +879,11 @@ impl Screen {
                     // Restore an existing connection's policy when revisiting it.
                     let previous = model(&self.base, &id).filter(|old| old["provider_id"] == val);
                     bind(&mut row, p);
-                    row["billing"] = json!(if is_local(&row) { "local" } else { "pay_as_you_go" });
+                    row["billing"] = json!(if is_local(&row) {
+                        "local"
+                    } else {
+                        "pay_as_you_go"
+                    });
                     if let Some(old) = previous {
                         for name in ["billing", "quota_path", "allow_load"] {
                             row[name] = old[name].clone();
@@ -934,7 +952,12 @@ impl Screen {
         let providers: Vec<_> = list(&self.draft["providers"])
             .iter()
             .filter(|p| s(&p["api_base"]).starts_with("ws") == agent || p["id"] == m["provider_id"])
-            .map(|p| (s(&p["id"]).to_owned(), crate::model_tree::caption(&self.draft, p)))
+            .map(|p| {
+                (
+                    s(&p["id"]).to_owned(),
+                    crate::model_tree::caption(&self.draft, p),
+                )
+            })
             .collect();
         ui.heading("模型信息");
         if !providers.is_empty() {
@@ -968,7 +991,8 @@ impl Screen {
             ui.warn(reason);
         }
         if m["authorized"] == true {
-            for &(key, label) in &[("chat", "文字"), ("vision", "视觉"), ("tools", "工具调用")] {
+            for &(key, label) in &[("chat", "文字"), ("vision", "视觉"), ("tools", "工具调用")]
+            {
                 let text = if key == "tools" {
                     label.to_owned()
                 } else {
@@ -1005,7 +1029,8 @@ impl Page for Screen {
         );
         if self.busy() {
             ui.progress("正在保存…");
-        } else if self.dirty() || self.cleared_context
+        } else if self.dirty()
+            || self.cleared_context
             || (self.expanded
                 && model(&self.draft, &self.selected).is_some_and(|m| m["billing"] == "unknown"))
         {
@@ -1108,8 +1133,11 @@ impl Page for Screen {
             ui.heading("默认文字模型");
             let current = s(&self.draft["default_choice"]["model"]);
             self.tree.picker(ui, &self.draft, current, "", |m| {
-                (m["authorized"] == true && wanted(m, "chat") && contains(&m["uses"], "chat")
-                    && policy_note(&self.draft, m).is_none()) || m["id"] == current
+                (m["authorized"] == true
+                    && wanted(m, "chat")
+                    && contains(&m["uses"], "chat")
+                    && policy_note(&self.draft, m).is_none())
+                    || m["id"] == current
             });
             ui.muted("手动指定只锁定文字，其他能力保持各自的顺序。");
             ui.select(
@@ -1142,7 +1170,8 @@ impl Page for Screen {
             }
             Event::Action(k) => self.action(k, cx),
             Event::Edited(k)
-                if matches!(k.as_str(), "model.name" | "model.quota" | "model.context") && !self.busy() =>
+                if matches!(k.as_str(), "model.name" | "model.quota" | "model.context")
+                    && !self.busy() =>
             {
                 self.edit(k, cx)
             }
@@ -1172,7 +1201,9 @@ impl Page for Screen {
                         let data = result.as_ref().cloned().unwrap_or_default();
                         let index = index(&self.draft, &p.id).unwrap();
                         let row = &mut self.draft["models"][index];
-                        if data["state"] == "available" && contains(&data["names"], s(&row["model"])) {
+                        if data["state"] == "available"
+                            && contains(&data["names"], s(&row["model"]))
+                        {
                             let name = s(&row["model"]).to_owned();
                             apply_catalog(row, &data["reports"][&name]);
                             self.message.clear();
@@ -1195,7 +1226,8 @@ impl Page for Screen {
                                 "服务列表中没有这个模型，保留原设置。"
                             } else {
                                 "未能获取模型信息，保留原设置。"
-                            }.into();
+                            }
+                            .into();
                         }
                         if p.id == self.selected && !manual(row) && !self.cleared_context {
                             cx.reset("model.context");
@@ -1359,20 +1391,31 @@ mod tests {
         ]);
         r["models"][0]["provider_id"] = json!("first");
         r["models"][1]["provider_id"] = json!("second");
-        let mut screen = Screen { draft: r, ..Default::default() };
+        let mut screen = Screen {
+            draft: r,
+            ..Default::default()
+        };
         for i in (0..CAPS.len()).step_by(2) {
             screen.category = i;
             screen.move_model("qwen4", -1);
         }
         let queues = screen.draft["capability_order"].clone();
         let mut cx = Ctx::default();
-        for k in ["model.defaults","branch.close.first","branch.open.second","choose.model.qwen4"] {
+        for k in [
+            "model.defaults",
+            "branch.close.first",
+            "branch.open.second",
+            "choose.model.qwen4",
+        ] {
             screen.action(k, &mut cx);
         }
         assert_eq!(screen.draft["default_choice"]["model"], "qwen4");
         assert_eq!(screen.draft["capability_order"], queues);
         for (i, (key, _)) in CAPS.iter().enumerate() {
-            assert_eq!(order(&screen.draft, key)[0], if i%2 == 0 {"qwen4"} else {"qwen35"});
+            assert_eq!(
+                order(&screen.draft, key)[0],
+                if i % 2 == 0 { "qwen4" } else { "qwen35" }
+            );
         }
     }
 
@@ -1488,12 +1531,19 @@ mod tests {
         let mut m = json!(old);
         apply_catalog(&mut m, &json!({"max_output_tokens":393216}));
         assert_eq!(context(&m, &Value::Null), "1048576");
-        apply_catalog(&mut m, &json!({"context_window":32768,"max_output_tokens":6400,"vision":true}));
+        apply_catalog(
+            &mut m,
+            &json!({"context_window":32768,"max_output_tokens":6400,"vision":true}),
+        );
         assert_eq!(context(&m, &Value::Null), "32768");
         assert_eq!(capability(&m, "vision", &Value::Null), "模型支持");
         for number in ["8192", "1000000", "1048576", "1M"] {
             edit_context(&mut m, number, &Value::Null);
-            let typed = if number == "1M" { 1_048_576 } else { number.parse().unwrap() };
+            let typed = if number == "1M" {
+                1_048_576
+            } else {
+                number.parse().unwrap()
+            };
             apply_catalog(&mut m, &json!({"context_window":65536}));
             let mut stored: Model = serde_json::from_value(m.clone()).unwrap();
             stored.refresh_auto_context();
@@ -1562,7 +1612,10 @@ mod tests {
         let cid = screen.selected.clone();
         let ci = index(&screen.draft, &cid).unwrap();
         screen.draft["models"][ci]["model"] = json!("vision-chat");
-        apply_catalog(&mut screen.draft["models"][ci], &json!({"vision": true, "context_window": 65536}));
+        apply_catalog(
+            &mut screen.draft["models"][ci],
+            &json!({"vision": true, "context_window": 65536}),
+        );
         assert!(wanted(&screen.draft["models"][ci], "vision"));
 
         // Subscription and free_quota without quota_path are no longer blocked by policy_note.
@@ -1576,7 +1629,10 @@ mod tests {
         screen.draft["models"].as_array_mut().unwrap().push(sub);
         let mut ui = Ui::default();
         screen.render(&mut ui);
-        assert!(!ui.rows.iter().any(|n| matches!(n, crate::ui::Node::Check(k, ..) if k == "model.subscription")));
+        assert!(!ui
+            .rows
+            .iter()
+            .any(|n| matches!(n, crate::ui::Node::Check(k, ..) if k == "model.subscription")));
 
         // Saving a newly added paid cloud model clears stale free_mode=true.
         screen.draft["models"].as_array_mut().unwrap().pop();

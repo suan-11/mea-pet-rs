@@ -792,7 +792,9 @@ impl Control {
             }
             Kind::Select(_, true) => (
                 "COMBOBOX",
-                WS_TABSTOP | WS_CLIPCHILDREN | (CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_HASSTRINGS) as u32,
+                WS_TABSTOP
+                    | WS_CLIPCHILDREN
+                    | (CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_HASSTRINGS) as u32,
                 0,
             ),
             Kind::Select(_, false) => (
@@ -1202,12 +1204,15 @@ impl Window {
             return true;
         }
         if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN)
-            && matches!(msg.wParam as u16, VK_F4 | VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT)
+            && matches!(
+                msg.wParam as u16,
+                VK_F4 | VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT
+            )
             && !IME.get()
         {
-            if let Some(combo) = self.widgets.values().find(|c|
-                matches!(c.item.kind, Kind::Select(_, true)) && IsChild(c.win, msg.hwnd) != 0)
-            {
+            if let Some(combo) = self.widgets.values().find(|c| {
+                matches!(c.item.kind, Kind::Select(_, true)) && IsChild(c.win, msg.hwnd) != 0
+            }) {
                 return combos::key(combo.win, msg.wParam as u16, msg.lParam & (1 << 30) != 0);
             }
         }
@@ -1265,12 +1270,10 @@ impl Window {
             }
             return false;
         }
-        if !self
-            .widgets
-            .values()
-            .any(|c| (c.win == msg.hwnd && matches!(c.item.kind, Kind::Edit(..) | Kind::Select(..)))
-                || (matches!(c.item.kind, Kind::Select(_, true)) && IsChild(c.win, msg.hwnd) != 0))
-        {
+        if !self.widgets.values().any(|c| {
+            (c.win == msg.hwnd && matches!(c.item.kind, Kind::Edit(..) | Kind::Select(..)))
+                || (matches!(c.item.kind, Kind::Select(_, true)) && IsChild(c.win, msg.hwnd) != 0)
+        }) {
             let turn = (self.view - scale(42, self.dpi)).max(1);
             let pos = match vk {
                 VK_HOME => Some(0),
@@ -1291,7 +1294,10 @@ impl Window {
             if n == 0 {
                 return true;
             }
-            let at = self.sequence.iter().position(|&h| h == msg.hwnd || IsChild(h, msg.hwnd) != 0);
+            let at = self
+                .sequence
+                .iter()
+                .position(|&h| h == msg.hwnd || IsChild(h, msg.hwnd) != 0);
             let next = at.map_or(0, |i| (i + if shift { n - 1 } else { 1 }) % n);
             self.focus(self.sequence[next]);
             return true;

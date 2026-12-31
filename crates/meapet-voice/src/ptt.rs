@@ -105,8 +105,14 @@ pub enum PttEvent {
 pub enum PttDoctorStatus {
     Unconfigured,
     UnsupportedPlatform,
-    UnsafeHotkey { hotkey: String },
-    Ready { hotkey: String, modifiers: u32, vk: u32 },
+    UnsafeHotkey {
+        hotkey: String,
+    },
+    Ready {
+        hotkey: String,
+        modifiers: u32,
+        vk: u32,
+    },
 }
 
 pub fn probe_ptt_status(hotkey: &str) -> PttDoctorStatus {
@@ -186,9 +192,7 @@ mod win32_ptt {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, RegisterHotKey, UnregisterHotKey,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY};
 
     use super::{ParsedHotkey, PttEvent, MOD_NOREPEAT, PTT_RELEASE_POLL_MS};
 
@@ -221,7 +225,7 @@ mod win32_ptt {
                     };
                     if ok == 0 {
                         let _ = tx.send(Err(
-                            "RegisterHotKey 失败（热键可能已被其他程序占用）。".to_string(),
+                            "RegisterHotKey 失败（热键可能已被其他程序占用）。".to_string()
                         ));
                         return;
                     }

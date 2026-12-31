@@ -433,7 +433,11 @@ unsafe fn face(h: HWND, dc: HDC) {
         return;
     }
     let index = SendMessageW(h, CB_GETCURSEL, 0, 0) as i32;
-    let label = if editable(h) { String::new() } else { read_item(h, index) };
+    let label = if editable(h) {
+        String::new()
+    } else {
+        read_item(h, index)
+    };
     let hover = HOVER.with(Cell::get) == h;
     paint::draw_combo(
         h,
@@ -882,7 +886,9 @@ pub(super) unsafe fn pretranslate(msg: &MSG) -> bool {
         {
             close()
         }
-        WM_KEYDOWN | WM_SYSKEYDOWN if target == s.host || target == s.list || IsChild(s.host, target) != 0 => {
+        WM_KEYDOWN | WM_SYSKEYDOWN
+            if target == s.host || target == s.list || IsChild(s.host, target) != 0 =>
+        {
             let vk = msg.wParam as u16;
             if vk == VK_TAB {
                 finish(Some(s.cursor), true);
@@ -1103,8 +1109,15 @@ unsafe extern "system" fn face_proc(
                 let left = scale(11, dpi);
                 let edit_width = width(client) - left - scale(30, dpi);
                 if edit_width > 0 {
-                    SetWindowPos(info.hwndItem, null_mut(), left, info.rcItem.top,
-                        edit_width, height(info.rcItem), SWP_NOACTIVATE | SWP_NOZORDER);
+                    SetWindowPos(
+                        info.hwndItem,
+                        null_mut(),
+                        left,
+                        info.rcItem.top,
+                        edit_width,
+                        height(info.rcItem),
+                        SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
                 }
             }
         }

@@ -24,10 +24,17 @@ fn passive_reverse_ws_round_trip_and_independent_rejections() {
     next.restore_redacted_secrets(&old);
     next.onebot.normalize_limits();
     assert!(validate_onebot_config(&next.onebot).is_empty());
-    assert_eq!(next.onebot.reverse_ws.access_token, old.onebot.reverse_ws.access_token);
+    assert_eq!(
+        next.onebot.reverse_ws.access_token,
+        old.onebot.reverse_ws.access_token
+    );
     let dir = std::env::temp_dir().join(format!(
-        "meapet-passive-{}-{}", std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        "meapet-passive-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     ));
     std::fs::create_dir(&dir).unwrap();
     let file = dir.join("synthetic.json");
@@ -41,12 +48,14 @@ fn passive_reverse_ws_round_trip_and_independent_rejections() {
     let mut bad = next.onebot;
     bad.reply_mode = "pet".into();
     assert!(validate_onebot_config(&bad).is_empty());
-    let mut receive_only=bad.clone();
-    receive_only.reverse_ws.enabled=false;
-    receive_only.http_post.enabled=true;
+    let mut receive_only = bad.clone();
+    receive_only.reverse_ws.enabled = false;
+    receive_only.http_post.enabled = true;
     assert!(validate_onebot_config(&receive_only).is_empty());
-    receive_only.allow.private=true;
-    assert!(validate_onebot_config(&receive_only).iter().any(|s|s.contains("http_api")));
+    receive_only.allow.private = true;
+    assert!(validate_onebot_config(&receive_only)
+        .iter()
+        .any(|s| s.contains("http_api")));
     bad.reverse_ws.host = "ws://127.0.0.1:6199/ws".into();
     let reasons = validate_onebot_config(&bad);
     assert_eq!(reasons.len(), 1);

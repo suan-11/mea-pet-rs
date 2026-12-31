@@ -6,11 +6,11 @@ pub mod boot;
 pub mod env;
 pub mod memory;
 pub mod migrate;
-pub mod providers;
-mod provider_key;
-pub mod router;
 pub mod phase2;
 pub mod phase3;
+mod provider_key;
+pub mod providers;
+pub mod router;
 pub mod viewport;
 pub use viewport::Live2dViewport;
 
@@ -22,7 +22,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub use env::{is_env_placeholder, parse_env_var_name, redact_secret_for_display, resolve_env, resolve_env_with};
+pub use env::{
+    is_env_placeholder, parse_env_var_name, redact_secret_for_display, resolve_env,
+    resolve_env_with,
+};
 pub use memory::{
     MemoryConfig, MemoryEmbeddingConfig, MemoryModelOverride, MemoryRetrievalConfig,
     SleepConsolidationConfig,
@@ -34,14 +37,14 @@ pub use phase2::{
     VoiceInputConfig, VoiceVadConfig, WakeWordConfig,
 };
 pub use phase3::{
-    assert_update_safe, builtin_provider_presets, clamp_position_to_work_areas, fit_resized_window,
-    detect_preset_by_url, is_cargo_target_output_dir, is_protected_relpath, load_pet_window_state,
-    load_wizard_window_state, platform_user_data_dir, preset_by_id, resolve_default_data_dir,
-    resolve_portable_data_dir_with, save_pet_window_state, save_wizard_window_state,
-    state_path_for_config, ClickFeedbackConfig, PetWindowState, ProviderPreset, ScreenRect,
-    TtsTranslationConfig, UpdateConfig, UpdateProtectedError, VoiceAsrConfig, WatcherConfig,
-    WizardWindowState, ACQUISITION_CHANNELS, PAID_CHANNEL_NOTICE, PET_WINDOW_STATE_FILENAME,
-    UPDATE_PROTECTED, WIZARD_WINDOW_STATE_FILENAME,
+    assert_update_safe, builtin_provider_presets, clamp_position_to_work_areas,
+    detect_preset_by_url, fit_resized_window, is_cargo_target_output_dir, is_protected_relpath,
+    load_pet_window_state, load_wizard_window_state, platform_user_data_dir, preset_by_id,
+    resolve_default_data_dir, resolve_portable_data_dir_with, save_pet_window_state,
+    save_wizard_window_state, state_path_for_config, ClickFeedbackConfig, PetWindowState,
+    ProviderPreset, ScreenRect, TtsTranslationConfig, UpdateConfig, UpdateProtectedError,
+    VoiceAsrConfig, WatcherConfig, WizardWindowState, ACQUISITION_CHANNELS, PAID_CHANNEL_NOTICE,
+    PET_WINDOW_STATE_FILENAME, UPDATE_PROTECTED, WIZARD_WINDOW_STATE_FILENAME,
 };
 
 /// Current configuration schema version.
@@ -194,11 +197,15 @@ fn default_temperature() -> f64 {
 }
 /// Same decimal 1M ceiling as the original desktop wizard.
 pub const MODEL_REPLY_MAX_TOKENS: u32 = 1_000_000;
-fn default_max_tokens() -> u32 { MODEL_REPLY_MAX_TOKENS }
+fn default_max_tokens() -> u32 {
+    MODEL_REPLY_MAX_TOKENS
+}
 /// Direct model reply deadline. The Agent Link and OneBot transports
 /// have independent clocks.
 pub const MODEL_REPLY_MAX_SECONDS: u64 = 86_400;
-pub const fn model_reply_default_seconds() -> u64 { 60 }
+pub const fn model_reply_default_seconds() -> u64 {
+    60
+}
 
 fn default_timeout_seconds() -> u64 {
     120
@@ -476,13 +483,19 @@ fn read_reference_audios<'de, D: serde::Deserializer<'de>>(
         Settings(ReferenceAudioConfig),
     }
     let clips = BTreeMap::<String, Clip>::deserialize(deserializer)?;
-    Ok(clips.into_iter().map(|(lang, clip)| {
-        let audio = match clip {
-            Clip::Path(path) => ReferenceAudioConfig { path, text: String::new() },
-            Clip::Settings(value) => value,
-        };
-        (lang, audio)
-    }).collect())
+    Ok(clips
+        .into_iter()
+        .map(|(lang, clip)| {
+            let audio = match clip {
+                Clip::Path(path) => ReferenceAudioConfig {
+                    path,
+                    text: String::new(),
+                },
+                Clip::Settings(value) => value,
+            };
+            (lang, audio)
+        })
+        .collect())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -571,7 +584,9 @@ pub struct TtsConfig {
 // The upstream config accepts numeric strings and clamps these settings.
 // Apply the same bounds before handing them to the native ONNX C API.
 fn onnx_integer(value: &Value, default: i32, min: i32, max: i32) -> i32 {
-    value.as_f64().map(|n| n as i64)
+    value
+        .as_f64()
+        .map(|n| n as i64)
         .or_else(|| value.as_str()?.trim().parse::<i64>().ok())
         .map_or(default, |n| n.clamp(i64::from(min), i64::from(max)) as i32)
 }
@@ -581,13 +596,21 @@ fn read_onnx_speaker<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i32, D::E
 }
 
 fn read_onnx_threads<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
-    Ok(onnx_integer(&Value::deserialize(d)?, default_threads(), 1, 16))
+    Ok(onnx_integer(
+        &Value::deserialize(d)?,
+        default_threads(),
+        1,
+        16,
+    ))
 }
 
 fn read_onnx_speed<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
     let v = Value::deserialize(d)?;
-    let speed = v.as_f64().or_else(|| v.as_str()?.trim().parse::<f64>().ok());
-    Ok(speed.filter(|n| n.is_finite())
+    let speed = v
+        .as_f64()
+        .or_else(|| v.as_str()?.trim().parse::<f64>().ok());
+    Ok(speed
+        .filter(|n| n.is_finite())
         .map_or_else(default_speed, |n| n.clamp(0.3, 3.0) as f32))
 }
 
@@ -902,7 +925,9 @@ impl ConfigV2 {
                 .map_err(|e| format!("failed to open temp config '{}': {e}", tmp_path.display()))?;
             f.write_all(format!("{pretty}\n").as_bytes())
                 .and_then(|_| f.sync_all())
-                .map_err(|e| format!("failed to write temp config '{}': {e}", tmp_path.display()))?;
+                .map_err(|e| {
+                    format!("failed to write temp config '{}': {e}", tmp_path.display())
+                })?;
             let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
             fs::rename(&tmp_path, path).map_err(|e| {
                 let _ = fs::remove_file(&tmp_path);
@@ -925,11 +950,7 @@ impl ConfigV2 {
             fs::write(&tmp_path, format!("{pretty}\n")).map_err(|e| {
                 format!("failed to write temp config '{}': {e}", tmp_path.display())
             })?;
-            let src_w: Vec<u16> = tmp_path
-                .as_os_str()
-                .encode_wide()
-                .chain(Some(0))
-                .collect();
+            let src_w: Vec<u16> = tmp_path.as_os_str().encode_wide().chain(Some(0)).collect();
             let dst_w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
             let ok = unsafe {
                 MoveFileExW(
@@ -941,7 +962,10 @@ impl ConfigV2 {
             if ok == 0 {
                 let err = std::io::Error::last_os_error();
                 let _ = fs::remove_file(&tmp_path);
-                return Err(format!("failed to atomically replace config '{}': {err}", path.display()));
+                return Err(format!(
+                    "failed to atomically replace config '{}': {err}",
+                    path.display()
+                ));
             }
         }
         #[cfg(not(any(unix, windows)))]
@@ -971,7 +995,10 @@ impl ConfigV2 {
         copy.llm.agent.session_key = redact_secret_for_display(&copy.llm.agent.session_key);
         copy.agent_control.auth_token = redact_secret_for_display(&copy.agent_control.auth_token);
         copy.tts.api_key = redact_secret_for_display(&copy.tts.api_key);
-        if let Some(Value::String(key)) = copy.click_feedback.extra.get_mut("crawler")
+        if let Some(Value::String(key)) = copy
+            .click_feedback
+            .extra
+            .get_mut("crawler")
             .and_then(|v| v.get_mut("api_key"))
         {
             *key = redact_secret_for_display(key);
@@ -992,18 +1019,32 @@ impl ConfigV2 {
             }
         }
         self.restore_provider_secrets(existing);
-        restore_if_masked(&mut self.llm.agent.auth_token, &existing.llm.agent.auth_token);
-        restore_if_masked(&mut self.llm.agent.session_key, &existing.llm.agent.session_key);
+        restore_if_masked(
+            &mut self.llm.agent.auth_token,
+            &existing.llm.agent.auth_token,
+        );
+        restore_if_masked(
+            &mut self.llm.agent.session_key,
+            &existing.llm.agent.session_key,
+        );
         restore_if_masked(
             &mut self.agent_control.auth_token,
             &existing.agent_control.auth_token,
         );
         restore_if_masked(&mut self.tts.api_key, &existing.tts.api_key);
-        if let Some(Value::String(key)) = self.click_feedback.extra.get_mut("crawler")
+        if let Some(Value::String(key)) = self
+            .click_feedback
+            .extra
+            .get_mut("crawler")
             .and_then(|v| v.get_mut("api_key"))
         {
-            let prev = existing.click_feedback.extra.get("crawler")
-                .and_then(|v| v.get("api_key")).and_then(Value::as_str).unwrap_or_default();
+            let prev = existing
+                .click_feedback
+                .extra
+                .get("crawler")
+                .and_then(|v| v.get("api_key"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             restore_if_masked(key, prev);
         }
         restore_if_masked(&mut self.vision.api_key, &existing.vision.api_key);
@@ -1043,8 +1084,8 @@ impl ConfigV2 {
 
     /// Agent Link already carries the control tools over its chat connection.
     pub fn control_listener_enabled(&self) -> bool {
-        self.agent_control.enabled && !(self.llm.mode == "agent"
-            && self.llm.agent.kind.eq_ignore_ascii_case("agent_link"))
+        self.agent_control.enabled
+            && !(self.llm.mode == "agent" && self.llm.agent.kind.eq_ignore_ascii_case("agent_link"))
     }
 
     /// Generates installation-local IDs when `device_id`, `session_id`, or OpenClaw `session_key` is empty.
@@ -1115,15 +1156,21 @@ mod tests {
 
     #[test]
     fn old_reply_ceiling_only_changes_for_unmarked_default() {
-        for (limit,marked,expected) in [(2048,false,1_000_000),(4096,false,4096),(2048,true,2048)] {
-            let mut raw=serde_json::to_value(ConfigV2::default()).unwrap();
-            let direct=raw["llm"]["direct"].as_object_mut().unwrap();
-            direct.insert("max_tokens".into(),limit.into());
-            if !marked {direct.remove("reply_limit_v2");}
-            let cfg=parse_or_migrate_value(raw).unwrap().config;
-            assert_eq!(cfg.llm.direct.max_tokens,expected);
+        for (limit, marked, expected) in [
+            (2048, false, 1_000_000),
+            (4096, false, 4096),
+            (2048, true, 2048),
+        ] {
+            let mut raw = serde_json::to_value(ConfigV2::default()).unwrap();
+            let direct = raw["llm"]["direct"].as_object_mut().unwrap();
+            direct.insert("max_tokens".into(), limit.into());
+            if !marked {
+                direct.remove("reply_limit_v2");
+            }
+            let cfg = parse_or_migrate_value(raw).unwrap().config;
+            assert_eq!(cfg.llm.direct.max_tokens, expected);
             assert!(cfg.llm.direct.reply_limit_v2);
-            assert!(cfg.llm.direct.reply_reserve()<=512);
+            assert!(cfg.llm.direct.reply_reserve() <= 512);
         }
     }
 
@@ -1170,7 +1217,10 @@ mod tests {
         let (cfg, backup, notes) = ConfigV2::load_or_migrate(&cfg_path).expect("migrate ok");
         assert_eq!(cfg.schema_version, SCHEMA_VERSION_V2);
         assert!(backup.is_some());
-        assert_eq!(backup.as_ref().unwrap().file_name().unwrap(), "config.v1.bak.json");
+        assert_eq!(
+            backup.as_ref().unwrap().file_name().unwrap(),
+            "config.v1.bak.json"
+        );
         assert!(backup.unwrap().exists());
         assert!(!notes.is_empty());
 
@@ -1261,7 +1311,7 @@ mod tests {
                     data["tts"]["sentence_streaming"] = value.into();
                 }
                 let cfg = parse_or_migrate_value(data).unwrap().config;
-                assert_eq!(cfg.tts.sentence_streaming,flag.unwrap_or(version == 1));
+                assert_eq!(cfg.tts.sentence_streaming, flag.unwrap_or(version == 1));
                 let saved = serde_json::to_value(&cfg).unwrap();
                 assert_eq!(parse_or_migrate_value(saved).unwrap().config.tts, cfg.tts);
             }
@@ -1309,7 +1359,13 @@ mod tests {
             assert_eq!(cfg.ui.text_color, "#304050");
         }
         let native = serde_json::json!({"schema_version": 2, "tts":{"sync_with_audio":false}});
-        assert!(!parse_or_migrate_value(native).unwrap().config.tts.sync_with_audio);
+        assert!(
+            !parse_or_migrate_value(native)
+                .unwrap()
+                .config
+                .tts
+                .sync_with_audio
+        );
     }
 
     #[test]
@@ -1321,7 +1377,9 @@ mod tests {
                 "http_api": { "timeout_s": 0.5 },
                 "hub": { "push_timeout_s": 0.75 }
             }
-        })).unwrap().config;
+        }))
+        .unwrap()
+        .config;
         let mut ob = cfg.onebot;
         assert_eq!(ob.forward_ws.reconnect_initial_ms, 105);
         assert_eq!(ob.forward_ws.reconnect_max_ms, 105);
@@ -1357,7 +1415,10 @@ mod tests {
             assert_eq!(cfg.voice_input.input_device_index, expected);
             assert!(!cfg.voice_input.enabled);
             let saved = serde_json::to_value(&cfg).unwrap();
-            assert_eq!(parse_or_migrate_value(saved).unwrap().config.voice_input, cfg.voice_input);
+            assert_eq!(
+                parse_or_migrate_value(saved).unwrap().config.voice_input,
+                cfg.voice_input
+            );
         }
         let legacy = serde_json::json!({
             "voice_input": { "precision": "bogus", "input_device_index": 3, "input_device_name": "USB" }
@@ -1374,7 +1435,11 @@ mod tests {
             (serde_json::json!({}), 1.0, 120),
             (serde_json::json!({"speed": 1.25, "timeout": 90}), 1.25, 90),
             (serde_json::json!({"speed": 2.5, "timeout": 800}), 2.0, 600),
-            (serde_json::json!({"speed": 1.2, "gsv_speed": 0.75, "timeout": 60, "gsv_timeout_seconds": 75}), 0.75, 75),
+            (
+                serde_json::json!({"speed": 1.2, "gsv_speed": 0.75, "timeout": 60, "gsv_timeout_seconds": 75}),
+                0.75,
+                75,
+            ),
         ] {
             let legacy = serde_json::json!({"schema_version": 1, "tts": tts});
             let cfg = parse_or_migrate_value(legacy).unwrap().config;
@@ -1401,7 +1466,9 @@ mod tests {
                 assert_eq!(migrated.tts.gsv_gpt_path, "mea.ckpt");
                 assert_eq!(migrated.tts.gsv_sovits_path, "mea.pth");
             }
-            assert!(!serde_json::to_string(&migrated).unwrap().contains("obsolete.exe"));
+            assert!(!serde_json::to_string(&migrated)
+                .unwrap()
+                .contains("obsolete.exe"));
         }
     }
 
@@ -1412,7 +1479,10 @@ mod tests {
             "update": {"release_api_url":"https://api.github.com/repos/NekoHome-Studio/mea-pet-public/releases/latest"}
         });
         let original = parse_or_migrate_value(legacy).unwrap().config;
-        assert!(original.update.release_api_url.contains("/suan-11/mea-pet-rs/"));
+        assert!(original
+            .update
+            .release_api_url
+            .contains("/suan-11/mea-pet-rs/"));
         let mut panel = original.redacted();
         assert_eq!(panel.click_feedback.extra["crawler"]["api_key"], "***");
         panel.restore_redacted_secrets(&original);
@@ -1421,7 +1491,10 @@ mod tests {
         assert_eq!(val["click_feedback"]["weights"]["preset"], 100);
         val["update"]["release_api_url"] = "https://example.org/releases".into();
         let reloaded = parse_or_migrate_value(val).unwrap().config;
-        assert_eq!(reloaded.update.release_api_url, "https://example.org/releases");
+        assert_eq!(
+            reloaded.update.release_api_url,
+            "https://example.org/releases"
+        );
     }
 
     #[test]
@@ -1522,15 +1595,23 @@ mod tests {
 
     #[test]
     fn mcp_resolves_upstream_environment_names_without_saving_them() {
-        let mut control = AgentControlConfig { auth_token: "local-token".into(), ..Default::default() };
+        let mut control = AgentControlConfig {
+            auth_token: "local-token".into(),
+            ..Default::default()
+        };
         for alias in ["MEA_PET_CONTROL_TOKEN", "MEAPET_CONTROL_TOKEN"] {
-            let resolved = control.credential_with(|name| (name == alias).then(|| " example ".into()));
+            let resolved =
+                control.credential_with(|name| (name == alias).then(|| " example ".into()));
             assert_eq!(resolved, ("example".into(), true));
         }
         assert_eq!(control.auth_token, "local-token");
-        assert_eq!(control.credential_with(|_| None), ("local-token".into(), false));
+        assert_eq!(
+            control.credential_with(|_| None),
+            ("local-token".into(), false)
+        );
         control.auth_token = "$MY_TEST_TOKEN".into();
-        let unresolved = control.credential_with(|name| (name == "MEA_PET_CONTROL_TOKEN").then(|| "other".into()));
+        let unresolved = control
+            .credential_with(|name| (name == "MEA_PET_CONTROL_TOKEN").then(|| "other".into()));
         assert_eq!(unresolved, (String::new(), true));
         assert_eq!(control.auth_token, "$MY_TEST_TOKEN");
     }
@@ -1560,7 +1641,10 @@ mod tests {
             !red_json.contains("secret-sentinel-"),
             "redacted JSON leaked a plaintext secret: {red_json}"
         );
-        assert_eq!(redacted.memory.sleep_consolidation.model_override.api_key, "***");
+        assert_eq!(
+            redacted.memory.sleep_consolidation.model_override.api_key,
+            "***"
+        );
         assert_eq!(redacted.memory.embedding.api_key, "***");
 
         let mut roundtrip: ConfigV2 = serde_json::from_str(&red_json).unwrap();

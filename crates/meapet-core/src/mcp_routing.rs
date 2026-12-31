@@ -521,6 +521,7 @@ fn match_services(text: &str, services: &Value, tools: Vec<Tool>, reserved: bool
 }
 
 impl AppRuntime {
+    #[allow(dead_code)]
     pub(super) fn needs_panel_for_chat(&self, text: &str) -> bool {
         // The native editor forwards an explicit Submit to the same panel
         // controller when it needs a tool, compact operation or choice.

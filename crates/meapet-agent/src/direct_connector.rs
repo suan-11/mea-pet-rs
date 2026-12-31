@@ -145,18 +145,23 @@ pub(in crate::chat_tools) fn exchange_message(
             return exchange_acp(id, out, &mut input, cwd, prompt, check, sent);
         }
         check()?;
-        input.write_all(prompt.as_bytes()).and_then(|_| input.flush()).map_err(|_| "stdin_failed")?;
+        input
+            .write_all(prompt.as_bytes())
+            .and_then(|_| input.flush())
+            .map_err(|_| "stdin_failed")?;
         sent();
         drop(input);
         let mut bytes = Vec::new();
         const LIMIT: u64 = 1024 * 1024;
-        out.take(LIMIT + 1).read_to_end(&mut bytes).map_err(|_| "read_failed")?;
+        out.take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "read_failed")?;
         if bytes.len() as u64 > LIMIT {
             return Err("reply_too_large");
         }
         String::from_utf8(bytes).map_err(|_| "invalid_reply")
     })?;
-    let answer = answer.trim_end_matches(['\r','\n']);
+    let answer = answer.trim_end_matches(['\r', '\n']);
     if answer.trim().is_empty() {
         return Err("empty_reply");
     }

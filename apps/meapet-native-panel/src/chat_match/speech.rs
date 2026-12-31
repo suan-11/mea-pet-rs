@@ -69,6 +69,7 @@ impl Match {
         }
     }
 
+    #[allow(dead_code)]
     pub(in crate::chat_match) fn choose_by_name(&self, text: &str) -> Option<usize> {
         let item = |field: &str| {
             spoken::choice(
@@ -85,6 +86,7 @@ impl Match {
     }
 
     // Called only by the composer's own Send event, never by a tool response.
+    #[allow(dead_code)]
     pub(crate) fn spoken_reply(&mut self, cx: &mut Ctx) {
         if !self.needs_review() || self.hidden || self.pending.is_some() {
             return;

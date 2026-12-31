@@ -161,7 +161,10 @@ impl ConsentBroker {
             return ConsentOutcome::Denied;
         }
         {
-            let guard = self.watcher_session.lock().unwrap_or_else(|e| e.into_inner());
+            let guard = self
+                .watcher_session
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if let Some((cached_cloud, cached_scope)) = guard.as_ref() {
                 if *cached_scope == req.requested_scope && (!req.cloud_target || *cached_cloud) {
                     return ConsentOutcome::Approved(cached_scope.clone());
@@ -171,15 +174,20 @@ impl ConsentBroker {
         let cloud_target = req.cloud_target;
         let outcome = self.request_consent(req).await;
         if let ConsentOutcome::Approved(ref approved_scope) = outcome {
-            *self.watcher_session.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some((cloud_target, approved_scope.clone()));
+            *self
+                .watcher_session
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some((cloud_target, approved_scope.clone()));
         }
         outcome
     }
 
     /// Revokes any cached Watcher session approval (called when Watcher or Vision is turned off).
     pub fn clear_watcher_session(&self) {
-        *self.watcher_session.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self
+            .watcher_session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Requests one-shot user consent.

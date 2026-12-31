@@ -15,8 +15,8 @@ pub mod embedding;
 pub mod export;
 pub mod growth;
 mod profile;
-pub use profile::{context_only, ProfileState};
 pub use growth::{GrowthEvent, GrowthSnapshot};
+pub use profile::{context_only, ProfileState};
 pub mod retrieval;
 pub mod schema;
 pub mod types;
@@ -51,8 +51,7 @@ pub use schema::SCHEMA_VERSION;
 pub use types::{
     slot_label, ChatRecord, ConsolidationRun, CoreProfileSlot, DiaryEntry, DirectPromptBundle,
     ForesightItem, LorebookEntry, MaintenanceReport, MemoryCreateInput, MemoryDiagnostics,
-    MemoryListFilter, MemoryRecord, MemoryScope, MemoryUpdatePatch, RetrievalOptions,
-    SCOPE_OWNER,
+    MemoryListFilter, MemoryRecord, MemoryScope, MemoryUpdatePatch, RetrievalOptions, SCOPE_OWNER,
 };
 
 use consolidation::{
@@ -162,15 +161,20 @@ pub fn unix_now_f64() -> f64 {
 }
 
 fn insert_foresight(
-    conn: &Connection, scope: &MemoryScope, content: &str, due_at: Option<f64>,
-    expires_at: f64, now: f64,
+    conn: &Connection,
+    scope: &MemoryScope,
+    content: &str,
+    due_at: Option<f64>,
+    expires_at: f64,
+    now: f64,
 ) -> Result<i64, String> {
     conn.execute(
         "INSERT INTO memory_foresights
          (scope, content, due_at, expires_at, status, source_chat_ids, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, 'active', '[]', ?5, ?5)",
         params![scope.as_db_str(), content, due_at, expires_at, now],
-    ).map_err(|e| format!("insert foresight failed: {e}"))?;
+    )
+    .map_err(|e| format!("insert foresight failed: {e}"))?;
     Ok(conn.last_insert_rowid())
 }
 
@@ -211,8 +215,8 @@ impl MemoryStore {
 
     /// Opens an isolated in-memory SQLite database (ideal for headless unit tests).
     pub fn open_in_memory() -> Result<Self, String> {
-        let conn =
-            Connection::open_in_memory().map_err(|e| format!("open in-memory sqlite failed: {e}"))?;
+        let conn = Connection::open_in_memory()
+            .map_err(|e| format!("open in-memory sqlite failed: {e}"))?;
         Self::init_from_connection(conn, None, false)
     }
 
@@ -383,7 +387,10 @@ impl MemoryStore {
     }
 
     pub fn get_affection(&self) -> i64 {
-        self.get_state("affection", "5").parse::<i64>().unwrap_or(5).clamp(AFFECTION_MIN, AFFECTION_MAX)
+        self.get_state("affection", "5")
+            .parse::<i64>()
+            .unwrap_or(5)
+            .clamp(AFFECTION_MIN, AFFECTION_MAX)
     }
 
     pub fn get_affection_tier(&self) -> AffectionTier {
@@ -394,7 +401,9 @@ impl MemoryStore {
         if delta <= 0 {
             return Ok(None);
         }
-        Ok(self.credit_affection(delta, false, chrono::Local::now())?.milestone)
+        Ok(self
+            .credit_affection(delta, false, chrono::Local::now())?
+            .milestone)
     }
 
     pub fn get_mood(&self) -> String {
@@ -408,7 +417,12 @@ impl MemoryStore {
         Ok(())
     }
 
-    pub fn add_event(&self, event_type: &str, description: &str, data: &Value) -> Result<(), String> {
+    pub fn add_event(
+        &self,
+        event_type: &str,
+        description: &str,
+        data: &Value,
+    ) -> Result<(), String> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let data_json = serde_json::to_string(data).unwrap_or_else(|_| "{}".to_string());
         guard
@@ -453,12 +467,24 @@ impl MemoryStore {
         if context_only(content) {
             return self.add_context_chat(scope, "user", content, mood);
         }
-        self.append_chat(scope, "user", content, mood, profile::Recording::Observe(max_chars))
+        self.append_chat(
+            scope,
+            "user",
+            content,
+            mood,
+            profile::Recording::Observe(max_chars),
+        )
     }
 
     /// Keep recent turns usable, without indexing the user's temporary constraint
     /// or a model echo of it for deferred profile extraction or consolidation.
-    pub fn add_context_chat(&self, scope: &MemoryScope, role: &str, content: &str, mood: &str) -> Result<i64,String> {
+    pub fn add_context_chat(
+        &self,
+        scope: &MemoryScope,
+        role: &str,
+        content: &str,
+        mood: &str,
+    ) -> Result<i64, String> {
         self.append_chat(scope, role, content, mood, profile::Recording::ContextOnly)
     }
 
@@ -484,9 +510,16 @@ impl MemoryStore {
         let now = unix_now_f64();
         let scope_str = scope.as_db_str();
         let recent_only = matches!(recording, profile::Recording::ContextOnly);
-        let fts_tokens = if recent_only { String::new() } else { tokenize_for_fts(content) };
+        let fts_tokens = if recent_only {
+            String::new()
+        } else {
+            tokenize_for_fts(content)
+        };
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let tx = guard.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let tx = guard
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
         tx.execute(
                 "INSERT INTO chat_history (role, content, mood, timestamp, summarized, scope, fts_tokens, consolidated)
                  VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7)",
@@ -494,7 +527,9 @@ impl MemoryStore {
             )
             .map_err(|e| format!("insert chat_history failed: {e}"))?;
         let row_id = guard.conn.last_insert_rowid();
-        if !recent_only { sync_chat_fts(&guard.conn, row_id, &fts_tokens); }
+        if !recent_only {
+            sync_chat_fts(&guard.conn, row_id, &fts_tokens);
+        }
 
         if scope.is_owner() {
             set_state_conn(&guard.conn, "last_chat", &now.to_string())?;
@@ -519,7 +554,9 @@ impl MemoryStore {
             profile::Recording::Observe(budget) => {
                 profile::observe(&tx, &scope_str, row_id, content, now, budget)?;
             }
-            profile::Recording::Excluded => set_state_conn(&tx, &profile::excluded_key(row_id), "1")?,
+            profile::Recording::Excluded => {
+                set_state_conn(&tx, &profile::excluded_key(row_id), "1")?
+            }
             profile::Recording::History | profile::Recording::ContextOnly => {}
         }
         tx.commit().map_err(|e| e.to_string())?;
@@ -530,14 +567,17 @@ impl MemoryStore {
     /// contents or messages from other conversations enter the estimate.
     pub fn recent_chat_chars(&self, scope: &MemoryScope, limit: usize) -> Result<usize, String> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.conn.query_row(
-            "SELECT COALESCE(sum(length(content)), 0) FROM (
+        guard
+            .conn
+            .query_row(
+                "SELECT COALESCE(sum(length(content)), 0) FROM (
                  SELECT content FROM chat_history WHERE COALESCE(scope, 'owner') = ?1
                  ORDER BY id DESC LIMIT ?2
              )",
-            params![scope.as_db_str(), limit as i64],
-            |row| row.get::<_, usize>(0),
-        ).map_err(|e| format!("count recent chat characters failed: {e}"))
+                params![scope.as_db_str(), limit as i64],
+                |row| row.get::<_, usize>(0),
+            )
+            .map_err(|e| format!("count recent chat characters failed: {e}"))
     }
 
     pub fn get_recent_chats(
@@ -832,16 +872,11 @@ impl MemoryStore {
         let tags_json = serde_json::to_string(&input.tags).unwrap_or_else(|_| "[]".to_string());
         let entities_json =
             serde_json::to_string(&input.entities).unwrap_or_else(|_| "[]".to_string());
-        let meta_json =
-            serde_json::to_string(&input.metadata).unwrap_or_else(|_| "{}".to_string());
+        let meta_json = serde_json::to_string(&input.metadata).unwrap_or_else(|_| "{}".to_string());
         let src_json =
             serde_json::to_string(&input.source_ids).unwrap_or_else(|_| "[]".to_string());
-        let fts_tokens = compose_memory_fts_tokens(
-            &input.content,
-            &input.tags,
-            &input.entities,
-            &input.emotion,
-        );
+        let fts_tokens =
+            compose_memory_fts_tokens(&input.content, &input.tags, &input.entities, &input.emotion);
         let now = unix_now_f64();
         let valid_from = input.valid_from.or(Some(now));
 
@@ -1124,7 +1159,10 @@ impl MemoryStore {
             if !sc.trim().is_empty() {
                 let norm = MemoryScope::parse(sc).as_db_str();
                 bind_strings.push(norm);
-                where_parts.push(format!("COALESCE(m.scope, 'owner') = ?{}", bind_strings.len()));
+                where_parts.push(format!(
+                    "COALESCE(m.scope, 'owner') = ?{}",
+                    bind_strings.len()
+                ));
             }
         }
         if let Some(ref k) = filter.kind {
@@ -1159,8 +1197,10 @@ impl MemoryStore {
                 .conn
                 .prepare(&count_sql)
                 .map_err(|e| format!("prepare list_memories_v2 count failed: {e}"))?;
-            let refs: Vec<&dyn rusqlite::ToSql> =
-                bind_strings.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
+            let refs: Vec<&dyn rusqlite::ToSql> = bind_strings
+                .iter()
+                .map(|s| s as &dyn rusqlite::ToSql)
+                .collect();
             stmt.query_row(refs.as_slice(), |r| r.get(0))
                 .map_err(|e| format!("query list_memories_v2 count failed: {e}"))?
         };
@@ -1177,8 +1217,10 @@ impl MemoryStore {
             .conn
             .prepare(&list_sql)
             .map_err(|e| format!("prepare list_memories_v2 failed: {e}"))?;
-        let refs: Vec<&dyn rusqlite::ToSql> =
-            bind_strings.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
+        let refs: Vec<&dyn rusqlite::ToSql> = bind_strings
+            .iter()
+            .map(|s| s as &dyn rusqlite::ToSql)
+            .collect();
         let records: Vec<MemoryRecord> = stmt
             .query_map(refs.as_slice(), row_to_memory)
             .map_err(|e| format!("query list_memories_v2 failed: {e}"))?
@@ -1195,14 +1237,7 @@ impl MemoryStore {
         limit: usize,
         memory_type: Option<&str>,
     ) -> Result<Vec<MemoryRecord>, String> {
-        self.search_memories_hybrid(
-            &MemoryScope::Owner,
-            query,
-            limit,
-            memory_type,
-            None,
-            None,
-        )
+        self.search_memories_hybrid(&MemoryScope::Owner, query, limit, memory_type, None, None)
     }
 
     /// Hybrid FTS5 + optional dense vector RRF retrieval scoped to `scope`.
@@ -1267,7 +1302,10 @@ impl MemoryStore {
     // Core Profile Slots
     // ========================
 
-    pub fn list_core_profile_slots(&self, scope: &MemoryScope) -> Result<Vec<CoreProfileSlot>, String> {
+    pub fn list_core_profile_slots(
+        &self,
+        scope: &MemoryScope,
+    ) -> Result<Vec<CoreProfileSlot>, String> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         load_core_profile_slots_conn(&guard.conn, &scope.as_db_str())
     }
@@ -1310,7 +1348,10 @@ impl MemoryStore {
         slot_key: &str,
     ) -> Result<bool, String> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let tx = guard.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let tx = guard
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
         let rows = tx
             .execute(
                 "DELETE FROM core_profile_slots WHERE scope = ?1 AND slot_key = ?2",
@@ -1328,7 +1369,11 @@ impl MemoryStore {
     // Role Daily Diaries (Owner Scope)
     // ========================
 
-    pub fn list_diaries(&self, scope: &MemoryScope, limit: usize) -> Result<Vec<DiaryEntry>, String> {
+    pub fn list_diaries(
+        &self,
+        scope: &MemoryScope,
+        limit: usize,
+    ) -> Result<Vec<DiaryEntry>, String> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         load_recent_diaries_conn(&guard.conn, &scope.as_db_str(), limit.clamp(1, 365))
     }
@@ -1518,7 +1563,13 @@ impl MemoryStore {
         limit: usize,
     ) -> Result<Vec<LorebookEntry>, String> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        match_lorebook_conn(&guard.conn, &scope.as_db_str(), query_text, extra_context, limit)
+        match_lorebook_conn(
+            &guard.conn,
+            &scope.as_db_str(),
+            query_text,
+            extra_context,
+            limit,
+        )
     }
 
     // ========================
@@ -1528,27 +1579,44 @@ impl MemoryStore {
     /// Only an explicit personal list edit reaches here. A note has no alarm or
     /// background job. A withdrawal archives one exact active match, never a
     /// guessed index, another scope's note or all items with a shared prefix.
-    pub fn edit_chat_note(&self, scope: &MemoryScope, text: &str, withdraw: bool) -> Result<bool, String> {
+    pub fn edit_chat_note(
+        &self,
+        scope: &MemoryScope,
+        text: &str,
+        withdraw: bool,
+    ) -> Result<bool, String> {
         let content = text.trim();
-        if content.is_empty() { return Ok(false); }
+        if content.is_empty() {
+            return Ok(false);
+        }
         let now = unix_now_f64();
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let tx = guard.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let tx = guard
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
         let key = scope.as_db_str();
-        let (id, count): (Option<i64>, i64) = tx.query_row(
-            "SELECT MIN(id), COUNT(*) FROM memory_foresights
+        let (id, count): (Option<i64>, i64) = tx
+            .query_row(
+                "SELECT MIN(id), COUNT(*) FROM memory_foresights
              WHERE scope=?1 AND content=?2 AND status IN ('active','mentioned') AND expires_at>?3",
-            params![key,content,now], |r| Ok((r.get(0)?,r.get(1)?))
-        ).map_err(|e|e.to_string())?;
+                params![key, content, now],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| e.to_string())?;
         if withdraw {
-            if count != 1 { return Ok(false); }
+            if count != 1 {
+                return Ok(false);
+            }
             let n = tx.execute("UPDATE memory_foresights SET status='expired', updated_at=?1 WHERE id=?2 AND scope=?3",
                 params![now,id,key]).map_err(|e|e.to_string())?;
-            if n != 1 { return Ok(false); }
+            if n != 1 {
+                return Ok(false);
+            }
         } else if count == 0 {
             insert_foresight(&tx, scope, content, None, now + 7.0 * 86_400.0, now)?;
         }
-        tx.commit().map_err(|e|e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(true)
     }
 
@@ -1930,7 +1998,9 @@ impl MemoryStore {
                     )
                     .map_err(|e| format!("dedup query failed: {e}"))?;
                 let res = stmt
-                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+                    .query_map([], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                    })
                     .map_err(|e| format!("dedup map failed: {e}"))?
                     .filter_map(Result::ok)
                     .collect();
@@ -2001,7 +2071,11 @@ impl MemoryStore {
                     if has_contradiction(&a.content, &b.content) {
                         continue;
                     }
-                    let (target, victim) = if a.created >= b.created { (a, b) } else { (b, a) };
+                    let (target, victim) = if a.created >= b.created {
+                        (a, b)
+                    } else {
+                        (b, a)
+                    };
                     let mut tags: Vec<String> = target.tags.clone();
                     for t in &victim.tags {
                         if !tags.contains(t) {
@@ -2374,7 +2448,12 @@ mod tests {
 
         // Owner private profile, pinned memory, diary, lorebook, foresight, and regular memory
         store
-            .upsert_core_profile_slot(&MemoryScope::Owner, "identity", "程序员，养了一只橘猫", true)
+            .upsert_core_profile_slot(
+                &MemoryScope::Owner,
+                "identity",
+                "程序员，养了一只橘猫",
+                true,
+            )
             .unwrap();
         let mut pinned_in = MemoryCreateInput::new(SCOPE_OWNER, "主人对海鲜过敏，绝不要推荐海鲜");
         pinned_in.pinned = true;
@@ -2489,7 +2568,11 @@ mod tests {
             ))
             .unwrap();
         let group_bundle = store
-            .build_direct_context(&group_scope, "咪咪 面试 海鲜 周五开黑", &RetrievalOptions::default())
+            .build_direct_context(
+                &group_scope,
+                "咪咪 面试 海鲜 周五开黑",
+                &RetrievalOptions::default(),
+            )
             .unwrap();
         assert!(!group_bundle.stable_prefix.contains("程序员"));
         assert!(!group_bundle.stable_prefix.contains("海鲜过敏"));
@@ -2514,10 +2597,20 @@ mod tests {
 
         // Seed unconsolidated chats
         store
-            .add_chat_in_scope(&MemoryScope::Owner, "user", "我今年搬去杭州啦，明天要入职新公司好紧张", "nervous")
+            .add_chat_in_scope(
+                &MemoryScope::Owner,
+                "user",
+                "我今年搬去杭州啦，明天要入职新公司好紧张",
+                "nervous",
+            )
             .unwrap();
         store
-            .add_chat_in_scope(&MemoryScope::Owner, "mea", "哇恭喜搬家喵！明天入职加油，别紧张！", "happy")
+            .add_chat_in_scope(
+                &MemoryScope::Owner,
+                "mea",
+                "哇恭喜搬家喵！明天入职加油，别紧张！",
+                "happy",
+            )
             .unwrap();
 
         // Ready immediately with idle_seconds = 0, min_messages = 2
@@ -2583,7 +2676,10 @@ mod tests {
         let slots = store.list_core_profile_slots(&MemoryScope::Owner).unwrap();
         let nick = slots.iter().find(|s| s.slot_key == "nicknames").unwrap();
         assert_eq!(nick.content, "只许叫我阿明");
-        let focus = slots.iter().find(|s| s.slot_key == "current_focus").unwrap();
+        let focus = slots
+            .iter()
+            .find(|s| s.slot_key == "current_focus")
+            .unwrap();
         assert!(focus.content.contains("杭州"));
 
         // Old memory is soft-invalidated and NOT returned by active search

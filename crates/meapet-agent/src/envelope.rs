@@ -108,7 +108,9 @@ pub fn is_valid_message_type(t: &str) -> bool {
 pub fn validate_extensions(ext: &Map<String, Value>) -> Result<(), String> {
     for key in ext.keys() {
         let Some((ns, name)) = key.split_once('.') else {
-            return Err(format!("extension key '{key}' must be namespaced (e.g. vendor.key)"));
+            return Err(format!(
+                "extension key '{key}' must be namespaced (e.g. vendor.key)"
+            ));
         };
         if ns.is_empty() || name.is_empty() {
             return Err(format!("extension key '{key}' has empty namespace or key"));
@@ -118,9 +120,7 @@ pub fn validate_extensions(ext: &Map<String, Value>) -> Result<(), String> {
         .map(|v| v.len())
         .unwrap_or(usize::MAX);
     if encoded_len > MAX_EXTENSIONS_BYTES {
-        return Err(format!(
-            "extensions size {encoded_len} exceeds 64 KiB cap"
-        ));
+        return Err(format!("extensions size {encoded_len} exceeds 64 KiB cap"));
     }
     Ok(())
 }
@@ -206,7 +206,14 @@ mod tests {
         let bad = AgentEnvelope::new("chat.submit", "turn-1", "sess-1", "", Map::new(), bad_ext);
         assert!(bad.validate().is_err());
 
-        let mut v2 = AgentEnvelope::new("chat.submit", "turn-1", "sess-1", "", Map::new(), Map::new());
+        let mut v2 = AgentEnvelope::new(
+            "chat.submit",
+            "turn-1",
+            "sess-1",
+            "",
+            Map::new(),
+            Map::new(),
+        );
         v2.version = "2.0".to_string();
         assert!(v2.validate().is_err());
 

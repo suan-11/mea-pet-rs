@@ -276,7 +276,7 @@ fn known(word: &str, grants: &BTreeMap<String, Access>) -> bool {
         || grants.values().any(|a| a.aliases.iter().any(|s| s == word))
 }
 
-fn read_name<'a>(q: &'a str) -> (&'a str, &'a str) {
+fn read_name(q: &str) -> (&str, &str) {
     let q = strip_quotes(q);
     for (display, id) in [
         ("claude code", "claude-code"),

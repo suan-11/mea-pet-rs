@@ -229,7 +229,8 @@ impl TaskService {
             generator,
         };
         let reply = state.stage(
-            Destination::Generate(proposal), offer.origin,
+            Destination::Generate(proposal),
+            offer.origin,
             if offer.tag.is_some() {
                 "将用本机模型生成并测试技能，原材料留在本机。安装由你决定。".into()
             } else {

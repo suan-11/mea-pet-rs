@@ -231,7 +231,7 @@ fn endpoint(
             // fields even if the CLI advertised a tool or different settings.
             let answer = local
                 .server
-                .propose_with_budget(&local.model, &prompt, local.allow_load,budget)
+                .propose_with_budget(&local.model, &prompt, local.allow_load, budget)
                 .await
                 .map_err(|_| StatusCode::BAD_GATEWAY)?;
             if answer.len() > 65536
@@ -268,7 +268,10 @@ impl Author for Workflow {
         }
         let id = self.adapter.id;
         let (actual, _pins) = install::resolve(id, stop, deadline)?;
-        if self.images.as_ref().is_some_and(|expected| actual != *expected)
+        if self
+            .images
+            .as_ref()
+            .is_some_and(|expected| actual != *expected)
             || !current(self.resolve, &self.data, self.adapter)
         {
             return Err("程序或适配器版本已变化，未交接".into());

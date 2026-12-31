@@ -357,7 +357,7 @@ mod tests {
         assert_eq!(sent[3].1["authorization"], "Bearer fixture-local");
         let search: Value = serde_json::from_str(&sent[3].2).unwrap();
         assert_eq!(search["query"], "树叶 风");
-        assert!(!sent.iter().any(|c| c.0=="/api/chat"));
+        assert!(!sent.iter().any(|c| c.0 == "/api/chat"));
     }
 
     #[test]

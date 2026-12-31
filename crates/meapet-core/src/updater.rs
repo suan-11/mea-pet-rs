@@ -11,8 +11,7 @@ use meapet_config::UpdateConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const DEFAULT_RELEASE_PAGE_URL: &str =
-    "https://github.com/suan-11/mea-pet-rs/releases/latest";
+pub const DEFAULT_RELEASE_PAGE_URL: &str = "https://github.com/suan-11/mea-pet-rs/releases/latest";
 const CHECK_TIMEOUT_SECS: u64 = 10;
 const NOTES_DISPLAY_LIMIT: usize = 800;
 
@@ -95,10 +94,7 @@ pub fn sha256_from_sums_text(text: &str, asset_name: &str) -> String {
             .next()
             .unwrap_or("")
             .to_ascii_lowercase();
-        if name == needle
-            && digest.len() == 64
-            && digest.bytes().all(|b| b.is_ascii_hexdigit())
-        {
+        if name == needle && digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()) {
             return digest.to_ascii_lowercase();
         }
     }
@@ -139,7 +135,9 @@ pub async fn check_for_updates(current_version: &str, cfg: &UpdateConfig) -> Upd
         .build()
     {
         Ok(c) => c,
-        Err(e) => return UpdateCheckResult::error(current_version, format!("无法创建 HTTP 客户端: {e}")),
+        Err(e) => {
+            return UpdateCheckResult::error(current_version, format!("无法创建 HTTP 客户端: {e}"))
+        }
     };
 
     let resp = match client
@@ -177,17 +175,17 @@ pub async fn check_for_updates(current_version: &str, cfg: &UpdateConfig) -> Upd
         return UpdateCheckResult::error(current_version, "Release 元数据缺少 tag_name");
     }
 
-    let is_draft = payload.get("draft").and_then(Value::as_bool).unwrap_or(false);
+    let is_draft = payload
+        .get("draft")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let is_pre_flag = payload
         .get("prerelease")
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let parsed_pre = parse_version(tag).map(|v| v.3).unwrap_or(false);
     if is_draft || (!cfg.include_prerelease && (is_pre_flag || parsed_pre)) {
-        return UpdateCheckResult::error(
-            current_version,
-            "稳定更新通道不提供草稿或预发布版本",
-        );
+        return UpdateCheckResult::error(current_version, "稳定更新通道不提供草稿或预发布版本");
     }
 
     let Some(newer) = is_newer_version(tag, current_version) else {

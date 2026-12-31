@@ -54,22 +54,11 @@ pub enum AsrModelLayout {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum AsrDoctorStatus {
-    Ready {
-        provider: String,
-        detail: String,
-    },
-    MissingLibrary {
-        searched_paths: Vec<String>,
-    },
-    MissingModel {
-        path: String,
-    },
-    MissingEndpoint {
-        reason: String,
-    },
-    LoadFailed {
-        reason: String,
-    },
+    Ready { provider: String, detail: String },
+    MissingLibrary { searched_paths: Vec<String> },
+    MissingModel { path: String },
+    MissingEndpoint { reason: String },
+    LoadFailed { reason: String },
 }
 
 /// Cleans `SIL` tokens and excess whitespace from ASR output.
@@ -143,7 +132,10 @@ pub fn encode_pcm16_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
 }
 
 /// Discovers an offline sherpa-onnx ASR model inside `model_dir` (preferring `precision`).
-pub fn discover_asr_model_files(model_dir: &Path, precision: &str) -> Result<AsrModelLayout, String> {
+pub fn discover_asr_model_files(
+    model_dir: &Path,
+    precision: &str,
+) -> Result<AsrModelLayout, String> {
     if !model_dir.is_dir() {
         return Err(format!("ASR 模型目录不存在: {}", model_dir.display()));
     }
@@ -192,7 +184,10 @@ pub fn discover_asr_model_files(model_dir: &Path, precision: &str) -> Result<Asr
 
     // 1. SenseVoice (`model.int8.onnx` or `model.onnx`)
     if let Some(model) = find_name(&|n| n == "model.int8.onnx" || n == "model.onnx") {
-        let is_int8 = model.to_string_lossy().to_ascii_lowercase().contains(".int8.onnx");
+        let is_int8 = model
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .contains(".int8.onnx");
         return Ok(AsrModelLayout::SenseVoice {
             model,
             tokens,
@@ -217,7 +212,10 @@ pub fn discover_asr_model_files(model_dir: &Path, precision: &str) -> Result<Asr
     let w_enc = find_name(&|n| n.contains("encoder") && n.ends_with(".onnx"));
     let w_dec = find_name(&|n| n.contains("decoder") && n.ends_with(".onnx"));
     if let (Some(enc), Some(dec)) = (w_enc, w_dec) {
-        let is_int8 = enc.to_string_lossy().to_ascii_lowercase().contains(".int8.onnx");
+        let is_int8 = enc
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .contains(".int8.onnx");
         return Ok(AsrModelLayout::Whisper {
             encoder: enc,
             decoder: dec,
@@ -329,10 +327,7 @@ fn find_zipformer_transducer_files(
 }
 
 /// Honest probe for ASR readiness (`--doctor --doctor-format json`).
-pub fn probe_asr_status(
-    sherpa_lib: Option<&Path>,
-    asr_cfg: &VoiceAsrConfig,
-) -> AsrDoctorStatus {
+pub fn probe_asr_status(sherpa_lib: Option<&Path>, asr_cfg: &VoiceAsrConfig) -> AsrDoctorStatus {
     let provider = asr_cfg.provider.trim().to_ascii_lowercase();
     if provider == "openai_compatible" || provider == "http" || provider == "cloud" {
         let base = asr_cfg.api_base.trim();
@@ -440,8 +435,8 @@ impl OpenAiCompatibleAsrBackend {
         language: impl Into<String>,
     ) -> Result<Self, String> {
         let trimmed = api_base.trim().trim_end_matches('/');
-        let parsed = Url::parse(trimmed)
-            .map_err(|_| "ASR 接口地址不是合法的 http(s) URL".to_string())?;
+        let parsed =
+            Url::parse(trimmed).map_err(|_| "ASR 接口地址不是合法的 http(s) URL".to_string())?;
         if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
             return Err("ASR 接口地址必须使用 http 或 https 协议".to_string());
         }
@@ -504,7 +499,8 @@ impl AsrBackend for OpenAiCompatibleAsrBackend {
         body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
         let client = reqwest::blocking::Client::builder()
-            .no_proxy().redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| format!("无法创建 ASR HTTP 客户端: {e}"))?;
@@ -518,9 +514,7 @@ impl AsrBackend for OpenAiCompatibleAsrBackend {
         if !self.api_key.is_empty() {
             req = req.bearer_auth(&self.api_key);
         }
-        let resp = req
-            .send()
-            .map_err(|e| format!("ASR 网络请求失败: {e}"))?;
+        let resp = req.send().map_err(|e| format!("ASR 网络请求失败: {e}"))?;
         let status = resp.status();
         let text = resp.text().unwrap_or_default();
         if !status.is_success() {
@@ -930,8 +924,9 @@ type OfflineAcceptWaveformFn =
     unsafe extern "C" fn(*const SherpaOnnxOfflineStream, i32, *const c_float, i32);
 type OfflineDecodeStreamFn =
     unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer, *const SherpaOnnxOfflineStream);
-type OfflineGetResultFn =
-    unsafe extern "C" fn(*const SherpaOnnxOfflineStream) -> *const SherpaOnnxOfflineRecognizerResult;
+type OfflineGetResultFn = unsafe extern "C" fn(
+    *const SherpaOnnxOfflineStream,
+) -> *const SherpaOnnxOfflineRecognizerResult;
 type OfflineDestroyResultFn = unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizerResult);
 
 struct OnlineSherpaEngine {
@@ -1146,8 +1141,7 @@ impl SherpaOnnxAsrBackend {
             } => {
                 let c_model = path_to_cstring(&model)?;
                 let c_tokens = path_to_cstring(&tokens)?;
-                let c_lang =
-                    CString::new(normalize_asr_language_hint(language, true)).unwrap();
+                let c_lang = CString::new(normalize_asr_language_hint(language, true)).unwrap();
 
                 let mut cfg: SherpaOnnxOfflineRecognizerConfig = unsafe { std::mem::zeroed() };
                 cfg.feat_config.sample_rate = VOICE_VAD_SAMPLE_RATE as i32;
@@ -1273,16 +1267,66 @@ impl SherpaOnnxAsrBackend {
         lib_path: &Path,
         cfg: &SherpaOnnxOnlineRecognizerConfig,
     ) -> Result<OnlineSherpaEngine, String> {
-        let create = load_sherpa_sym!(lib, lib_path, "SherpaOnnxCreateOnlineRecognizer", CreateOnlineRecFn);
-        let destroy = load_sherpa_sym!(lib, lib_path, "SherpaOnnxDestroyOnlineRecognizer", DestroyOnlineRecFn);
-        let create_stream = load_sherpa_sym!(lib, lib_path, "SherpaOnnxCreateOnlineStream", CreateOnlineStreamFn);
-        let destroy_stream = load_sherpa_sym!(lib, lib_path, "SherpaOnnxDestroyOnlineStream", DestroyOnlineStreamFn);
-        let accept_waveform = load_sherpa_sym!(lib, lib_path, "SherpaOnnxOnlineStreamAcceptWaveform", OnlineAcceptWaveformFn);
-        let input_finished = load_sherpa_sym!(lib, lib_path, "SherpaOnnxOnlineStreamInputFinished", OnlineInputFinishedFn);
-        let is_ready = load_sherpa_sym!(lib, lib_path, "SherpaOnnxIsOnlineStreamReady", OnlineIsReadyFn);
-        let decode_stream = load_sherpa_sym!(lib, lib_path, "SherpaOnnxDecodeOnlineStream", OnlineDecodeStreamFn);
-        let get_result = load_sherpa_sym!(lib, lib_path, "SherpaOnnxGetOnlineStreamResult", OnlineGetResultFn);
-        let destroy_result = load_sherpa_sym!(lib, lib_path, "SherpaOnnxDestroyOnlineRecognizerResult", OnlineDestroyResultFn);
+        let create = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxCreateOnlineRecognizer",
+            CreateOnlineRecFn
+        );
+        let destroy = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxDestroyOnlineRecognizer",
+            DestroyOnlineRecFn
+        );
+        let create_stream = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxCreateOnlineStream",
+            CreateOnlineStreamFn
+        );
+        let destroy_stream = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxDestroyOnlineStream",
+            DestroyOnlineStreamFn
+        );
+        let accept_waveform = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxOnlineStreamAcceptWaveform",
+            OnlineAcceptWaveformFn
+        );
+        let input_finished = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxOnlineStreamInputFinished",
+            OnlineInputFinishedFn
+        );
+        let is_ready = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxIsOnlineStreamReady",
+            OnlineIsReadyFn
+        );
+        let decode_stream = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxDecodeOnlineStream",
+            OnlineDecodeStreamFn
+        );
+        let get_result = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxGetOnlineStreamResult",
+            OnlineGetResultFn
+        );
+        let destroy_result = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxDestroyOnlineRecognizerResult",
+            OnlineDestroyResultFn
+        );
 
         let handle = unsafe { create(cfg) };
         if handle.is_null() {
@@ -1307,14 +1351,54 @@ impl SherpaOnnxAsrBackend {
         lib_path: &Path,
         cfg: &SherpaOnnxOfflineRecognizerConfig,
     ) -> Result<OfflineSherpaEngine, String> {
-        let create = load_sherpa_sym!(lib, lib_path, "SherpaOnnxCreateOfflineRecognizer", CreateOfflineRecFn);
-        let destroy = load_sherpa_sym!(lib, lib_path, "SherpaOnnxDestroyOfflineRecognizer", DestroyOfflineRecFn);
-        let create_stream = load_sherpa_sym!(lib, lib_path, "SherpaOnnxCreateOfflineStream", CreateOfflineStreamFn);
-        let destroy_stream = load_sherpa_sym!(lib, lib_path, "SherpaOnnxDestroyOfflineStream", DestroyOfflineStreamFn);
-        let accept_waveform = load_sherpa_sym!(lib, lib_path, "SherpaOnnxAcceptWaveformOffline", OfflineAcceptWaveformFn);
-        let decode_stream = load_sherpa_sym!(lib, lib_path, "SherpaOnnxDecodeOfflineStream", OfflineDecodeStreamFn);
-        let get_result = load_sherpa_sym!(lib, lib_path, "SherpaOnnxGetOfflineStreamResult", OfflineGetResultFn);
-        let destroy_result = load_sherpa_sym!(lib, lib_path, "SherpaOnnxDestroyOfflineRecognizerResult", OfflineDestroyResultFn);
+        let create = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxCreateOfflineRecognizer",
+            CreateOfflineRecFn
+        );
+        let destroy = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxDestroyOfflineRecognizer",
+            DestroyOfflineRecFn
+        );
+        let create_stream = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxCreateOfflineStream",
+            CreateOfflineStreamFn
+        );
+        let destroy_stream = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxDestroyOfflineStream",
+            DestroyOfflineStreamFn
+        );
+        let accept_waveform = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxAcceptWaveformOffline",
+            OfflineAcceptWaveformFn
+        );
+        let decode_stream = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxDecodeOfflineStream",
+            OfflineDecodeStreamFn
+        );
+        let get_result = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxGetOfflineStreamResult",
+            OfflineGetResultFn
+        );
+        let destroy_result = load_sherpa_sym!(
+            lib,
+            lib_path,
+            "SherpaOnnxDestroyOfflineRecognizerResult",
+            OfflineDestroyResultFn
+        );
 
         let handle = unsafe { create(cfg) };
         if handle.is_null() {
@@ -1418,9 +1502,15 @@ mod tests {
         fs::write(dir.join("model.int8.onnx"), b"int8").unwrap();
 
         let layout = discover_asr_model_files(&dir, "int8").unwrap();
-        assert!(matches!(layout, AsrModelLayout::SenseVoice { is_int8: true, .. }));
+        assert!(matches!(
+            layout,
+            AsrModelLayout::SenseVoice { is_int8: true, .. }
+        ));
         let layout_fp = discover_asr_model_files(&dir, "fp32").unwrap();
-        assert!(matches!(layout_fp, AsrModelLayout::SenseVoice { is_int8: false, .. }));
+        assert!(matches!(
+            layout_fp,
+            AsrModelLayout::SenseVoice { is_int8: false, .. }
+        ));
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1428,7 +1518,8 @@ mod tests {
     #[test]
     fn http_recognition_omits_automatic_language_and_sends_a_short_tag() {
         for (input, expected) in [("auto", ""), ("zh-CN", "zh"), ("ja", "ja")] {
-            let backend = OpenAiCompatibleAsrBackend::new("http://127.0.0.1", "", "", input).unwrap();
+            let backend =
+                OpenAiCompatibleAsrBackend::new("http://127.0.0.1", "", "", input).unwrap();
             assert_eq!(backend.language, expected);
         }
     }
@@ -1465,9 +1556,7 @@ mod tests {
         assert!(!dbg.contains("sk-secret-asr-key"));
         assert!(dbg.contains("***"));
 
-        let tone: Vec<f32> = (0..8000)
-            .map(|i| ((i as f32) * 0.1).sin() * 0.3)
-            .collect();
+        let tone: Vec<f32> = (0..8000).map(|i| ((i as f32) * 0.1).sin() * 0.3).collect();
         let res = tokio::task::spawn_blocking(move || backend.transcribe(&tone, 16_000))
             .await
             .unwrap()
@@ -1553,7 +1642,10 @@ mod tests {
             assert_eq!(spec.channels, 1);
             let samples: Vec<_> = match spec.sample_format {
                 hound::SampleFormat::Float => reader.samples::<f32>().map(Result::unwrap).collect(),
-                hound::SampleFormat::Int => reader.samples::<i16>().map(|v| v.unwrap() as f32 / 32768.0).collect(),
+                hound::SampleFormat::Int => reader
+                    .samples::<i16>()
+                    .map(|v| v.unwrap() as f32 / 32768.0)
+                    .collect(),
             };
             let text = backend.transcribe(&samples, spec.sample_rate).unwrap();
             eprintln!("Local ASR round trip: {text}");

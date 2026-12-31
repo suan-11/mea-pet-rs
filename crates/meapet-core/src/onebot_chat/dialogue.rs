@@ -26,7 +26,9 @@ impl State {
     fn question_ready(&mut self, key: &str, cancelled: bool) {
         let key = key.strip_prefix("topic.").unwrap_or(key);
         if let Some((seal, since, Pending::Need(_))) = self.pending.as_mut() {
-            if seal != key { return; }
+            if seal != key {
+                return;
+            }
             if cancelled {
                 self.pending = None;
             } else {
@@ -53,14 +55,20 @@ impl AppRuntime {
         let options = fields
             .remove("_choices")
             .and_then(|v| v.as_str().map(str::to_owned));
-        let status = value["output"].take().as_str().unwrap_or_default().to_owned();
+        let status = value["output"]
+            .take()
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         let Some(fact) = fact else {
             value["output"] = json!(format!("【系统状态】{status}"));
             return value;
         };
         match self.talk_to_owner(turn, fact).await {
             Ok(reply) => {
-                if let Some(choices)=options { value["choices_text"]=json!(choices); }
+                if let Some(choices) = options {
+                    value["choices_text"] = json!(choices);
+                }
                 value["output"] = json!(reply);
                 value["source"] = json!("chat_model");
             }
@@ -69,7 +77,10 @@ impl AppRuntime {
                 // never turn a pending field into a pre-written character line.
                 value["source"] = json!("system");
                 value["output"] = if status.is_empty() {
-                    json!(format!("【系统状态】{}，补问未生成，本次没有发送。", why.label()))
+                    json!(format!(
+                        "【系统状态】{}，补问未生成，本次没有发送。",
+                        why.label()
+                    ))
                 } else {
                     json!(format!("【系统状态】{} · {}", why.label(), status))
                 };
@@ -78,7 +89,12 @@ impl AppRuntime {
         value
     }
 
-    pub(super) async fn voice_qq_plan(&self, req: &Value, mut turn:Turn, mut value: Value) -> Value {
+    pub(super) async fn voice_qq_plan(
+        &self,
+        req: &Value,
+        mut turn: Turn,
+        mut value: Value,
+    ) -> Value {
         if value["kind"] != "onebot_review" {
             if value["qq_next"].is_string() {
                 self.onebot_chat.lock().unwrap().next_choice = turn.choice.clone();
@@ -88,7 +104,10 @@ impl AppRuntime {
             }
             let answer = self.owner_answer(&turn, value).await;
             if let Some(key) = answer["qq_next"].as_str() {
-                self.onebot_chat.lock().unwrap().question_ready(key, turn.cancelled());
+                self.onebot_chat
+                    .lock()
+                    .unwrap()
+                    .question_ready(key, turn.cancelled());
             }
             return answer;
         }

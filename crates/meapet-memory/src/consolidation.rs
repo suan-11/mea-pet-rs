@@ -460,13 +460,19 @@ pub fn apply_consolidation_output_conn(
     let result = (|| -> Result<(ConsolidationApplyReport, Vec<(i64, String)>), String> {
         // The model can nominate evidence but never supply an unverified fact.
         // Re-read the pending rows under the transaction before using any ID.
-        if batch.chats.is_empty() || parsed_scope.as_db_str() != batch.scope
-            || load_pending_batch_conn(conn, &batch.scope, batch.chats.len())?.as_ref() != Some(batch)
+        if batch.chats.is_empty()
+            || parsed_scope.as_db_str() != batch.scope
+            || load_pending_batch_conn(conn, &batch.scope, batch.chats.len())?.as_ref()
+                != Some(batch)
         {
             return Err("待整理对话已变更，请重新读取后再试。".into());
         }
         let profile_updated = crate::profile::consolidate(
-            conn, batch, &output.profile_updates, core_profile_max_chars, finished_at,
+            conn,
+            batch,
+            &output.profile_updates,
+            core_profile_max_chars,
+            finished_at,
         )?;
 
         // 2. Insert new memories + bi-temporal soft invalidation on `supersedes_id`
@@ -506,12 +512,12 @@ pub fn apply_consolidation_output_conn(
             let emotion = op.emotion.trim().to_string();
             let tags_json = serde_json::to_string(&op.tags).unwrap_or_else(|_| "[]".into());
             let entities_json = serde_json::to_string(&op.entities).unwrap_or_else(|_| "[]".into());
-            let valid_from = parse_iso_date_unix(op.valid_from_date.as_deref()).or(Some(finished_at));
+            let valid_from =
+                parse_iso_date_unix(op.valid_from_date.as_deref()).or(Some(finished_at));
             let valid_until = parse_iso_date_unix(op.valid_until_date.as_deref());
-            let fts_tokens =
-                compose_memory_fts_tokens(content, &op.tags, &op.entities, &emotion);
-            let sparse_json = serde_json::to_string(&compute_embedding(content))
-                .unwrap_or_else(|_| "[]".into());
+            let fts_tokens = compose_memory_fts_tokens(content, &op.tags, &op.entities, &emotion);
+            let sparse_json =
+                serde_json::to_string(&compute_embedding(content)).unwrap_or_else(|_| "[]".into());
 
             conn.execute(
                 "INSERT INTO memories (

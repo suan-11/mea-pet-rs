@@ -57,7 +57,9 @@ impl CapturedImage {
             .and_then(|n| n.checked_mul(4))
             .ok_or_else(|| CaptureError::Failed("截图尺寸溢出。".to_string()))?;
         if width == 0 || height == 0 || rgba.len() != expected {
-            return Err(CaptureError::Failed("截图像素缓冲区尺寸不合法。".to_string()));
+            return Err(CaptureError::Failed(
+                "截图像素缓冲区尺寸不合法。".to_string(),
+            ));
         }
         let mut png_bytes = Vec::new();
         let encoder = PngEncoder::new(&mut png_bytes);
@@ -150,8 +152,11 @@ mod win32_capture {
 
     #[link(name = "user32")]
     extern "system" {
-        fn PrintWindow(hwnd: HWND, hdc_blt: windows_sys::Win32::Graphics::Gdi::HDC, n_flags: u32)
-            -> BOOL;
+        fn PrintWindow(
+            hwnd: HWND,
+            hdc_blt: windows_sys::Win32::Graphics::Gdi::HDC,
+            n_flags: u32,
+        ) -> BOOL;
     }
 
     pub fn capture_in_memory(scope: &CaptureScope) -> Result<CapturedImage, CaptureError> {
@@ -244,7 +249,10 @@ mod win32_capture {
             matched_minimized: false,
         };
         unsafe {
-            EnumWindows(Some(enum_windows_cb), (&mut state as *mut EnumState) as LPARAM);
+            EnumWindows(
+                Some(enum_windows_cb),
+                (&mut state as *mut EnumState) as LPARAM,
+            );
         }
         if let Some(target) = state.found {
             Ok(target)
@@ -261,7 +269,11 @@ mod win32_capture {
 
     /// Captures strictly the target HWND via `PrintWindow` so overlaying private windows
     /// (password managers, chat windows, etc.) are NEVER captured from the composite desktop.
-    fn capture_window_gdi(hwnd: HWND, width: u32, height: u32) -> Result<CapturedImage, CaptureError> {
+    fn capture_window_gdi(
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+    ) -> Result<CapturedImage, CaptureError> {
         let w = width.min(8192);
         let h = height.min(8192);
         if w == 0 || h == 0 {
@@ -271,18 +283,24 @@ mod win32_capture {
         unsafe {
             let screen_dc = GetDC(ptr::null_mut());
             if screen_dc.is_null() {
-                return Err(CaptureError::Unavailable("无法获取桌面设备上下文。".to_string()));
+                return Err(CaptureError::Unavailable(
+                    "无法获取桌面设备上下文。".to_string(),
+                ));
             }
             let mem_dc = CreateCompatibleDC(screen_dc);
             if mem_dc.is_null() {
                 ReleaseDC(ptr::null_mut(), screen_dc);
-                return Err(CaptureError::Failed("CreateCompatibleDC 失败。".to_string()));
+                return Err(CaptureError::Failed(
+                    "CreateCompatibleDC 失败。".to_string(),
+                ));
             }
             let bmp = CreateCompatibleBitmap(screen_dc, w as i32, h as i32);
             if bmp.is_null() {
                 DeleteDC(mem_dc);
                 ReleaseDC(ptr::null_mut(), screen_dc);
-                return Err(CaptureError::Failed("CreateCompatibleBitmap 失败。".to_string()));
+                return Err(CaptureError::Failed(
+                    "CreateCompatibleBitmap 失败。".to_string(),
+                ));
             }
             let old = SelectObject(mem_dc, bmp);
             let mut printed = PrintWindow(hwnd, mem_dc, PW_RENDERFULLCONTENT);
@@ -361,30 +379,28 @@ mod win32_capture {
         unsafe {
             let screen_dc = GetDC(ptr::null_mut());
             if screen_dc.is_null() {
-                return Err(CaptureError::Unavailable("无法获取桌面设备上下文。".to_string()));
+                return Err(CaptureError::Unavailable(
+                    "无法获取桌面设备上下文。".to_string(),
+                ));
             }
             let mem_dc = CreateCompatibleDC(screen_dc);
             if mem_dc.is_null() {
                 ReleaseDC(ptr::null_mut(), screen_dc);
-                return Err(CaptureError::Failed("CreateCompatibleDC 失败。".to_string()));
+                return Err(CaptureError::Failed(
+                    "CreateCompatibleDC 失败。".to_string(),
+                ));
             }
             let bmp = CreateCompatibleBitmap(screen_dc, w as i32, h as i32);
             if bmp.is_null() {
                 DeleteDC(mem_dc);
                 ReleaseDC(ptr::null_mut(), screen_dc);
-                return Err(CaptureError::Failed("CreateCompatibleBitmap 失败。".to_string()));
+                return Err(CaptureError::Failed(
+                    "CreateCompatibleBitmap 失败。".to_string(),
+                ));
             }
             let old = SelectObject(mem_dc, bmp);
             let blt_ok = BitBlt(
-                mem_dc,
-                0,
-                0,
-                w as i32,
-                h as i32,
-                screen_dc,
-                region.x,
-                region.y,
-                SRCCOPY,
+                mem_dc, 0, 0, w as i32, h as i32, screen_dc, region.x, region.y, SRCCOPY,
             );
             if blt_ok == 0 {
                 SelectObject(mem_dc, old);
@@ -418,7 +434,9 @@ mod win32_capture {
             if copied <= 0 {
                 return 1;
             }
-            let title = String::from_utf16_lossy(&buf[..copied as usize]).trim().to_string();
+            let title = String::from_utf16_lossy(&buf[..copied as usize])
+                .trim()
+                .to_string();
             if title.is_empty() {
                 return 1;
             }
@@ -473,7 +491,8 @@ mod linux_capture {
             }
             CaptureScope::Application { .. } => {
                 return Err(CaptureError::Unavailable(
-                    "Wayland 内存截屏暂不支持按应用标题自动定位窗口，请选择全屏或区域。".to_string(),
+                    "Wayland 内存截屏暂不支持按应用标题自动定位窗口，请选择全屏或区域。"
+                        .to_string(),
                 ));
             }
         }
@@ -482,7 +501,9 @@ mod linux_capture {
             .output()
             .map_err(|_| CaptureError::Unavailable("未找到 grim Wayland 截屏工具。".to_string()))?;
         if !out.status.success() || out.stdout.is_empty() {
-            return Err(CaptureError::Failed("grim Wayland 内存截屏失败。".to_string()));
+            return Err(CaptureError::Failed(
+                "grim Wayland 内存截屏失败。".to_string(),
+            ));
         }
         let img = image::load_from_memory(&out.stdout)
             .map_err(|e| CaptureError::Failed(format!("解码内存 PNG 失败: {e}")))?;

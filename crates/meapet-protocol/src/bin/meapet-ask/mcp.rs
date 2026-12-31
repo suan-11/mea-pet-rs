@@ -59,10 +59,15 @@ fn handle(req: &Value, session: &str, initialized: &mut bool) -> Option<Value> {
     let params = &req["params"];
     let result = match req["method"].as_str()? {
         "initialize" => {
-            let version = match params["protocolVersion"].as_str() {
-                Some(v @ ("2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05")) => v,
-                _ => "2025-03-26",
-            };
+            let version = params["protocolVersion"]
+                .as_str()
+                .filter(|v| {
+                    matches!(
+                        *v,
+                        "2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05"
+                    )
+                })
+                .unwrap_or("2025-03-26");
             *initialized = true;
             json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false}},
                 "serverInfo":{"name":"meapet-quiet","version":env!("CARGO_PKG_VERSION")}})

@@ -64,7 +64,10 @@ impl fmt::Display for Live2dError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Live2dError::FeatureDisabled => {
-                write!(f, "Live2D support is disabled (enable `meapet-live2d-sys/cubism`)")
+                write!(
+                    f,
+                    "Live2D support is disabled (enable `meapet-live2d-sys/cubism`)"
+                )
             }
             Live2dError::InvalidString(msg) => write!(f, "invalid Live2D string/path: {msg}"),
             Live2dError::InitFailed(msg) => write!(f, "Live2D Cubism init failed: {msg}"),
@@ -112,9 +115,8 @@ mod imp {
     }
 
     fn to_cstring(s: &str, label: &str) -> Result<CString, Live2dError> {
-        CString::new(s).map_err(|_| {
-            Live2dError::InvalidString(format!("{label} contains interior NUL byte"))
-        })
+        CString::new(s)
+            .map_err(|_| Live2dError::InvalidString(format!("{label} contains interior NUL byte")))
     }
 
     pub(crate) fn runtime_init() -> Result<(), Live2dError> {
@@ -166,8 +168,10 @@ mod imp {
         pub(crate) fn framing(&self) -> Result<[f32; 4], Live2dError> {
             let mut bounds = [0.0; 4];
             let rc = unsafe { ffi::meapet_live2d_get_framing(self.0, bounds.as_mut_ptr()) };
-            if rc != 0 || !bounds.iter().all(|v| v.is_finite())
-                || bounds[2] <= bounds[0] || bounds[3] <= bounds[1]
+            if rc != 0
+                || !bounds.iter().all(|v| v.is_finite())
+                || bounds[2] <= bounds[0]
+                || bounds[3] <= bounds[1]
             {
                 return Err(Live2dError::OperationFailed("invalid model bounds".into()));
             }
@@ -390,7 +394,10 @@ impl Live2dRuntime {
 
     /// Loads a `.model3.json` model and binds its premultiplied PNG textures on the
     /// active OpenGL context.
-    pub fn load_model(&self, model3_json_path: impl AsRef<Path>) -> Result<Live2dModel, Live2dError> {
+    pub fn load_model(
+        &self,
+        model3_json_path: impl AsRef<Path>,
+    ) -> Result<Live2dModel, Live2dError> {
         let handle = imp::ModelHandle::load(model3_json_path.as_ref())?;
         Ok(Live2dModel {
             handle,
@@ -503,7 +510,10 @@ mod tests {
     #[test]
     fn disabled_feature_returns_feature_disabled_without_sdk() {
         assert!(!is_cubism_enabled());
-        assert_eq!(Live2dRuntime::init().err(), Some(Live2dError::FeatureDisabled));
+        assert_eq!(
+            Live2dRuntime::init().err(),
+            Some(Live2dError::FeatureDisabled)
+        );
         assert_eq!(Live2dRuntime::last_error(), "");
     }
 }

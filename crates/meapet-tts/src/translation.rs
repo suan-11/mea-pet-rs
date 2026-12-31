@@ -130,7 +130,8 @@ impl TranslationService {
             .filter(|s| !s.is_empty())
             .collect();
         let client = reqwest::Client::builder()
-            .no_proxy().redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(TRANSLATE_TIMEOUT_SECS))
             .build()
             .unwrap_or_else(|_| {
@@ -248,7 +249,8 @@ impl TranslationService {
                 } else {
                     "https://libretranslate.com/translate".to_string()
                 };
-                let parsed = Url::parse(&endpoint).map_err(|_| "invalid translation url".to_string())?;
+                let parsed =
+                    Url::parse(&endpoint).map_err(|_| "invalid translation url".to_string())?;
                 if !matches!(parsed.scheme(), "http" | "https") {
                     return Err("translation endpoint must be http(s)".to_string());
                 }
@@ -340,11 +342,26 @@ mod tests {
 
     #[test]
     fn language_relation_distinguishes_zh_ja_en_scripts() {
-        assert_eq!(voice_text_language_relation("こんにちは！", "ja"), LanguageRelation::Match);
-        assert_eq!(voice_text_language_relation("你好世界", "ja"), LanguageRelation::Mismatch);
-        assert_eq!(voice_text_language_relation("你好世界", "zh"), LanguageRelation::Match);
-        assert_eq!(voice_text_language_relation("Hello world", "en"), LanguageRelation::Match);
-        assert_eq!(voice_text_language_relation("12345!!!", "ja"), LanguageRelation::Neutral);
+        assert_eq!(
+            voice_text_language_relation("こんにちは！", "ja"),
+            LanguageRelation::Match
+        );
+        assert_eq!(
+            voice_text_language_relation("你好世界", "ja"),
+            LanguageRelation::Mismatch
+        );
+        assert_eq!(
+            voice_text_language_relation("你好世界", "zh"),
+            LanguageRelation::Match
+        );
+        assert_eq!(
+            voice_text_language_relation("Hello world", "en"),
+            LanguageRelation::Match
+        );
+        assert_eq!(
+            voice_text_language_relation("12345!!!", "ja"),
+            LanguageRelation::Neutral
+        );
     }
 
     #[tokio::test]
@@ -378,7 +395,10 @@ mod tests {
                     let c = Arc::clone(&calls_srv);
                     move || async move {
                         c.fetch_add(1, Ordering::SeqCst);
-                        (StatusCode::OK, "{\"translatedText\":\"おはようございます！\"}")
+                        (
+                            StatusCode::OK,
+                            "{\"translatedText\":\"おはようございます！\"}",
+                        )
                     }
                 }),
             );

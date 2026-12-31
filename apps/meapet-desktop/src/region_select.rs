@@ -53,9 +53,7 @@ mod win32_region {
         TRANSPARENT,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        ReleaseCapture, SetCapture, VK_ESCAPE,
-    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
         GetSystemMetrics, GetWindowLongPtrW, LoadCursorW, PostQuitMessage, RegisterClassW,
@@ -197,7 +195,13 @@ mod win32_region {
                         let w = (r.right - r.left).max(0);
                         let h = (r.bottom - r.top).max(0);
                         let dim = to_wide(&format!("{w} × {h} px"));
-                        TextOutW(hdc, r.left + 6, (r.top - 22).max(4), dim.as_ptr(), (dim.len() - 1) as i32);
+                        TextOutW(
+                            hdc,
+                            r.left + 6,
+                            (r.top - 22).max(4),
+                            dim.as_ptr(),
+                            (dim.len() - 1) as i32,
+                        );
                     }
                 }
                 EndPaint(hwnd, &ps);

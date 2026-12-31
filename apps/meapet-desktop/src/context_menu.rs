@@ -40,12 +40,8 @@ pub struct ContextMenuState {
 }
 
 /// Opens the pet right-click context menu at `(screen_x, screen_y)` without blocking the caller.
-pub fn show_pet_context_menu<F>(
-    screen_x: i32,
-    screen_y: i32,
-    state: ContextMenuState,
-    on_action: F,
-) where
+pub fn show_pet_context_menu<F>(screen_x: i32, screen_y: i32, state: ContextMenuState, on_action: F)
+where
     F: Fn(ContextMenuAction) + Send + 'static,
 {
     #[cfg(target_os = "windows")]
@@ -202,14 +198,29 @@ mod win32_menu {
                 AppendMenuW(menu, MF_STRING, id, to_wide(label).as_ptr());
             }
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
-            AppendMenuW(menu, MF_STRING, CMD_PAT_HEAD, to_wide("摸摸头互动").as_ptr());
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_PAT_HEAD,
+                to_wide("摸摸头互动").as_ptr(),
+            );
             let voice_label = if state.voice_listening {
                 "停止语音收音"
             } else {
                 "开始语音输入"
             };
-            AppendMenuW(menu, MF_STRING, CMD_TOGGLE_VOICE, to_wide(voice_label).as_ptr());
-            AppendMenuW(menu, MF_STRING, CMD_WATCH_NOW, to_wide("立即看屏观察（需单次确认）").as_ptr());
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_TOGGLE_VOICE,
+                to_wide(voice_label).as_ptr(),
+            );
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_WATCH_NOW,
+                to_wide("立即看屏观察（需单次确认）").as_ptr(),
+            );
             let appearance = CreatePopupMenu();
             if !appearance.is_null() {
                 for (id, label) in [
@@ -230,7 +241,13 @@ mod win32_menu {
                     };
                     AppendMenuW(appearance, flags, id, to_wide(label).as_ptr());
                 }
-                if AppendMenuW(menu, MF_POPUP, appearance as usize, to_wide("形象").as_ptr()) == 0 {
+                if AppendMenuW(
+                    menu,
+                    MF_POPUP,
+                    appearance as usize,
+                    to_wide("形象").as_ptr(),
+                ) == 0
+                {
                     DestroyMenu(appearance);
                 }
             }
@@ -246,7 +263,12 @@ mod win32_menu {
                     ] {
                         AppendMenuW(tokens, MF_STRING, id, to_wide(label).as_ptr());
                     }
-                    AppendMenuW(menu, MF_POPUP, tokens as usize, to_wide("Agent 控制令牌").as_ptr());
+                    AppendMenuW(
+                        menu,
+                        MF_POPUP,
+                        tokens as usize,
+                        to_wide("Agent 控制令牌").as_ptr(),
+                    );
                 }
             }
 
@@ -286,8 +308,18 @@ mod win32_menu {
                 CMD_TOGGLE_STANDBY,
                 to_wide("待机点击穿透").as_ptr(),
             );
-            AppendMenuW(menu, MF_STRING, CMD_CANCEL_TURN, to_wide("取消当前回复").as_ptr());
-            AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATES, to_wide("检查更新").as_ptr());
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_CANCEL_TURN,
+                to_wide("取消当前回复").as_ptr(),
+            );
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_CHECK_UPDATES,
+                to_wide("检查更新").as_ptr(),
+            );
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
             AppendMenuW(menu, MF_STRING, CMD_QUIT, to_wide("退出 MeaPet").as_ptr());
 
@@ -332,15 +364,38 @@ mod win32_menu {
     #[test]
     fn appearance_menu_exposes_only_remembered_sources() {
         use super::ContextMenuAction::*;
-        for (has_sprite, has_model) in [(false, false), (true, false), (false, true), (true, true)] {
-            let state = ContextMenuState { has_sprite, has_model, ..Default::default() };
+        for (has_sprite, has_model) in [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let state = ContextMenuState {
+                has_sprite,
+                has_model,
+                ..Default::default()
+            };
             assert_eq!(appearance_action(2040, state), Some(ChooseSprite));
             assert_eq!(appearance_action(2041, state), Some(ChooseLive2d));
-            assert_eq!(appearance_action(2042, state), has_sprite.then_some(UseSprite));
-            assert_eq!(appearance_action(2043, state), has_model.then_some(UseLive2d));
+            assert_eq!(
+                appearance_action(2042, state),
+                has_sprite.then_some(UseSprite)
+            );
+            assert_eq!(
+                appearance_action(2043, state),
+                has_model.then_some(UseLive2d)
+            );
             assert_eq!(appearance_action(2044, state), Some(UseDefaultAppearance));
-            assert_eq!(appearance_action(2045, state), state.live2d.then_some(AutoFitLive2d));
-            assert_eq!(appearance_action(2045, ContextMenuState {live2d:true, ..state}), Some(AutoFitLive2d));
+            assert_eq!(
+                appearance_action(2045, state),
+                state.live2d.then_some(AutoFitLive2d)
+            );
+            assert_eq!(
+                appearance_action(
+                    2045,
+                    ContextMenuState {
+                        live2d: true,
+                        ..state
+                    }
+                ),
+                Some(AutoFitLive2d)
+            );
             assert_eq!(appearance_action(0, state), None);
         }
     }

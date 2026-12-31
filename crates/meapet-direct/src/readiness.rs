@@ -15,15 +15,20 @@ fn catalog_id(row: &Value, ollama: bool) -> Option<&str> {
 
 // Discovery is for an explicit selection only. A returned name does not
 // establish that a model is loaded, free, or supports any particular input.
-fn catalog_rows(result: &Value, ollama: bool) -> Result<Vec<(String, ModelMetadata)>, &'static str> {
+fn catalog_rows(
+    result: &Value,
+    ollama: bool,
+) -> Result<Vec<(String, ModelMetadata)>, &'static str> {
     let rows = if ollama {
         result["models"].as_array()
     } else {
-        result["data"].as_array()
+        result["data"]
+            .as_array()
             .or_else(|| result["models"].as_array())
             .or_else(|| result["data"]["models"].as_array())
             .or_else(|| result.as_array())
-    }.ok_or("format")?;
+    }
+    .ok_or("format")?;
     let mut seen = std::collections::HashSet::new();
     let mut names = Vec::new();
     for row in rows {
@@ -33,19 +38,28 @@ fn catalog_rows(result: &Value, ollama: bool) -> Result<Vec<(String, ModelMetada
             .or_else(|| row.get("name")?.as_str());
         let Some(id) = id.filter(|s| {
             !s.is_empty() && s.len() <= 160 && s.trim() == *s && !s.chars().any(char::is_control)
-        }) else { continue };
+        }) else {
+            continue;
+        };
         if seen.insert(id) {
-            if names.len() == 4096 { return Err("too_large"); }
+            if names.len() == 4096 {
+                return Err("too_large");
+            }
             names.push((id.to_owned(), ModelMetadata::listed(row)));
         }
     }
-    if names.is_empty() && !rows.is_empty() { return Err("format"); }
+    if names.is_empty() && !rows.is_empty() {
+        return Err("format");
+    }
     Ok(names)
 }
 
 #[cfg(test)]
 fn offered_models(result: &Value, ollama: bool) -> Result<Vec<String>, &'static str> {
-    Ok(catalog_rows(result, ollama)?.into_iter().map(|(name, _)| name).collect())
+    Ok(catalog_rows(result, ollama)?
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect())
 }
 
 pub(super) fn running_ollama<'a>(
@@ -93,7 +107,10 @@ impl DirectClient {
         allow_load: bool,
         vision: bool,
     ) -> Result<Option<u32>, String> {
-        Ok(self.ready_limits(model, strata, allow_load, vision).await?.0)
+        Ok(self
+            .ready_limits(model, strata, allow_load, vision)
+            .await?
+            .0)
     }
 
     /// Context and output limits must come from the very same model record.
@@ -108,8 +125,13 @@ impl DirectClient {
             Ok(info) => info,
             // A manually named chat endpoint need not implement a model catalog.
             // Never infer "loaded" or retry an inference from this fallback.
-            Err(e) if !strata && self.config.protocol != DirectProtocol::OllamaChat
-                && e == Self::NO_CATALOG => return Ok((None, None)),
+            Err(e)
+                if !strata
+                    && self.config.protocol != DirectProtocol::OllamaChat
+                    && e == Self::NO_CATALOG =>
+            {
+                return Ok((None, None))
+            }
             Err(e) => return Err(e),
         };
         if vision
@@ -149,27 +171,35 @@ impl DirectClient {
             }
             return Ok(ModelMetadata::ollama(running, &info));
         }
-        let listing = bounded(self.metadata("/v1/models"), 1024 * 1024).await
+        let listing = bounded(self.metadata("/v1/models"), 1024 * 1024)
+            .await
             .map_err(|e| match e.as_str() {
                 "本地模型返回 HTTP 401，未重试" => Self::API_AUTH.into(),
-                "本地模型返回 HTTP 403，未重试" | "本地模型返回 HTTP 404，未重试"
-                | "本地模型返回 HTTP 405，未重试" | "本地模型返回 HTTP 501，未重试"
+                "本地模型返回 HTTP 403，未重试"
+                | "本地模型返回 HTTP 404，未重试"
+                | "本地模型返回 HTTP 405，未重试"
+                | "本地模型返回 HTTP 501，未重试"
                 | "本地响应不是 JSON" => Self::NO_CATALOG.into(),
                 _ => e,
             })?;
         // Some compatible gateways expose /models but return an empty list
         // for the current account. This is no evidence against a typed ID.
-        if !strata && !listing["data"].as_array().is_some_and(|rows| {
-            rows.iter().any(|row| catalog_id(row, false).is_some())
-        }) {
+        if !strata
+            && !listing["data"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| catalog_id(row, false).is_some()))
+        {
             return Err(Self::NO_CATALOG.into());
         }
         let row = listing["data"]
             .as_array()
             .and_then(|rows| rows.iter().find(|item| item["id"] == model))
             .ok_or(Self::NOT_LISTED)?;
-        if strata && row["owned_by"] == "strata" && row["loaded"] != true
-            && !matches!(row["status"]["value"].as_str(), Some("loaded" | "ready")) {
+        if strata
+            && row["owned_by"] == "strata"
+            && row["loaded"] != true
+            && !matches!(row["status"]["value"].as_str(), Some("loaded" | "ready"))
+        {
             return Err(Self::MODEL_IDLE.into());
         }
         if row["loaded"] == false
@@ -203,7 +233,12 @@ impl DirectClient {
     /// Explicit catalog action on a saved provider or a draft. This never generates text
     /// or treats an advertised model as evidence of a running model.
     pub async fn provider_catalog(&self) -> Result<Vec<String>, &'static str> {
-        Ok(self.catalog_details().await?.into_iter().map(|(name, _)| name).collect())
+        Ok(self
+            .catalog_details()
+            .await?
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect())
     }
 
     pub async fn catalog_details(&self) -> Result<Vec<(String, ModelMetadata)>, &'static str> {
@@ -212,20 +247,22 @@ impl DirectClient {
         // Manual discovery may take longer than a background readiness check.
         // Never probe a second endpoint or follow a redirect with credentials.
         let request = self.metadata(path).timeout(Duration::from_secs(12));
-        let result = bounded_json(request, 4 * 1024 * 1024).await.map_err(|e| match e {
-            MetadataError::Transport(reason) => reason,
-            MetadataError::Timeout | MetadataError::Http(408 | 504) => "timeout",
-            MetadataError::Http(401) => "key",
-            MetadataError::Http(403) => "restricted",
-            MetadataError::Http(429) => "rate_limited",
-            MetadataError::Http(404 | 405 | 501) => "unsupported",
-            MetadataError::Http(300..=399) => "redirect",
-            MetadataError::Http(500..=599) => "service_error",
-            MetadataError::Http(_) => "rejected",
-            MetadataError::Incomplete => "incomplete",
-            MetadataError::Format => "format",
-            MetadataError::TooLarge => "too_large",
-        })?;
+        let result = bounded_json(request, 4 * 1024 * 1024)
+            .await
+            .map_err(|e| match e {
+                MetadataError::Transport(reason) => reason,
+                MetadataError::Timeout | MetadataError::Http(408 | 504) => "timeout",
+                MetadataError::Http(401) => "key",
+                MetadataError::Http(403) => "restricted",
+                MetadataError::Http(429) => "rate_limited",
+                MetadataError::Http(404 | 405 | 501) => "unsupported",
+                MetadataError::Http(300..=399) => "redirect",
+                MetadataError::Http(500..=599) => "service_error",
+                MetadataError::Http(_) => "rejected",
+                MetadataError::Incomplete => "incomplete",
+                MetadataError::Format => "format",
+                MetadataError::TooLarge => "too_large",
+            })?;
         catalog_rows(&result, ollama)
     }
 
@@ -291,18 +328,29 @@ mod tests {
             " \u{feff}sample-test-only\u{200b} ",
             "bEaReR  sample-test-only\r\n",
         ] {
-            let cfg = DirectClientConfig::new(DirectProtocol::OpenaiChat, "https://fixture.invalid", raw).unwrap();
+            let cfg =
+                DirectClientConfig::new(DirectProtocol::OpenaiChat, "https://fixture.invalid", raw)
+                    .unwrap();
             let client = DirectClient::new(cfg).unwrap();
             let get = client.metadata("/v1/models").build().unwrap();
-            let (_, headers, _) = build_request_spec(&client.config, &CanonicalChatRequest::new("m", vec![])).unwrap();
+            let (_, headers, _) =
+                build_request_spec(&client.config, &CanonicalChatRequest::new("m", vec![]))
+                    .unwrap();
             assert!(get.headers()[AUTHORIZATION] == "Bearer sample-test-only");
             assert!(headers[AUTHORIZATION] == get.headers()[AUTHORIZATION]);
         }
         for bad in ["sample\u{200b}test", "\u{feff}", "a\nb"] {
-            let cfg = DirectClientConfig::new(DirectProtocol::OpenaiChat, "https://fixture.invalid", bad).unwrap();
-            assert!(matches!(DirectClient::new(cfg), Err(e) if e.category == ErrorCategory::Authentication));
+            let cfg =
+                DirectClientConfig::new(DirectProtocol::OpenaiChat, "https://fixture.invalid", bad)
+                    .unwrap();
+            assert!(
+                matches!(DirectClient::new(cfg), Err(e) if e.category == ErrorCategory::Authentication)
+            );
         }
-        assert!(wire_key(DirectProtocol::AnthropicMessages, "Bearer sample").unwrap() == "Bearer sample");
+        assert!(
+            wire_key(DirectProtocol::AnthropicMessages, "Bearer sample").unwrap()
+                == "Bearer sample"
+        );
         assert!(wire_key(DirectProtocol::OpenaiChat, "").unwrap().is_empty());
     }
 
@@ -314,28 +362,51 @@ mod tests {
                 Box::pin(async { Err(std::io::Error::other("synthetic resolver").into()) })
             }
         }
-        let cfg = DirectClientConfig::new(DirectProtocol::OpenaiChat, "https://fixture.invalid", "").unwrap();
+        let cfg =
+            DirectClientConfig::new(DirectProtocol::OpenaiChat, "https://fixture.invalid", "")
+                .unwrap();
         let mut client = DirectClient::new(cfg).unwrap();
-        client.http = reqwest::Client::builder().no_proxy()
-            .dns_resolver(std::sync::Arc::new(FailingDns)).build().unwrap();
+        client.http = reqwest::Client::builder()
+            .no_proxy()
+            .dns_resolver(std::sync::Arc::new(FailingDns))
+            .build()
+            .unwrap();
         assert_eq!(client.provider_catalog().await, Err("dns"));
-        let malformed = client.metadata("/v1/models").header("x-fixture", "invalid\nvalue");
-        assert!(matches!(bounded_json(malformed, 256).await, Err(MetadataError::Transport("request_build"))));
+        let malformed = client
+            .metadata("/v1/models")
+            .header("x-fixture", "invalid\nvalue");
+        assert!(matches!(
+            bounded_json(malformed, 256).await,
+            Err(MetadataError::Transport("request_build"))
+        ));
     }
 
     #[test]
     fn catalog_endpoints_keep_the_gateway_and_never_duplicate_a_version() {
         use crate::{DirectClientConfig, DirectProtocol};
         for (base, prefix) in [
-            ("", "/v1"), ("/v1/", "/v1"), ("/proxy/v1/chat/completions", "/proxy/v1"),
-            ("/proxy/v2/models/", "/proxy/v2"), ("/chat/completions", ""),
+            ("", "/v1"),
+            ("/v1/", "/v1"),
+            ("/proxy/v1/chat/completions", "/proxy/v1"),
+            ("/proxy/v2/models/", "/proxy/v2"),
+            ("/chat/completions", ""),
         ] {
             let host = "https://fixture.invalid";
-            let cfg = DirectClientConfig::new(DirectProtocol::OpenaiChat, &format!("{host}{base}"), "").unwrap();
+            let cfg =
+                DirectClientConfig::new(DirectProtocol::OpenaiChat, &format!("{host}{base}"), "")
+                    .unwrap();
             assert_eq!(cfg.endpoint("/v1/models"), format!("{host}{prefix}/models"));
-            assert_eq!(cfg.endpoint("/v1/chat/completions"), format!("{host}{prefix}/chat/completions"));
+            assert_eq!(
+                cfg.endpoint("/v1/chat/completions"),
+                format!("{host}{prefix}/chat/completions")
+            );
         }
-        let cfg = DirectClientConfig::new(DirectProtocol::OllamaChat, "http://127.0.0.1:11434/api/chat", "").unwrap();
+        let cfg = DirectClientConfig::new(
+            DirectProtocol::OllamaChat,
+            "http://127.0.0.1:11434/api/chat",
+            "",
+        )
+        .unwrap();
         assert_eq!(cfg.endpoint("/api/tags"), "http://127.0.0.1:11434/api/tags");
     }
 
@@ -345,17 +416,29 @@ mod tests {
             json!({"data":[{"id":"b"},{"id":"a"},{"id":"b"}]}),
             json!({"models":["b",{"name":"a"}]}),
             json!({"data":{"models":[{"model":"b"},"a"]}}),
-            json!(["b","a","b"]),
+            json!(["b", "a", "b"]),
         ] {
             assert_eq!(offered_models(&list, false).unwrap(), ["b", "a"]);
         }
-        assert!(offered_models(&json!({"data":[]}), false).unwrap().is_empty());
-        for value in [json!({"error":"untrusted"}), json!({"data":[{}]}), json!("wrong")] {
+        assert!(offered_models(&json!({"data":[]}), false)
+            .unwrap()
+            .is_empty());
+        for value in [
+            json!({"error":"untrusted"}),
+            json!({"data":[{}]}),
+            json!("wrong"),
+        ] {
             assert_eq!(offered_models(&value, false), Err("format"));
         }
         let names: Vec<_> = (0..500).map(|i| format!("model-{i}")).collect();
-        assert_eq!(offered_models(&json!({"data":names}), false).unwrap(), names);
-        assert_eq!(offered_models(&json!({"models":[{"model":"test:1"}]}), true).unwrap(), ["test:1"]);
+        assert_eq!(
+            offered_models(&json!({"data":names}), false).unwrap(),
+            names
+        );
+        assert_eq!(
+            offered_models(&json!({"models":[{"model":"test:1"}]}), true).unwrap(),
+            ["test:1"]
+        );
     }
 
     #[test]

@@ -115,13 +115,20 @@ impl SkillHost {
                 card["kind"] = json!("consult");
                 card["trusted"] = json!(false);
                 card["installable"] = json!(false);
-                let outcome = if stop.load(Ordering::Acquire) { "cancelled" }
-                    else if card["state"] == "completed" { "completed" } else { "failed" };
+                let outcome = if stop.load(Ordering::Acquire) {
+                    "cancelled"
+                } else if card["state"] == "completed" {
+                    "completed"
+                } else {
+                    "failed"
+                };
                 state.consult = Some(TextResult {
                     expires: Instant::now() + KEEP,
                     value: card,
                 });
-                if let Some(done) = state.completion.take() { done(outcome); }
+                if let Some(done) = state.completion.take() {
+                    done(outcome);
+                }
             });
         if spawn.is_err() {
             state.running = None;

@@ -6,6 +6,7 @@ use crate::chat_tools::{HandoffScope, State, Workflow};
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+#[allow(clippy::enum_variant_names)]
 enum Handoff {
     StartCliHandoff {
         seal: String,
@@ -57,8 +58,12 @@ impl TaskService {
             _ => {}
         }
         match job_id.filter(|s| !s.is_empty()) {
-            Some(job_id) => Workflow::prepare(self, state, job_id, id, digest, key.to_owned(), local),
-            None => Workflow::prepare_direct(self, id, digest, grant.expires, key.to_owned(), local),
+            Some(job_id) => {
+                Workflow::prepare(self, state, job_id, id, digest, key.to_owned(), local)
+            }
+            None => {
+                Workflow::prepare_direct(self, id, digest, grant.expires, key.to_owned(), local)
+            }
         }
     }
 
@@ -146,8 +151,13 @@ impl TaskService {
                 let Target::Manual { digest, .. } = &grant.target else {
                     return Err("只接受手动交接预览".into());
                 };
-                let workflow =
-                    self.prepare_handoff(&state, grant, Some(&connection_job_id), &model_id, local)?;
+                let workflow = self.prepare_handoff(
+                    &state,
+                    grant,
+                    Some(&connection_job_id),
+                    &model_id,
+                    local,
+                )?;
                 let mut random = [0u8; 24];
                 getrandom::fill(&mut random).map_err(|_| "无法生成本次交接凭据")?;
                 let prompt = meapet_skills::recipe(grant.contract, false)?;

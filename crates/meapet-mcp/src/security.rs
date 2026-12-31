@@ -313,10 +313,30 @@ mod tests {
         assert!(is_valid_host_header("localhost:8765", ip, 8765));
         assert!(!is_valid_host_header("evil.com:8765", ip, 8765));
 
-        assert!(is_valid_origin_header("http://127.0.0.1:8765", ip, 8765, false));
-        assert!(is_valid_origin_header("http://localhost:8765", ip, 8765, false));
-        assert!(!is_valid_origin_header("https://localhost:8765", ip, 8765, false));
-        assert!(!is_valid_origin_header("http://evil.com:8765", ip, 8765, false));
+        assert!(is_valid_origin_header(
+            "http://127.0.0.1:8765",
+            ip,
+            8765,
+            false
+        ));
+        assert!(is_valid_origin_header(
+            "http://localhost:8765",
+            ip,
+            8765,
+            false
+        ));
+        assert!(!is_valid_origin_header(
+            "https://localhost:8765",
+            ip,
+            8765,
+            false
+        ));
+        assert!(!is_valid_origin_header(
+            "http://evil.com:8765",
+            ip,
+            8765,
+            false
+        ));
 
         let tok = b"0123456789abcdef0123456789abcdef";
         assert!(verify_bearer_token(

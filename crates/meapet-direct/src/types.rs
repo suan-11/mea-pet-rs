@@ -52,11 +52,7 @@ pub struct DirectError {
 }
 
 impl DirectError {
-    pub fn new(
-        category: ErrorCategory,
-        safe_message: impl Into<String>,
-        retryable: bool,
-    ) -> Self {
+    pub fn new(category: ErrorCategory, safe_message: impl Into<String>, retryable: bool) -> Self {
         Self {
             category,
             safe_message: safe_message.into(),
@@ -143,13 +139,20 @@ impl DirectClientConfig {
                 DirectProtocol::AnthropicMessages => "/messages",
                 DirectProtocol::OllamaChat => return format!("{base}{target}"),
             };
-            if let Some(root) = base.strip_suffix(suffix).or_else(|| base.strip_suffix("/models"))
+            if let Some(root) = base
+                .strip_suffix(suffix)
+                .or_else(|| base.strip_suffix("/models"))
                 .filter(|root| root.split_once("://").is_some_and(|(_, s)| !s.is_empty()))
             {
                 return format!("{root}{}", &target[3..]);
             }
-            if has_path && base.rsplit('/').next().and_then(|s| s.strip_prefix(['v', 'V']))
-                .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())) {
+            if has_path
+                && base
+                    .rsplit('/')
+                    .next()
+                    .and_then(|s| s.strip_prefix(['v', 'V']))
+                    .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+            {
                 target = target[3..].to_string();
             }
         }
@@ -246,11 +249,25 @@ impl CanonicalChatRequest {
         }
     }
 
-    pub fn limit_reply(&mut self, requested: u32, remaining: u32, reported: Option<u32>, protocol: DirectProtocol) {
-        self.service_output_limit = requested >= 1_000_000 && reported.is_none()
-            && matches!(protocol, DirectProtocol::OpenaiChat | DirectProtocol::OpenaiResponses);
+    pub fn limit_reply(
+        &mut self,
+        requested: u32,
+        remaining: u32,
+        reported: Option<u32>,
+        protocol: DirectProtocol,
+    ) {
+        self.service_output_limit = requested >= 1_000_000
+            && reported.is_none()
+            && matches!(
+                protocol,
+                DirectProtocol::OpenaiChat | DirectProtocol::OpenaiResponses
+            );
         let upper = reported.unwrap_or(remaining);
-        self.max_tokens = requested.clamp(1, 1_000_000).min(upper).min(remaining).max(1);
+        self.max_tokens = requested
+            .clamp(1, 1_000_000)
+            .min(upper)
+            .min(remaining)
+            .max(1);
     }
 }
 
