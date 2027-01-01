@@ -5087,6 +5087,14 @@ impl AppRuntime {
                 }
             }
             PanelCommand::ClearMemory => {
+                if !req.verified_panel {
+                    return PetToPanel::JsonResponse {
+                        id,
+                        ok: false,
+                        detail: "请从本机交互面板执行清空记忆操作。".into(),
+                        payload: json!({}),
+                    };
+                }
                 self.clear_native_follow();
                 self.owner_dialogue.clear();
                 self.clear_chat_access();
@@ -7254,6 +7262,154 @@ mod tests {
         assert_eq!(after.tts.engine, "sherpa_onnx");
         assert_eq!(after.tts.onnx_model_dir, pack_dir.display().to_string());
         assert!(rt.capabilities.read().unwrap().tts_enabled);
+
+        rt.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn clear_memory_requires_verified_panel_and_handles_direct_and_agent_modes() {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("meapet_clear_mem_{ts}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg_path = dir.join("config.json");
+        let mut cfg = ConfigV2::default();
+        cfg.llm.mode = "direct".to_string();
+        cfg.save(&cfg_path).unwrap();
+
+        let opts = RuntimeOptions {
+            config_path: Some(cfg_path.clone()),
+            memory_db_path: None,
+            enable_audio_output: false,
+            ..RuntimeOptions::headless_in_memory()
+        };
+        let rt = AppRuntime::start(opts).await.expect("start runtime");
+        let seed = |content: &str, kind: &str| {
+            rt.memory
+                .create_memory_v2(&MemoryCreateInput {
+                    scope: SCOPE_OWNER.to_string(),
+                    content: content.to_string(),
+                    importance: 7,
+                    kind: kind.to_string(),
+                    emotion: String::new(),
+                    entities: Vec::new(),
+                    tags: Vec::new(),
+                    source: "test".to_string(),
+                    metadata: json!({}),
+                    source_ids: Vec::new(),
+                    decay_factor: 1.0,
+                    pinned: false,
+                    locked: false,
+                    valid_from: None,
+                    valid_until: None,
+                })
+                .expect("seed memory")
+        };
+        let count_owner = || {
+            rt.memory
+                .list_memories_v2(
+                    1,
+                    20,
+                    &MemoryListFilter {
+                        scope: Some(SCOPE_OWNER.to_string()),
+                        kind: None,
+                        pinned_only: false,
+                        include_inactive: true,
+                    },
+                )
+                .expect("list memories")
+                .1
+        };
+        assert!(seed("喜欢喝乌龙茶", "preference") > 0);
+        assert_eq!(count_owner(), 1);
+
+        // 1. Unverified panel request is rejected without clearing data
+        let handle = tokio::runtime::Handle::current();
+        let rt_unverified = Arc::clone(&rt);
+        let denied = tokio::task::spawn_blocking(move || {
+            rt_unverified.handle_ipc_request(
+                meapet_protocol::PanelToPet {
+                    verified_panel: false,
+                    id: 21,
+                    sent_unix_nanos: 0,
+                    command: PanelCommand::ClearMemory,
+                },
+                &handle,
+                PetSnapshot::default,
+            )
+        })
+        .await
+        .unwrap();
+        assert!(matches!(denied, PetToPanel::JsonResponse { ok: false, .. }));
+        assert_eq!(count_owner(), 1);
+
+        // 2. Verified panel clears local memories in direct mode
+        let handle2 = tokio::runtime::Handle::current();
+        let rt_verified = Arc::clone(&rt);
+        let cleared = tokio::task::spawn_blocking(move || {
+            rt_verified.handle_ipc_request(
+                meapet_protocol::PanelToPet {
+                    verified_panel: true,
+                    id: 22,
+                    sent_unix_nanos: 0,
+                    command: PanelCommand::ClearMemory,
+                },
+                &handle2,
+                PetSnapshot::default,
+            )
+        })
+        .await
+        .unwrap();
+        match cleared {
+            PetToPanel::JsonResponse {
+                ok: true, payload, ..
+            } => {
+                assert_eq!(payload["mode"], json!("direct"));
+                assert_eq!(payload["cleared"], json!(true));
+            }
+            other => panic!("expected direct clear success, got {other:?}"),
+        }
+        assert_eq!(count_owner(), 0);
+
+        // 3. Verified panel in agent mode rotates session_id without resetting local memories
+        assert!(seed("Agent 模式下保留的记录", "fact") > 0);
+        let mut agent_cfg = rt.config_snapshot();
+        agent_cfg.llm.mode = "agent".to_string();
+        let old_sid = agent_cfg.llm.agent.session_id.clone();
+        rt.reload_config(agent_cfg).await.expect("switch to agent");
+
+        let handle3 = tokio::runtime::Handle::current();
+        let rt_agent = Arc::clone(&rt);
+        let rotated = tokio::task::spawn_blocking(move || {
+            rt_agent.handle_ipc_request(
+                meapet_protocol::PanelToPet {
+                    verified_panel: true,
+                    id: 23,
+                    sent_unix_nanos: 0,
+                    command: PanelCommand::ClearMemory,
+                },
+                &handle3,
+                PetSnapshot::default,
+            )
+        })
+        .await
+        .unwrap();
+        match rotated {
+            PetToPanel::JsonResponse {
+                ok: true, payload, ..
+            } => {
+                assert_eq!(payload["mode"], json!("agent"));
+                let new_sid = payload["new_session_id"].as_str().expect("new_session_id");
+                assert!(new_sid.starts_with("meapet-sess-"));
+                assert_ne!(new_sid, old_sid);
+                assert_eq!(rt.config_snapshot().llm.agent.session_id, new_sid);
+            }
+            other => panic!("expected agent session rotation, got {other:?}"),
+        }
+        assert_eq!(count_owner(), 1);
 
         rt.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);

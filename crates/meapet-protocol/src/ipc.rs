@@ -409,6 +409,7 @@ fn run_server_client_loop(
                 | PanelCommand::ModelRoute { .. }
                 | PanelCommand::SaveConfig { .. }
                 | PanelCommand::InstallVoicePack { .. }
+                | PanelCommand::ClearMemory
                 | PanelCommand::SubmitChat { route: Some(_), .. }
         ) || matches!(&req.command, PanelCommand::ManagePlugin { action, .. }
                 if matches!(action.as_str(), "approve_cli" | "install_cli_template"
@@ -1849,6 +1850,36 @@ mod tests {
                 },
                 Duration::from_secs(2),
             )
+            .expect("reply");
+        match reply {
+            PetToPanel::JsonResponse { ok, detail, .. } => {
+                assert!(!ok, "unverified client must be blocked before handler");
+                assert!(detail.contains("本机控制面板确认"));
+            }
+            other => panic!("expected JsonResponse rejection, got {other:?}"),
+        }
+        drop(client);
+        drop(server);
+    }
+
+    #[test]
+    fn clear_memory_requires_verified_panel_privilege() {
+        let ep = format!("meapet-clear-mem-priv-{}-{}", std::process::id(), 1);
+        let server = IpcServer::bind(&ep, |req| {
+            if matches!(req.command, PanelCommand::Ping) {
+                return make_pong(&req);
+            }
+            PetToPanel::JsonResponse {
+                id: req.id,
+                ok: true,
+                detail: "reached_handler".to_string(),
+                payload: serde_json::json!({ "verified": req.verified_panel }),
+            }
+        })
+        .expect("bind IpcServer");
+        let client = IpcClient::connect(&ep).expect("connect IpcClient");
+        let reply = client
+            .send_command_and_wait_reply(PanelCommand::ClearMemory, Duration::from_secs(2))
             .expect("reply");
         match reply {
             PetToPanel::JsonResponse { ok, detail, .. } => {

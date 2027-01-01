@@ -8,6 +8,10 @@ use meapet_config::{
 use meapet_protocol::PanelCommand;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::OnceLock;
+
+const PRESETS_TAG: &str = "providers-presets";
+const PRESET_KEY_PREFIX: &str = "preset:";
 
 const PROTOCOLS: [(&str, &str); 4] = [
     ("openai_chat", "OpenAI 兼容 / 自定义"),
@@ -18,44 +22,135 @@ const PROTOCOLS: [(&str, &str); 4] = [
 
 // Templates supply connection details only. Model availability is account-specific.
 struct Template {
+    id: &'static str,
     label: &'static str,
     base: &'static str,
 }
 const TEMPLATES: &[Template] = &[
     Template {
+        id: "deepseek",
         label: "DeepSeek",
         base: "https://api.deepseek.com",
     },
     Template {
+        id: "qwen",
         label: "阿里云百炼（中国内地）",
         base: "https://dashscope.aliyuncs.com/compatible-mode/v1",
     },
     Template {
+        id: "siliconflow",
         label: "硅基流动（中国站）",
         base: "https://api.siliconflow.cn/v1",
     },
     Template {
+        id: "openai",
         label: "OpenAI（官方）",
         base: "https://api.openai.com/v1",
     },
 ];
 
-fn template_at(base: &str) -> Option<&'static Template> {
-    let base = base.trim().trim_end_matches('/');
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Preset {
+    id: String,
+    label: String,
+    base: String,
+    protocol: String,
+    requires_key: bool,
+    note: String,
+}
+
+fn fallback_presets() -> &'static [Preset] {
+    static FALLBACK: OnceLock<Vec<Preset>> = OnceLock::new();
+    FALLBACK.get_or_init(|| {
+        TEMPLATES
+            .iter()
+            .map(|t| Preset {
+                id: t.id.to_owned(),
+                label: t.label.to_owned(),
+                base: t.base.to_owned(),
+                protocol: "openai_chat".to_owned(),
+                requires_key: true,
+                note: String::new(),
+            })
+            .collect()
+    })
+}
+
+fn parse_presets(payload: &Value) -> Vec<Preset> {
+    let mut out = Vec::new();
+    for item in rows(payload, "presets") {
+        let id = item["id"].as_str().unwrap_or("").trim();
+        let name = item["name"].as_str().unwrap_or("").trim();
+        if id.is_empty() || name.is_empty() || out.iter().any(|p: &Preset| p.id == id) {
+            continue;
+        }
+        let protocol = item["protocol"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("openai_chat");
+        let base = item["api_base"].as_str().unwrap_or("").trim();
+        let requires_key = item["requires_key"].as_bool().unwrap_or(true);
+        let note = item["note"].as_str().unwrap_or("").trim();
+        out.push(Preset {
+            id: id.to_owned(),
+            label: name.to_owned(),
+            base: base.to_owned(),
+            protocol: protocol.to_owned(),
+            requires_key,
+            note: note.to_owned(),
+        });
+    }
+    out
+}
+
+fn normalize_base_root(addr: &str) -> String {
+    let base = addr.trim().trim_end_matches('/');
     let base = base
         .strip_suffix("/chat/completions")
+        .or_else(|| base.strip_suffix("/responses"))
         .or_else(|| base.strip_suffix("/models"))
         .unwrap_or(base);
     let base = base.strip_suffix("/v1").unwrap_or(base);
-    TEMPLATES
-        .iter()
-        .find(|t| base.eq_ignore_ascii_case(t.base.strip_suffix("/v1").unwrap_or(t.base)))
+    base.to_ascii_lowercase()
 }
 
-fn template(p: &Provider) -> Option<&'static Template> {
-    (p.protocol == "openai_chat")
-        .then(|| template_at(&p.api_base))
-        .flatten()
+fn preset_for_base<'a>(presets: &'a [Preset], protocol: &str, addr: &str) -> Option<&'a Preset> {
+    let target = normalize_base_root(addr);
+    if target.is_empty() {
+        return None;
+    }
+    presets.iter().find(|p| {
+        !p.base.is_empty() && p.protocol == protocol && normalize_base_root(&p.base) == target
+    })
+}
+
+fn preset_by_pick<'a>(presets: &'a [Preset], pick: &str) -> Option<&'a Preset> {
+    if let Some(id) = pick.strip_prefix(PRESET_KEY_PREFIX) {
+        return presets.iter().find(|p| p.id == id);
+    }
+    let target = normalize_base_root(pick);
+    if target.is_empty() {
+        return None;
+    }
+    presets
+        .iter()
+        .find(|p| !p.base.is_empty() && normalize_base_root(&p.base) == target)
+}
+
+#[cfg(test)]
+fn template_at(base: &str) -> Option<&'static Template> {
+    let target = normalize_base_root(base);
+    if target.is_empty() {
+        return None;
+    }
+    TEMPLATES
+        .iter()
+        .find(|t| normalize_base_root(t.base) == target)
+}
+
+fn matched_preset<'a>(presets: &'a [Preset], p: &Provider) -> Option<&'a Preset> {
+    preset_for_base(presets, &p.protocol, &p.api_base)
 }
 fn rows<'a>(r: &'a Value, k: &str) -> &'a [Value] {
     r[k].as_array().map_or(&[], Vec::as_slice)
@@ -134,6 +229,7 @@ fn routing_note(r: &Value, m: &Value) -> String {
 struct Editor {
     original: Option<Provider>,
     value: Provider,
+    active_preset: Option<String>,
     removed_saved_key: bool,
     typed_key: bool,
     model: String,
@@ -148,7 +244,11 @@ struct Editor {
     free: Option<bool>,
 }
 impl Editor {
+    #[cfg(test)]
     fn new(original: Option<Provider>) -> Self {
+        Self::with_presets(original, fallback_presets())
+    }
+    fn with_presets(original: Option<Provider>, presets: &[Preset]) -> Self {
         let value = original.clone().unwrap_or_else(|| Provider {
             id: fresh_id("provider"),
             name: String::new(),
@@ -158,9 +258,11 @@ impl Editor {
             sealed_key: String::new(),
             legacy_model: String::new(),
         });
+        let active_preset = matched_preset(presets, &value).map(|p| p.id.clone());
         Self {
             original,
             value,
+            active_preset,
             removed_saved_key: false,
             typed_key: false,
             model: String::new(),
@@ -172,25 +274,45 @@ impl Editor {
             free: None,
         }
     }
+    fn current_preset<'a>(&self, presets: &'a [Preset]) -> Option<&'a Preset> {
+        self.active_preset
+            .as_deref()
+            .and_then(|id| presets.iter().find(|p| p.id == id))
+            .or_else(|| matched_preset(presets, &self.value))
+    }
     fn clear_key(&mut self) {
         self.value.sealed_key.clear();
         self.value.key_env.clear();
         self.value.legacy_model.clear();
     }
-    fn swap_secret(&mut self, cx: &mut Ctx, base: &str) -> Result<(), &'static str> {
-        let slot = |addr: &str| {
-            if let Some(t) = template_at(addr) {
-                return t.base.to_owned();
+    fn swap_secret(
+        &mut self,
+        cx: &mut Ctx,
+        next_protocol: &str,
+        base: &str,
+        next_preset: Option<&str>,
+        presets: &[Preset],
+    ) -> Result<(), &'static str> {
+        let slot = |protocol: &str, addr: &str, preset_id: Option<&str>| {
+            if let Some(id) = preset_id {
+                return format!("{PRESET_KEY_PREFIX}{id}");
             }
-            let base = meapet_config::providers::normalize_base(addr);
+            if let Some(p) = preset_for_base(presets, protocol, addr) {
+                return format!("{PRESET_KEY_PREFIX}{}", p.id);
+            }
+            let normalized = meapet_config::providers::normalize_base(addr);
+            if normalized.is_empty() {
+                return format!("custom:{protocol}");
+            }
             let root = ["/v1/chat/completions", "/v1/responses", "/v1/models", "/v1"]
                 .into_iter()
-                .find_map(|suffix| base.strip_suffix(suffix))
-                .unwrap_or(&base);
+                .find_map(|suffix| normalized.strip_suffix(suffix))
+                .unwrap_or(&normalized);
             root.to_owned()
         };
-        let from = slot(&self.value.api_base);
-        let to = slot(base);
+        let from_preset = self.current_preset(presets).map(|p| p.id.as_str());
+        let from = slot(&self.value.protocol, &self.value.api_base, from_preset);
+        let to = slot(next_protocol, base, next_preset);
         if from == to {
             return Ok(());
         }
@@ -214,24 +336,32 @@ impl Editor {
         &mut self,
         cx: &mut Ctx,
         pick: &str,
+        presets: &[Preset],
     ) -> Result<(String, String), &'static str> {
-        let prev = template(&self.value).map_or("", |t| t.base);
-        let next = TEMPLATES
-            .iter()
-            .find(|t| t.base == pick)
-            .map_or("", |t| t.base);
-        let protocol = if next.is_empty() { pick } else { "openai_chat" };
+        let prev = self
+            .current_preset(presets)
+            .map(|p| p.id.clone())
+            .unwrap_or_default();
+        let picked = preset_by_pick(presets, pick);
+        let next = picked.map_or("", |p| p.id.as_str());
+        let protocol = picked.map_or(pick, |p| p.protocol.as_str());
         if prev == next {
             // Protocol choices describe a custom endpoint, not a new vendor.
             return Ok((protocol.to_owned(), self.value.api_base.clone()));
         }
         let saved = self.other_templates.get(next).cloned();
-        let base = saved.as_ref().map_or(next, |d| &d.0).to_owned();
-        let first_target = self.value.api_base.is_empty() && saved.is_none() && !self.queried;
+        let base = saved
+            .as_ref()
+            .map(|d| d.0.clone())
+            .unwrap_or_else(|| picked.map_or_else(String::new, |p| p.base.clone()));
+        let first_target = self.value.api_base.is_empty()
+            && self.active_preset.is_none()
+            && saved.is_none()
+            && !self.queried;
         if !first_target {
-            self.swap_secret(cx, &base)?;
+            self.swap_secret(cx, protocol, &base, picked.map(|p| p.id.as_str()), presets)?;
             self.other_templates.insert(
-                prev.to_owned(),
+                prev,
                 (
                     self.value.api_base.clone(),
                     self.model.clone(),
@@ -244,6 +374,7 @@ impl Editor {
             cx.set("provider_model", &self.model);
             cx.set("provider_model_free", if free { "true" } else { "false" });
         }
+        self.active_preset = picked.map(|p| p.id.clone());
         cx.set("provider_base", &base);
         Ok((protocol.to_owned(), base))
     }
@@ -612,6 +743,8 @@ enum Job {
 #[derive(Default)]
 pub struct Screen {
     router: Value,
+    presets: Vec<Preset>,
+    presets_requested: bool,
     tree: crate::model_tree::Tree,
     editor: Option<Editor>,
     drafts: BTreeMap<String, Editor>,
@@ -627,6 +760,13 @@ pub struct Screen {
     probe: String,
 }
 impl Screen {
+    fn active_presets(&self) -> &[Preset] {
+        if self.presets.is_empty() {
+            fallback_presets()
+        } else {
+            &self.presets
+        }
+    }
     fn tag(&self) -> String {
         format!("providers-{}", self.seq)
     }
@@ -666,7 +806,7 @@ impl Screen {
             draft.restore_saved_key();
             draft
         } else {
-            Editor::new(p)
+            Editor::with_presets(p, self.active_presets())
         });
         cx.redraw();
     }
@@ -989,6 +1129,11 @@ impl Screen {
     }
 
     fn edited(&mut self, key: &str, cx: &mut Ctx) {
+        let presets = if matches!(key, "provider_base" | "provider_protocol") {
+            self.active_presets().to_vec()
+        } else {
+            Vec::new()
+        };
         let Some(e) = &mut self.editor else { return };
         match key {
             "provider_name" => e.value.name = cx.get(key).trim().into(),
@@ -1023,9 +1168,9 @@ impl Screen {
                 let was_moved = e.moved();
                 // An untouched control can still display its initial value.
                 // Never reset it from an absent entry in the form cache.
-                let old_template = template(&e.value).map(|t| t.base);
+                let old_preset = e.current_preset(&presets).map(|p| p.id.clone());
                 let (proto, base) = if key == "provider_protocol" {
-                    match e.choose_service(cx, &cx.get(key)) {
+                    match e.choose_service(cx, &cx.get(key), &presets) {
                         Ok(target) => target,
                         Err(reason) => {
                             self.warning = reason.into();
@@ -1035,23 +1180,39 @@ impl Screen {
                     }
                 } else {
                     let base = cx.get(key).trim().to_owned();
+                    let matched =
+                        preset_for_base(&presets, &e.value.protocol, &base).map(|p| p.id.as_str());
+                    let keep_blank_base_preset = matched.is_none()
+                        && e.active_preset.as_deref().is_some_and(|id| {
+                            presets.iter().find(|p| p.id == id).is_some_and(|p| {
+                                p.base.is_empty() && p.protocol == e.value.protocol
+                            })
+                        });
+                    let next_preset: Option<String> = if keep_blank_base_preset {
+                        e.active_preset.clone()
+                    } else {
+                        matched.map(str::to_owned)
+                    };
                     // A new unbound entry can be filled in either order. Once
                     // a key has a known service, stash it when leaving that service.
-                    if e.queried
-                        || old_template.is_some()
-                        || !e.draft_keys.is_empty() && !e.typed_key
+                    if e.queried || old_preset.is_some() || !e.draft_keys.is_empty() && !e.typed_key
                     {
-                        if let Err(reason) = e.swap_secret(cx, &base) {
+                        let proto_now = e.value.protocol.clone();
+                        if let Err(reason) =
+                            e.swap_secret(cx, &proto_now, &base, next_preset.as_deref(), &presets)
+                        {
                             self.warning = reason.into();
                             cx.set(key, &e.value.api_base);
                             return;
                         }
                     }
+                    e.active_preset = next_preset;
                     (e.value.protocol.clone(), base)
                 };
-                if e.target(proto, base) {
-                    if key == "provider_base" && template(&e.value).map(|t| t.base) != old_template
-                    {
+                let new_preset = e.current_preset(&presets).map(|p| p.id.clone());
+                let changed = e.target(proto, base);
+                if changed || old_preset != new_preset {
+                    if key == "provider_base" && new_preset != old_preset {
                         cx.reset("provider_protocol");
                     }
                     self.probe.clear();
@@ -1063,6 +1224,7 @@ impl Screen {
                         || was_local != e.loopback()
                         || key == "provider_protocol"
                         || was_moved != e.moved()
+                        || old_preset != new_preset
                     {
                         cx.redraw();
                     }
@@ -1181,7 +1343,8 @@ impl Screen {
                                     "请先删除下方的关联模型，或点「模型信息」切换它的提供商。"
                                         .into();
                             } else {
-                                self.editor = Some(Editor::new(Some(p)));
+                                self.editor =
+                                    Some(Editor::with_presets(Some(p), self.active_presets()));
                                 self.merge(cx, Save::Delete);
                             }
                         }
@@ -1278,6 +1441,11 @@ impl Page for Screen {
             } else {
                 ui.heading("添加提供商");
             }
+            let presets = self.active_presets();
+            let preset_entries: Vec<(String, &str)> = presets
+                .iter()
+                .map(|t| (format!("{PRESET_KEY_PREFIX}{}", t.id), t.label.as_str()))
+                .collect();
             let mut items = vec![
                 ("openai_chat", "自定义 · OpenAI 兼容"),
                 ("ollama_chat", "自定义 · Ollama"),
@@ -1287,9 +1455,18 @@ impl Page for Screen {
             if !items.iter().any(|(k, _)| *k == p.protocol) {
                 items.push((p.protocol.as_str(), p.protocol.as_str()));
             }
-            items.extend(TEMPLATES.iter().map(|t| (t.base, t.label)));
-            let selected = template(p).map_or(p.protocol.as_str(), |t| t.base);
+            items.extend(preset_entries.iter().map(|(k, l)| (k.as_str(), *l)));
+            let current_preset = e.current_preset(presets);
+            let selected_key = current_preset.map(|t| format!("{PRESET_KEY_PREFIX}{}", t.id));
+            let selected = selected_key.as_deref().unwrap_or(p.protocol.as_str());
             ui.select("provider_protocol", "服务类型", selected, &items);
+            if let Some(preset) = current_preset {
+                if !preset.note.is_empty() {
+                    ui.muted(&preset.note);
+                } else if !preset.requires_key {
+                    ui.muted("本地服务无需填写 API 密钥。");
+                }
+            }
             ui.input("provider_base", "服务地址", &p.api_base);
             ui.password("provider_secret", "API 密钥", "");
             if direct(p) {
@@ -1406,12 +1583,14 @@ impl Page for Screen {
                 if self.drafts.contains_key(pid) {
                     title.push_str(" · 有草稿");
                 }
-                template(p).map(|t| t.label).unwrap_or_else(|| {
-                    PROTOCOLS
-                        .iter()
-                        .find(|(k, _)| *k == p.protocol)
-                        .map_or(p.protocol.as_str(), |x| x.1)
-                })
+                matched_preset(self.active_presets(), p)
+                    .map(|t| t.label.as_str())
+                    .unwrap_or_else(|| {
+                        PROTOCOLS
+                            .iter()
+                            .find(|(k, _)| *k == p.protocol)
+                            .map_or(p.protocol.as_str(), |x| x.1)
+                    })
             } else {
                 "旧模型仍可从「模型信息」选择提供商"
             };
@@ -1489,10 +1668,32 @@ impl Page for Screen {
         }
         match event {
             Event::Open(target) if self.job.is_none() => {
+                if !self.presets_requested {
+                    self.presets_requested = true;
+                    cx.request(PRESETS_TAG, PanelCommand::ListProviderPresets);
+                }
                 if self.editor.is_none() || (!target.is_empty() && self.stash(cx)) {
                     self.read(cx, target.clone());
                 }
             }
+            Event::Reply(tag, result) if tag == PRESETS_TAG => match result {
+                Ok(data) => {
+                    let parsed = parse_presets(data);
+                    if !parsed.is_empty() {
+                        self.presets = parsed;
+                        if let Some(e) = &mut self.editor {
+                            if e.active_preset.is_none() {
+                                e.active_preset =
+                                    matched_preset(&self.presets, &e.value).map(|p| p.id.clone());
+                            }
+                        }
+                        cx.redraw();
+                    }
+                }
+                Err(_) => {
+                    self.presets_requested = false;
+                }
+            },
             Event::Reply(tag, result) if tag == &self.tag() => {
                 if let Some(job) = self.job.take() {
                     if let Err(reason) = self.reply(job, result, cx) {
@@ -2080,5 +2281,152 @@ mod tests {
             .as_array()
             .unwrap()
             .contains(&router["models"][0]["id"]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn list_provider_presets_loads_all_builtin_vendors_and_preserves_secret_isolation() {
+        let mut page = Screen::default();
+        let mut cx = Ctx::default();
+        page.on(&Event::Open(String::new()), &mut cx);
+        assert!(cx.effects.iter().any(|e| matches!(
+            e,
+            Effect::Request(tag, PanelCommand::ListProviderPresets) if tag == PRESETS_TAG
+        )));
+        assert!(cx
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Request(_, PanelCommand::GetConfig))));
+
+        // Deliver presets while GetConfig is still in flight; job stays intact.
+        let builtin = meapet_config::builtin_provider_presets();
+        assert_eq!(builtin.len(), 22);
+        page.on(
+            &Event::Reply(PRESETS_TAG.into(), Ok(json!({ "presets": builtin }))),
+            &mut cx,
+        );
+        assert_eq!(page.presets.len(), 22);
+        reply(
+            &mut page,
+            &mut cx,
+            json!({
+                "model_router": {
+                    "providers": [
+                        {
+                            "id": "p-zhipu",
+                            "name": "我的智谱",
+                            "protocol": "openai_chat",
+                            "api_base": "https://open.bigmodel.cn/api/paas/v4",
+                            "key_env": "",
+                            "sealed_key": "",
+                            "legacy_model": ""
+                        }
+                    ],
+                    "models": []
+                }
+            }),
+        );
+
+        // Tree view displays the friendly vendor name from the loaded presets.
+        let mut list_ui = Ui::default();
+        page.render(&mut list_ui);
+        assert!(list_ui.rows.iter().any(|node| matches!(
+            node,
+            crate::ui::Node::TreeEntry(_, _, _, detail, _, _) if detail == "智谱 GLM"
+        )));
+
+        // Open editor for new provider: all 22 presets are listed alongside 4 custom protocols.
+        page.edit(&mut cx, None);
+        let mut editor_ui = Ui::default();
+        page.render(&mut editor_ui);
+        let service_options = editor_ui
+            .rows
+            .iter()
+            .find_map(|node| match node {
+                crate::ui::Node::Select(key, _, _, opts, false) if key == "provider_protocol" => {
+                    Some(opts.clone())
+                }
+                _ => None,
+            })
+            .expect("provider_protocol select");
+        assert_eq!(service_options.len(), 4 + 22);
+        assert!(service_options
+            .iter()
+            .any(|(k, label)| k == "preset:anthropic" && label == "Anthropic Claude"));
+        assert!(service_options
+            .iter()
+            .any(|(k, label)| k == "preset:azure" && label == "Azure OpenAI"));
+
+        // Selecting Anthropic sets anthropic_messages + api_base, never auto-populates models.
+        cx.set("provider_protocol", "preset:anthropic");
+        click(&mut page, &mut cx, "provider_protocol");
+        let e = page.editor.as_ref().unwrap();
+        assert_eq!(e.value.protocol, "anthropic_messages");
+        assert_eq!(e.value.api_base, "https://api.anthropic.com/v1");
+        assert!(e.model.is_empty() && page.catalog.is_empty());
+        enter(&mut page, &mut cx, "provider_secret", "anthropic-key");
+
+        // Switching to Ollama clears typed secret, sets ollama_chat, and shows preset note.
+        cx.set("provider_protocol", "preset:ollama");
+        click(&mut page, &mut cx, "provider_protocol");
+        let e = page.editor.as_ref().unwrap();
+        assert_eq!(e.value.protocol, "ollama_chat");
+        assert_eq!(e.value.api_base, "http://127.0.0.1:11434");
+        assert!(cx.get("provider_secret").is_empty());
+        let mut ollama_ui = Ui::default();
+        page.render(&mut ollama_ui);
+        assert!(ollama_ui.rows.iter().any(|node| matches!(
+            node,
+            crate::ui::Node::Label(_, text) if text.contains("Ollama") && text.contains("无需 API Key")
+        )));
+
+        // Switching to Azure (blank api_base) keeps Azure active when typing a custom deployment URL.
+        cx.set("provider_protocol", "preset:azure");
+        click(&mut page, &mut cx, "provider_protocol");
+        assert_eq!(page.editor.as_ref().unwrap().value.api_base, "");
+        enter(
+            &mut page,
+            &mut cx,
+            "provider_base",
+            "https://demo.openai.azure.com/openai/deployments/gpt4",
+        );
+        enter(&mut page, &mut cx, "provider_secret", "azure-key");
+        assert_eq!(
+            page.editor.as_ref().unwrap().active_preset.as_deref(),
+            Some("azure")
+        );
+
+        // Switching back to Anthropic restores Anthropic's secret without leaking Azure's.
+        cx.set("provider_protocol", "preset:anthropic");
+        click(&mut page, &mut cx, "provider_protocol");
+        assert_eq!(cx.get("provider_secret"), "anthropic-key");
+        cx.set("provider_protocol", "preset:azure");
+        click(&mut page, &mut cx, "provider_protocol");
+        assert_eq!(cx.get("provider_secret"), "azure-key");
+        assert_eq!(
+            cx.get("provider_base"),
+            "https://demo.openai.azure.com/openai/deployments/gpt4"
+        );
+    }
+
+    #[test]
+    fn list_provider_presets_failure_falls_back_and_retries_on_reopen() {
+        let mut page = Screen::default();
+        let mut cx = Ctx::default();
+        page.on(&Event::Open(String::new()), &mut cx);
+        page.on(
+            &Event::Reply(PRESETS_TAG.into(), Err("offline".into())),
+            &mut cx,
+        );
+        assert!(!page.presets_requested);
+        assert_eq!(page.active_presets().len(), TEMPLATES.len());
+        reply(&mut page, &mut cx, initial());
+
+        cx.effects.clear();
+        page.on(&Event::Open(String::new()), &mut cx);
+        assert!(cx.effects.iter().any(|e| matches!(
+            e,
+            Effect::Request(tag, PanelCommand::ListProviderPresets) if tag == PRESETS_TAG
+        )));
     }
 }

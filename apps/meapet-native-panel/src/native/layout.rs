@@ -1889,7 +1889,54 @@ mod tests {
             &mut pet_cx,
         );
 
-        let screens: [(&str, &dyn Page, bool, &[&str]); 5] = [
+        // 5. Memory screen with ClearMemory maintenance button alongside overview toolbar.
+        let mut memory_screen = crate::memory::Screen::default();
+        let mut memory_cx = Ctx::default();
+        memory_screen.on(&Event::Open(String::new()), &mut memory_cx);
+        memory_screen.on(
+            &Event::Reply(
+                "overview.1".into(),
+                Ok(json!({
+                    "mode": "direct",
+                    "memory_enabled": true,
+                    "sleep_enabled": true,
+                    "embedding_enabled": true,
+                    "scope": "owner",
+                    "scopes": ["owner", "onebot_group:42"],
+                    "slot_defs": [{"slot_key": "bio", "label": "近况"}],
+                    "profile_slots": [{"slot_key": "bio", "content": "布局回归样本", "locked": false, "scope": "owner"}],
+                    "diagnostics": {"pending_consolidation_chats": 3}
+                })),
+            ),
+            &mut memory_cx,
+        );
+
+        // 6. Providers editor with all 22 built-in presets loaded and a preset note visible.
+        let mut providers_screen = crate::providers::Screen::default();
+        let mut providers_cx = Ctx::default();
+        providers_screen.on(&Event::Open(String::new()), &mut providers_cx);
+        providers_screen.on(
+            &Event::Reply(
+                "providers-presets".into(),
+                Ok(json!({ "presets": meapet_config::builtin_provider_presets() })),
+            ),
+            &mut providers_cx,
+        );
+        providers_screen.on(
+            &Event::Reply(
+                "providers-1".into(),
+                Ok(json!({ "model_router": { "providers": [], "models": [] } })),
+            ),
+            &mut providers_cx,
+        );
+        providers_screen.on(&Event::Action("add".into()), &mut providers_cx);
+        providers_cx.set("provider_protocol", "preset:azure");
+        providers_screen.on(
+            &Event::Action("provider_protocol".into()),
+            &mut providers_cx,
+        );
+
+        let screens: [(&str, &dyn Page, bool, &[&str]); 7] = [
             (
                 "chat_watch",
                 &chat,
@@ -1967,6 +2014,25 @@ mod tests {
                     "pet.live.motion_pick",
                     "pet.live.expr_apply",
                     "pet.live.motion_apply",
+                ],
+            ),
+            (
+                "memory_clear",
+                &memory_screen,
+                false,
+                &["reload", "settings", "export", "consolidate", "clear_all"],
+            ),
+            (
+                "providers_presets",
+                &providers_screen,
+                false,
+                &[
+                    "provider_protocol",
+                    "provider_base",
+                    "provider_secret",
+                    "provider_model",
+                    "test",
+                    "save",
                 ],
             ),
         ];

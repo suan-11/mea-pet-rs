@@ -1,5 +1,17 @@
 # MeaPet Rust 交接 · 2027-01-01
 
+## 1 月 1 日（上午）· 第三批：原生面板补齐 `ClearMemory` 与 `ListProviderPresets`（IPC 基本封口）
+
+- **全量记忆清空与会话轮换闭环（`PanelCommand::ClearMemory`）**：
+  - **传输层与宿主层双门禁（[`crates/meapet-protocol/src/ipc.rs`](crates/meapet-protocol/src/ipc.rs)、[`crates/meapet-core/src/lib.rs`](crates/meapet-core/src/lib.rs)）**：将 `PanelCommand::ClearMemory` 纳入 `privileged` 本机控制面板门禁，并在 `AppRuntime::handle_ipc_request` 增加 `req.verified_panel` 纵深校验，阻止非本机交互面板触发破坏性清理；同步补齐 `meapet-protocol` 与 `meapet-core` 双层单测（覆盖未认证拦截、直连模式清空本地记忆与 Agent 模式轮换 `session_id`）。
+  - **后台通道与记忆页交互（[`apps/meapet-native-panel/src/bridge.rs`](apps/meapet-native-panel/src/bridge.rs)、[`apps/meapet-native-panel/src/memory.rs`](apps/meapet-native-panel/src/memory.rs)）**：`ClearMemory` 走独立后台通道（65s 有界超时）；在「记忆」页顶栏下方提供独立维护按钮（直连模式「清空全部记忆」、Agent 模式「开启新会话」），强制经原生 `cx.confirm("clear_memory", ...)` 模式感知二次确认防误触，执行期间防重入、失败经 `feedback()` 脱敏、直连清空后重置范围/筛选/分页并自动刷新。
+- **22 家内置模型服务商预设接入（`PanelCommand::ListProviderPresets`）**：
+  - **非阻塞加载与回退（[`apps/meapet-native-panel/src/providers.rs`](apps/meapet-native-panel/src/providers.rs)）**：首次进入「设置 → 模型提供商」时以独立 tag（`providers-presets`）请求 `ListProviderPresets`，动态加载后端全部 22 家服务商预设（失败时自动回退 4 项静态模板并在下次打开重试）。
+  - **多协议与安全不变量**：编辑器下拉框采用 `preset:<id>` 唯一键，完整支持 `openai_chat` / `anthropic_messages` / `ollama_chat` 与空地址预设（`Azure OpenAI`），下方以只读说明展示预设 `note`（及本地免密钥提示）；严守按服务隔离草稿 API 密钥（`swap_secret`）且绝不自动预填未核验模型列表；提供商列表树同步识别并展示友好服务商名称。
+- **原生面板 IPC 覆盖现状（49 / 53 已接齐）**：
+  - [`crates/meapet-protocol/src/messages.rs`](crates/meapet-protocol/src/messages.rs) 全部 53 个 `PanelCommand` 中 **49 个** 已在原生面板生产路径接齐；剩余 4 个按设计无需接入面板 UI：`CarePet`（已废弃，后端固定拒绝）、`Ping`（协议探活，面板握手直接用 `RegisterPanel`）、`Shutdown`（退出主进程，由系统托盘/CLI 控制）、`TriggerPetInteraction`（桌宠透明窗口直接响应点击/摸头，面板已有表情与动作试播）。
+- **验证结果**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings` 全绿；`meapet-protocol`（17/17 + `meapet-ask` 2/2 + `owner_private_test` 1/1）、`meapet-core`（lib 113/113 + 集成 19/19）、`meapet-native-panel`（163/163，含新增 `memory_clear` / `providers_presets` 共 7 屏 × 5 DPI × 深浅主题 × 7 宽度 Win32 Memory-DC 零重叠布局回归）全部通过。
+
 ## 1 月 1 日（上午）· 第二批：原生面板离线语音包闭环与 Skill v1 实用模板扩充
 
 - **原生面板离线语音包一键安装与选用闭环**：

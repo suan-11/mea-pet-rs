@@ -263,6 +263,7 @@ fn background(cmd: &PanelCommand) -> bool {
         | PanelCommand::RunDoctor
         | PanelCommand::CheckUpdates
         | PanelCommand::InstallVoicePack { .. }
+        | PanelCommand::ClearMemory
         | PanelCommand::TestConnectivity { .. }
         | PanelCommand::ManageControlToken { .. }
         | PanelCommand::TriggerWatchNow { .. }
@@ -669,5 +670,13 @@ mod tests {
         assert!(background(&cmd));
         assert!(!dialogue_turn(&cmd));
         assert!(timeout(&cmd) >= Duration::from_secs(600));
+    }
+
+    #[test]
+    fn clear_memory_uses_background_lane_with_bounded_timeout() {
+        let cmd = PanelCommand::ClearMemory;
+        assert!(background(&cmd));
+        assert!(!dialogue_turn(&cmd));
+        assert_eq!(timeout(&cmd), Duration::from_secs(65));
     }
 }

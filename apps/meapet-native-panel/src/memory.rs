@@ -189,6 +189,7 @@ pub struct Screen {
     export: Option<memory_export::Export>,
     toggle: Option<(&'static str, bool)>,
     deleting: Option<Cmd>,
+    clearing: bool,
     message: String,
     warning: String,
     dirty: bool,
@@ -401,6 +402,27 @@ impl Screen {
                 cx.save_config("configured", latest);
                 return;
             }
+        }
+        if tag == "clear_memory" {
+            if text(data, "mode") == "agent" {
+                self.message = "已为外部智能体开启新会话，旧时间线只读保留。".into();
+            } else {
+                self.scope = "owner".into();
+                self.scopes.clear();
+                self.overview = Value::Null;
+                self.rows.clear();
+                self.page = 0;
+                self.total = 0;
+                self.query.clear();
+                self.kind.clear();
+                self.pins = false;
+                self.history = false;
+                self.closed = false;
+                cx.clear_form();
+                self.message = "已清空直连模式本地记忆、对话历史与时间线。".into();
+            }
+            self.refresh(cx);
+            return;
         }
         self.message = match tag {
             "consolidate" => summary(data),
@@ -916,7 +938,7 @@ impl Screen {
     }
 
     fn action(&mut self, key: &str, cx: &mut Ctx) {
-        if self.pending.is_some() || self.deleting.is_some() {
+        if self.pending.is_some() || self.deleting.is_some() || self.clearing {
             if self.export.is_some() && key == "scope" {
                 cx.reset("scope");
             }
@@ -979,6 +1001,22 @@ impl Screen {
                         scope: Some(self.scope.clone()),
                     },
                 );
+            }
+            "clear_all" if !self.overview.is_null() => {
+                self.clearing = true;
+                if text(&self.overview, "mode") == "direct" {
+                    cx.confirm(
+                        "clear_memory",
+                        "确认清空全部本地记忆？",
+                        "将永久清空直连模式下的全部长期记忆、核心档案、日记、世界书、惦记事项与本地对话时间线（所有对话范围）。此操作无法撤销，建议先导出 Markdown 备份。",
+                    );
+                } else {
+                    cx.confirm(
+                        "clear_memory",
+                        "确认切换为新会话？",
+                        "将为外部智能体创建新的会话编号，旧时间线将以只读方式保留，不会删除外部智能体内部记忆。",
+                    );
+                }
             }
             "scope" | "view" => {
                 if key == "scope" {
@@ -1099,10 +1137,13 @@ impl Page for Screen {
             return;
         }
         if let Some(job) = self.pending {
-            ui.progress(if job == "consolidate" {
-                "正在整理这一范围的记忆，可以切换到其他页面。"
-            } else {
-                "正在更新记忆…"
+            ui.progress(match job {
+                "consolidate" => "正在整理这一范围的记忆，可以切换到其他页面。",
+                "clear_memory" if text(&self.overview, "mode") == "agent" => {
+                    "正在切换外部智能体会话…"
+                }
+                "clear_memory" => "正在清空本地记忆与对话时间线…",
+                _ => "正在更新记忆…",
             });
             return;
         }
@@ -1155,6 +1196,14 @@ impl Page for Screen {
         } else {
             ui.actions(&commands)
         }
+        ui.button(
+            "clear_all",
+            if direct {
+                "清空全部记忆"
+            } else {
+                "开启新会话"
+            },
+        );
         ui.divider();
         ui.select("view", "查看", &self.view, VIEWS);
         self.show_list(ui)
@@ -1189,6 +1238,11 @@ impl Page for Screen {
                     self.request(cx, "delete", cmd)
                 }
             }
+            Event::Confirm(key, confirmed) if key == "clear_memory" => {
+                if std::mem::take(&mut self.clearing) && *confirmed {
+                    self.request(cx, "clear_memory", Cmd::ClearMemory)
+                }
+            }
             Event::Reply(tag, result) => self.reply(tag, result, cx),
             Event::Push(kind, data)
                 if kind == "memory_consolidated" && text(data, "scope") == self.scope =>
@@ -1210,6 +1264,7 @@ impl Page for Screen {
                     && self.pending.is_none()
                     && self.editor.is_none()
                     && self.deleting.is_none()
+                    && !self.clearing
                     && !self.rows_busy
                     && !self.overview_busy =>
             {
@@ -1485,5 +1540,126 @@ mod tests {
         assert!(parsed_date("2025-02-29").is_err());
         assert!(parsed_date("2024-02-29").is_ok());
         assert!(!valid_key("  ") && !valid_key("a/b") && valid_key("称呼_1"));
+    }
+
+    #[test]
+    fn clear_memory_requires_confirmation_and_resets_direct_mode_state() {
+        let (mut page, mut cx) = profile();
+        page.scope = "onebot_group:42".into();
+        page.query = "乌龙茶".into();
+        page.pins = true;
+
+        action(&mut page, &mut cx, "clear_all");
+        assert!(page.clearing);
+        assert!(matches!(
+            &cx.effects[..],
+            [Effect::Confirm(key, title, body)]
+                if key == "clear_memory"
+                    && title.contains("清空全部本地记忆")
+                    && body.contains("无法撤销")
+        ));
+
+        // Cancelling confirmation never sends ClearMemory
+        cx.effects.clear();
+        page.on(&Event::Confirm("clear_memory".into(), false), &mut cx);
+        assert!(!page.clearing && page.pending.is_none());
+        assert!(cx.effects.is_empty());
+
+        // Confirming sends ClearMemory, resets scope/filters, and refreshes overview
+        action(&mut page, &mut cx, "clear_all");
+        cx.effects.clear();
+        page.on(&Event::Confirm("clear_memory".into(), true), &mut cx);
+        assert!(!page.clearing && page.pending == Some("clear_memory"));
+        assert!(matches!(
+            &cx.effects[..],
+            [Effect::Request(tag, Cmd::ClearMemory)] if tag == "clear_memory"
+        ));
+
+        cx.effects.clear();
+        page.on(
+            &Event::Reply(
+                "clear_memory".into(),
+                Ok(json!({"mode": "direct", "cleared": true})),
+            ),
+            &mut cx,
+        );
+        assert!(page.pending.is_none());
+        assert_eq!(page.scope, "owner");
+        assert!(page.query.is_empty() && !page.pins && page.rows.is_empty());
+        assert!(page.message.contains("已清空直连模式"));
+        assert!(matches!(
+            cx.effects.last(),
+            Some(Effect::Request(_, Cmd::GetMemoryOverview { scope: Some(scope) })) if scope == "owner"
+        ));
+    }
+
+    #[test]
+    fn clear_memory_in_agent_mode_rotates_session_and_sanitizes_errors() {
+        let mut page = Screen::default();
+        let mut cx = Ctx::default();
+        page.on(&Event::Open(String::new()), &mut cx);
+        page.on(
+            &Event::Reply(
+                "overview.1".into(),
+                Ok(json!({
+                    "mode": "agent",
+                    "memory_enabled": true,
+                    "sleep_enabled": false,
+                    "scope": "owner",
+                    "scopes": ["owner"],
+                    "profile_slots": []
+                })),
+            ),
+            &mut cx,
+        );
+        cx.effects.clear();
+
+        let mut ui = Ui::default();
+        page.render(&mut ui);
+        assert!(ui.rows.iter().any(|node| matches!(
+            node,
+            Node::Actions(items, _) if items.iter().any(|(k, l)| k == "clear_all" && l == "开启新会话")
+        )));
+
+        action(&mut page, &mut cx, "clear_all");
+        assert!(matches!(
+            &cx.effects[..],
+            [Effect::Confirm(key, title, body)]
+                if key == "clear_memory"
+                    && title.contains("新会话")
+                    && body.contains("只读")
+        ));
+
+        cx.effects.clear();
+        page.on(&Event::Confirm("clear_memory".into(), true), &mut cx);
+        assert!(matches!(
+            &cx.effects[..],
+            [Effect::Request(tag, Cmd::ClearMemory)] if tag == "clear_memory"
+        ));
+
+        // Failure is sanitized and does not leak raw paths or tokens
+        page.on(
+            &Event::Reply(
+                "clear_memory".into(),
+                Err(r"sqlite error C:\Users\secret\memory.db token=sk-123".into()),
+            ),
+            &mut cx,
+        );
+        assert!(page.pending.is_none());
+        assert!(!page.warning.contains("C:\\"));
+        assert!(!page.warning.contains("sk-123"));
+
+        // Retry succeeds with agent-mode wording
+        action(&mut page, &mut cx, "clear_all");
+        page.on(&Event::Confirm("clear_memory".into(), true), &mut cx);
+        page.on(
+            &Event::Reply(
+                "clear_memory".into(),
+                Ok(json!({"mode": "agent", "new_session_id": "meapet-sess-abcdef123456"})),
+            ),
+            &mut cx,
+        );
+        assert!(page.message.contains("外部智能体开启新会话"));
+        assert!(!page.message.contains("meapet-sess-abcdef123456"));
     }
 }

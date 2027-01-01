@@ -1,6 +1,6 @@
 # MeaPet Windows 开发说明
 
-Python 对照版本是 NekoHome-Studio/mea-pet-public 的 `592ca2c`，Rust 基线是 suan-11/mea-pet-rs 的 `f8c1e27`。当前分支为 `dev/rust-plugins`。两个仓库保留各自的 Git 历史。开发脚本读取原版配置样例做迁移测试，从原版目录复制分区录音和参考音频。可执行程序从自身目录查找资源。
+Python 对照版本是 NekoHome-Studio/mea-pet-public 的 `592ca2c`，Rust 基线是 suan-11/mea-pet-rs 的 `f8c1e27`。当前主开发分支为 `main`（早期实验分支为 `dev/rust-plugins`）。两个仓库保留各自的 Git 历史。开发脚本读取原版配置样例做迁移测试，从原版目录复制分区录音和参考音频。可执行程序从自身目录查找资源。
 
 ## 在本机启动
 
@@ -24,7 +24,7 @@ Python 对照版本是 NekoHome-Studio/mea-pet-public 的 `592ca2c`，Rust 基�
 
 双击 `../MeaPet-Lite/meapet-desktop.exe` 或 `../MeaPet-Release/meapet-desktop.exe` 启动 Windows x64 优化构建。开发版在 `target/debug`。旧目录 `../MeaPet-Live2D` 和 `../MeaPet-Native` 仅保留原目录名。各目录分别保存配置和记忆。
 
-独立版默认显示程序生成的纯灰色方块，首次安装形象插件时自动启用。默认语音为中文 Mea VITS。面板使用系统 Microsoft Edge WebView2 Runtime，随包提供加载库。设置了示例模型的包使用本机 Ollama 服务 `http://127.0.0.1:11434` 和 `qwen3.5:4b`，可以在面板切换到其他已配置的模型。麦克风、唤醒词、屏幕观察和联网点击反馈默认关闭。
+独立版默认显示程序生成的纯灰色方块，首次安装形象插件或本机选择立绘/Live2D 时立即生效。现行 Windows 面板为纯原生 Win32/GDI 的 `meapet-native-panel.exe`（零 WebView2、零 `node_modules`，使用说明见[原生面板与桌宠](native-panel.zh-CN.md)）；旧版依赖 Edge WebView2 的 Tauri 面板已退役并归档至 `archive/`。设置了示例模型的开发包使用本机 Ollama 服务 `http://127.0.0.1:11434` 和 `qwen3.5:4b`，可以在面板切换到其他已配置的模型。麦克风、唤醒词、屏幕观察和联网点击反馈默认关闭。
 
 双击桌宠后进入「任务」页。参阅[操作说明](harness-install.zh-CN.md)和[执行、授权与测试边界](harness-connectors.zh-CN.md)。生成技能时可单独选择正在运行的 Strata 或 Ollama。本地能力搜索与执行均不需要运行模型。
 
