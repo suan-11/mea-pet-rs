@@ -211,10 +211,11 @@ try {
     & (Join-Path $PSScriptRoot 'stage-examples.ps1') -OutputDir $stageDir | Out-Null
 
     $docFiles = [ordered]@{
-        'LICENSE'                   = 'LICENSE'
-        'README.md'                 = 'README.md'
+        'LICENSE'                    = 'LICENSE'
+        'README.md'                  = 'README.md'
+        'CHANGELOG.md'               = 'CHANGELOG.md'
         'docs\native-panel.zh-CN.md' = 'native-panel.zh-CN.md'
-        'docs\chat-tools.zh-CN.md'  = 'chat-tools.zh-CN.md'
+        'docs\chat-tools.zh-CN.md'   = 'chat-tools.zh-CN.md'
     }
     foreach ($srcRel in $docFiles.Keys) {
         $srcPath = Join-Path $root $srcRel

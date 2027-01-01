@@ -47,30 +47,165 @@ impl UpdateCheckResult {
 
 /// Parses a semver-like version string (`v1.2.3`, `1.2`, `0.2.0-rc.1`) into `(major, minor, patch, is_prerelease)`.
 pub fn parse_version(raw: &str) -> Option<(u64, u64, u64, bool)> {
+    let parsed = parse_semver(raw)?;
+    Some((
+        parsed.major,
+        parsed.minor,
+        parsed.patch,
+        !parsed.pre.is_empty(),
+    ))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PreId {
+    Numeric(u64),
+    AlphaNum(String),
+}
+
+impl Ord for PreId {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (self, other) {
+            (Self::Numeric(a), Self::Numeric(b)) => a.cmp(b),
+            (Self::Numeric(_), Self::AlphaNum(_)) => Ordering::Less,
+            (Self::AlphaNum(_), Self::Numeric(_)) => Ordering::Greater,
+            (Self::AlphaNum(a), Self::AlphaNum(b)) => a.cmp(b),
+        }
+    }
+}
+
+impl PartialOrd for PreId {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ParsedVersion {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    pre: Vec<PreId>,
+}
+
+impl Ord for ParsedVersion {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)) {
+            Ordering::Equal => match (self.pre.is_empty(), other.pre.is_empty()) {
+                (true, true) => Ordering::Equal,
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (false, false) => self.pre.cmp(&other.pre),
+            },
+            ord => ord,
+        }
+    }
+}
+
+impl PartialOrd for ParsedVersion {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn parse_semver(raw: &str) -> Option<ParsedVersion> {
     let trimmed = raw.trim().trim_start_matches(['v', 'V']);
     if trimmed.is_empty() {
         return None;
     }
-    let (core, is_pre) = match trimmed.split_once(['-', '+']) {
-        Some((c, rest)) => (c, !rest.is_empty()),
-        None => (trimmed, false),
+    let without_build = trimmed.split_once('+').map_or(trimmed, |(left, _)| left);
+    if without_build.is_empty() {
+        return None;
+    }
+    let (core, pre_raw) = match without_build.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (without_build, None),
     };
     let mut parts = core.split('.');
     let major = parts.next()?.parse::<u64>().ok()?;
     let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
     let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
-    Some((major, minor, patch, is_pre))
+    if parts.next().is_some() {
+        return None;
+    }
+
+    let mut pre = Vec::new();
+    if let Some(pre_str) = pre_raw {
+        if pre_str.is_empty() {
+            return None;
+        }
+        for seg in pre_str.split('.') {
+            if seg.is_empty() {
+                return None;
+            }
+            if seg.bytes().all(|b| b.is_ascii_digit()) {
+                pre.push(PreId::Numeric(seg.parse::<u64>().ok()?));
+            } else {
+                pre.push(PreId::AlphaNum(seg.to_string()));
+            }
+        }
+    }
+
+    Some(ParsedVersion {
+        major,
+        minor,
+        patch,
+        pre,
+    })
 }
 
-/// Returns `Some(true)` if `candidate` is strictly newer than `current`.
+/// Returns `Some(true)` if `candidate` is strictly newer than `current` per SemVer 2.0.0.
 pub fn is_newer_version(candidate: &str, current: &str) -> Option<bool> {
-    let (c_maj, c_min, c_pat, c_pre) = parse_version(candidate)?;
-    let (cur_maj, cur_min, cur_pat, cur_pre) = parse_version(current)?;
-    match (c_maj, c_min, c_pat).cmp(&(cur_maj, cur_min, cur_pat)) {
-        std::cmp::Ordering::Greater => Some(true),
-        std::cmp::Ordering::Less => Some(false),
-        std::cmp::Ordering::Equal => Some(!c_pre && cur_pre),
+    let cand = parse_semver(candidate)?;
+    let cur = parse_semver(current)?;
+    Some(cand > cur)
+}
+
+fn resolve_request_url(raw_url: &str, include_prerelease: bool) -> String {
+    let trimmed = raw_url.trim();
+    if !include_prerelease {
+        return trimmed.to_string();
     }
+    if let Ok(mut parsed) = reqwest::Url::parse(trimmed) {
+        let path_trimmed = parsed.path().trim_end_matches('/');
+        if path_trimmed
+            .to_ascii_lowercase()
+            .ends_with("/releases/latest")
+        {
+            let new_path = path_trimmed[..path_trimmed.len() - "/latest".len()].to_string();
+            parsed.set_path(&new_path);
+            if parsed.query().is_none() {
+                parsed.set_query(Some("per_page=10"));
+            }
+            return parsed.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn eligible_release(
+    item: &Value,
+    include_prerelease: bool,
+) -> Option<(&Value, &str, ParsedVersion)> {
+    let tag = item.get("tag_name").and_then(Value::as_str)?.trim();
+    if tag.is_empty() {
+        return None;
+    }
+    let is_draft = item.get("draft").and_then(Value::as_bool).unwrap_or(false);
+    if is_draft {
+        return None;
+    }
+    let parsed = parse_semver(tag)?;
+    let is_pre = item
+        .get("prerelease")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || !parsed.pre.is_empty();
+    if !include_prerelease && is_pre {
+        return None;
+    }
+    Some((item, tag, parsed))
 }
 
 /// Extracts the 64-hex SHA256 digest matching `asset_name` from `SHA256SUMS.txt`.
@@ -128,6 +263,7 @@ pub async fn check_for_updates(current_version: &str, cfg: &UpdateConfig) -> Upd
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return UpdateCheckResult::error(current_version, "更新接口地址不是合法的 http(s) URL");
     }
+    let request_url = resolve_request_url(url, cfg.include_prerelease);
 
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(CHECK_TIMEOUT_SECS))
@@ -141,7 +277,7 @@ pub async fn check_for_updates(current_version: &str, cfg: &UpdateConfig) -> Upd
     };
 
     let resp = match client
-        .get(url)
+        .get(&request_url)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
@@ -150,10 +286,20 @@ pub async fn check_for_updates(current_version: &str, cfg: &UpdateConfig) -> Upd
         Err(e) => return UpdateCheckResult::error(current_version, format!("网络请求失败: {e}")),
     };
     if !resp.status().is_success() {
-        return UpdateCheckResult::error(
-            current_version,
-            format!("GitHub API 返回 HTTP {}", resp.status().as_u16()),
-        );
+        let code = resp.status().as_u16();
+        let reason = if code == 404
+            && !cfg.include_prerelease
+            && request_url
+                .to_ascii_lowercase()
+                .trim_end_matches('/')
+                .ends_with("/releases/latest")
+        {
+            "GitHub API 返回 HTTP 404（当前稳定通道尚未发布正式版本，可开启预发布通道检查）"
+                .to_string()
+        } else {
+            format!("GitHub API 返回 HTTP {code}")
+        };
+        return UpdateCheckResult::error(current_version, reason);
     }
 
     let payload: Value = match resp.json().await {
@@ -166,27 +312,49 @@ pub async fn check_for_updates(current_version: &str, cfg: &UpdateConfig) -> Upd
         }
     };
 
-    let tag = payload
+    let selected = if let Some(items) = payload.as_array() {
+        let Some((best, _, _)) = items
+            .iter()
+            .filter_map(|item| eligible_release(item, cfg.include_prerelease))
+            .max_by(|a, b| a.2.cmp(&b.2))
+        else {
+            let reason = if cfg.include_prerelease {
+                "更新接口未返回可用的 Release 记录"
+            } else {
+                "稳定更新通道暂无已发布的正式版本（可开启预发布通道检查）"
+            };
+            return UpdateCheckResult::error(current_version, reason);
+        };
+        best
+    } else {
+        let tag = payload
+            .get("tag_name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if tag.is_empty() {
+            return UpdateCheckResult::error(current_version, "Release 元数据缺少 tag_name");
+        }
+        let is_draft = payload
+            .get("draft")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let is_pre_flag = payload
+            .get("prerelease")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let parsed_pre = parse_version(tag).map(|v| v.3).unwrap_or(false);
+        if is_draft || (!cfg.include_prerelease && (is_pre_flag || parsed_pre)) {
+            return UpdateCheckResult::error(current_version, "稳定更新通道不提供草稿或预发布版本");
+        }
+        &payload
+    };
+
+    let tag = selected
         .get("tag_name")
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
-    if tag.is_empty() {
-        return UpdateCheckResult::error(current_version, "Release 元数据缺少 tag_name");
-    }
-
-    let is_draft = payload
-        .get("draft")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let is_pre_flag = payload
-        .get("prerelease")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let parsed_pre = parse_version(tag).map(|v| v.3).unwrap_or(false);
-    if is_draft || (!cfg.include_prerelease && (is_pre_flag || parsed_pre)) {
-        return UpdateCheckResult::error(current_version, "稳定更新通道不提供草稿或预发布版本");
-    }
 
     let Some(newer) = is_newer_version(tag, current_version) else {
         return UpdateCheckResult::error(
@@ -194,7 +362,7 @@ pub async fn check_for_updates(current_version: &str, cfg: &UpdateConfig) -> Upd
             format!("无法比较版本号 (tag={tag}, current={current_version})"),
         );
     };
-    let release_url = payload
+    let release_url = selected
         .get("html_url")
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
@@ -215,7 +383,7 @@ pub async fn check_for_updates(current_version: &str, cfg: &UpdateConfig) -> Upd
         };
     }
 
-    let assets = payload
+    let assets = selected
         .get("assets")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
@@ -259,7 +427,7 @@ pub async fn check_for_updates(current_version: &str, cfg: &UpdateConfig) -> Upd
         }
     }
 
-    let mut notes = payload
+    let mut notes = selected
         .get("body")
         .and_then(Value::as_str)
         .unwrap_or("")
@@ -396,6 +564,139 @@ mod tests {
         assert_eq!(
             *requests.lock().unwrap(),
             ["/latest", "/SHA256SUMS.txt", "/latest"]
+        );
+    }
+
+    #[test]
+    fn semver_prerelease_and_build_metadata_precedence() {
+        assert_eq!(parse_version("v0.2.0-rc.1"), Some((0, 2, 0, true)));
+        assert_eq!(parse_version("0.2.0+build.42"), Some((0, 2, 0, false)));
+        assert_eq!(parse_version("0.2.0-rc.1+build.42"), Some((0, 2, 0, true)));
+        assert_eq!(parse_version("0.2.0-"), None);
+        assert_eq!(parse_version("0.2.0-rc..1"), None);
+
+        assert_eq!(is_newer_version("v0.2.0-rc.2", "0.2.0-rc.1"), Some(true));
+        assert_eq!(is_newer_version("v0.2.0-rc.10", "0.2.0-rc.2"), Some(true));
+        assert_eq!(is_newer_version("v0.2.0-rc.1", "0.2.0-beta.9"), Some(true));
+        assert_eq!(is_newer_version("v0.2.0-rc.1.1", "0.2.0-rc.1"), Some(true));
+        assert_eq!(is_newer_version("v0.2.0", "0.2.0-rc.10"), Some(true));
+        assert_eq!(is_newer_version("v0.2.0-rc.1", "0.2.0-rc.1"), Some(false));
+        assert_eq!(is_newer_version("v0.2.0-rc.2", "0.2.0"), Some(false));
+        assert_eq!(
+            is_newer_version("v0.2.0+build.2", "0.2.0+build.1"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn prerelease_channel_rewrites_github_latest_endpoint_to_releases_list() {
+        let latest = "https://api.github.com/repos/suan-11/mea-pet-rs/releases/latest";
+        assert_eq!(resolve_request_url(latest, false), latest);
+        assert_eq!(
+            resolve_request_url(latest, true),
+            "https://api.github.com/repos/suan-11/mea-pet-rs/releases?per_page=10"
+        );
+        let custom = "https://example.invalid/custom/feed.json";
+        assert_eq!(resolve_request_url(custom, true), custom);
+    }
+
+    #[tokio::test]
+    async fn prerelease_channel_queries_releases_list_and_picks_highest_non_draft() {
+        let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("windows", "x86_64") => "win64",
+            ("linux", "x86_64") => "linux64",
+            _ => return,
+        };
+        let zip = format!("MeaPet-{platform}-core-v0.2.0-rc.2.zip");
+        let sha = "c".repeat(64);
+        let sums = format!("{sha}  {zip}\n");
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let list_payload = json!([
+            {
+                "tag_name": "v0.2.0-rc.9",
+                "draft": true,
+                "prerelease": true,
+                "html_url": format!("{base}/draft")
+            },
+            {
+                "tag_name": "v0.2.0-rc.1",
+                "draft": false,
+                "prerelease": true,
+                "html_url": format!("{base}/rc1")
+            },
+            {
+                "tag_name": "v0.2.0-rc.2",
+                "draft": false,
+                "prerelease": true,
+                "html_url": format!("{base}/rc2"),
+                "body": "RC2 fixes",
+                "assets": [
+                    {"name": zip, "browser_download_url": format!("{base}/{zip}")},
+                    {"name": "SHA256SUMS.txt", "browser_download_url": format!("{base}/SHA256SUMS.txt")}
+                ]
+            },
+            {
+                "tag_name": "v0.1.0",
+                "draft": false,
+                "prerelease": false,
+                "html_url": format!("{base}/v010")
+            }
+        ])
+        .to_string();
+
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&requests);
+        let app = Router::new().fallback(get(move |uri: Uri| {
+            log.lock().unwrap().push(uri.to_string());
+            let body = match uri.path() {
+                "/repos/suan-11/mea-pet-rs/releases" => {
+                    (axum::http::StatusCode::OK, list_payload.clone())
+                }
+                "/SHA256SUMS.txt" => (axum::http::StatusCode::OK, sums.clone()),
+                _ => (axum::http::StatusCode::NOT_FOUND, String::new()),
+            };
+            async move { body }
+        }));
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let pre_cfg = UpdateConfig {
+            release_api_url: format!("{base}/repos/suan-11/mea-pet-rs/releases/latest"),
+            include_prerelease: true,
+        };
+        let res = check_for_updates("0.2.0-rc.1", &pre_cfg).await;
+        assert_eq!(res.status, "update_available", "{}", res.error);
+        assert_eq!(res.latest_version, "v0.2.0-rc.2");
+        assert_eq!(res.asset_name, zip);
+        assert_eq!(res.asset_sha256, sha);
+        assert_eq!(res.release_notes, "RC2 fixes");
+
+        let stable_list_cfg = UpdateConfig {
+            release_api_url: format!("{base}/repos/suan-11/mea-pet-rs/releases"),
+            include_prerelease: false,
+        };
+        let stable = check_for_updates("0.1.0", &stable_list_cfg).await;
+        assert_eq!(stable.status, "up_to_date", "{}", stable.error);
+        assert_eq!(stable.latest_version, "v0.1.0");
+
+        let stable_latest_404 = UpdateConfig {
+            release_api_url: format!("{base}/repos/suan-11/mea-pet-rs/releases/latest"),
+            include_prerelease: false,
+        };
+        let not_found = check_for_updates("0.2.0-rc.1", &stable_latest_404).await;
+        assert_eq!(not_found.status, "error");
+        assert!(not_found.error.contains("HTTP 404"));
+        assert!(not_found.error.contains("预发布"));
+
+        assert_eq!(
+            *requests.lock().unwrap(),
+            [
+                "/repos/suan-11/mea-pet-rs/releases?per_page=10",
+                "/SHA256SUMS.txt",
+                "/repos/suan-11/mea-pet-rs/releases",
+                "/repos/suan-11/mea-pet-rs/releases/latest",
+            ]
         );
     }
 }

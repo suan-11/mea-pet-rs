@@ -1,5 +1,13 @@
 # MeaPet Rust 交接 · 2027-01-01
 
+## 1 月 1 日（早）· `v0.2.0-rc.1` 预发布准备与更新检查器预发布通道修复
+
+- **版本对齐（`0.2.0-rc.1`）**：因远端 `origin` 已存在指向早期 Phase 3 里程碑 `e72a7f2` 的 `v0.1.0` 标签，首个公开预发布版本对齐为 `0.2.0-rc.1`（[`Cargo.toml`](Cargo.toml) + `Cargo.lock` 全仓 20 个 crate/app 同步），后续转正对应 `v0.2.0`。
+- **更新检查器预发布修复（[`crates/meapet-core/src/updater.rs`](crates/meapet-core/src/updater.rs)）**：
+  - 按 SemVer 2.0.0 规则实现完整预发布比较（支持 `rc.1 → rc.2 → rc.10 → 正式版`，修正 `+build` 元数据不再误判为预发布）；
+  - `include_prerelease = true` 时自动将 GitHub `/releases/latest` 改写为 `/releases?per_page=10` 列表接口并过滤草稿选最高版本，避免仅存在预发布版本时返回 HTTP 404；非预发布通道遇到 `/releases/latest` 404 时返回可行动的中文提示。
+- **变更日志与 Release Notes 自动化**：新增 [`CHANGELOG.md`](CHANGELOG.md)、[`.github/release.yml`](.github/release.yml) 与 [`scripts/extract-release-notes.ps1`](scripts/extract-release-notes.ps1)，接入 [`.github/workflows/release.yml`](.github/workflows/release.yml)（优先从 `CHANGELOG.md` 提取并拼接 `SHA256SUMS.txt`，未命中时优雅回退 `--generate-notes`），同步将 `CHANGELOG.md` 随核心便携包分发（[`scripts/package-release-windows.ps1`](scripts/package-release-windows.ps1)）。
+
 ## 1 月 1 日（凌晨）· 原生面板补齐后端操控能力、CI/StaticCrt 发版闭环
 
 - **CI 与免依赖发版流水线闭环**：[`.github/workflows/release.yml`](.github/workflows/release.yml) 正式启用 `-StaticCrt` 与 PE 导入表静态门禁（云端干跑 `#53001791088` 7m18s 全绿，4 个可执行文件零 `VCRUNTIME140.dll` 依赖）；[`.github/workflows/ci.yml`](.github/workflows/ci.yml) Windows 作业接入 [`scripts/test-skills.ps1`](scripts/test-skills.ps1)（隔离 `meapet-skill-worker` + 合成 CLI 监管 35 项集成测试，云端 CI `#53003140534` 三路全绿）；同步修复 `crates/meapet-pet-window/src/live2d_host.rs` 在 Rust 1.97 `--features live2d` 下的 `clippy::manual_is_multiple_of` 告警。
@@ -276,6 +284,8 @@ Rust 定向测试 35 项通过，`node scripts/test-desktop-actions.mjs target/d
 ---
 
 ## 历史记录 · 2026-12-26
+
+> **说明**：以下第 1–5 节为 2026-12-26 Phase 3 / Memory v2 节点快照（当时仍为 18 crate、`apps/meapet-panel` Tauri 面板、尚无 `.github/workflows`）。最新架构与能力现状请以本文顶部 2027-01-01 节及 [`README.md`](README.md) 为准。
 
 ## 1. 当前状态与总目标
 

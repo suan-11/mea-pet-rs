@@ -73,12 +73,13 @@ cargo build --release --locked -p meapet-desktop --features live2d
 ./tests/import-legacy.ps1
 ```
 
-To cut a public Windows release, bump `[workspace.package].version` in [`Cargo.toml`](Cargo.toml) and push the matching `vX.Y.Z` tag (or dry-run [`Release`](.github/workflows/release.yml) via `workflow_dispatch` with `dry_run=true`). For staging an isolated Windows native preview directory with existing profiles, see [`docs/native-panel.zh-CN.md`](docs/native-panel.zh-CN.md) (`scripts/build-win32-preview.ps1`) and [`scripts/import-legacy.ps1`](scripts/import-legacy.ps1).
+To cut a public Windows release, update [`CHANGELOG.md`](CHANGELOG.md), bump `[workspace.package].version` in [`Cargo.toml`](Cargo.toml) (e.g. `0.2.0-rc.1` or `0.2.0`), and push the matching `vX.Y.Z[-prerelease]` tag (or dry-run [`Release`](.github/workflows/release.yml) via `workflow_dispatch` with `dry_run=true`). For staging an isolated Windows native preview directory with existing profiles, see [`docs/native-panel.zh-CN.md`](docs/native-panel.zh-CN.md) (`scripts/build-win32-preview.ps1`) and [`scripts/import-legacy.ps1`](scripts/import-legacy.ps1).
 
 ---
 
 ## Documentation
 
+- [`CHANGELOG.md`](CHANGELOG.md) — Public release changelog and `v0.2.0-rc.1` pre-release notes
 - [`HANDOFF.md`](HANDOFF.md) — Current handoff notes, DialogueFlow 2 status, verified metrics, and unverified boundaries
 - [`docs/native-panel.zh-CN.md`](docs/native-panel.zh-CN.md) — Native Win32 panel & desktop pet usage, appearance switching, and isolated UI test commands
 - [`docs/chat-tools.zh-CN.md`](docs/chat-tools.zh-CN.md) — Direct chat tool calling & approval contracts

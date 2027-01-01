@@ -111,6 +111,24 @@ jobs:
             -StaticCrt `
             -OutputDir "$env:RUNNER_TEMP\release-dist"
 
+      - name: Render release notes from CHANGELOG.md
+        id: notes
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $notesFile = "$env:RUNNER_TEMP\release-dist\RELEASE_NOTES.md"
+          $sumsFile = "$env:RUNNER_TEMP\release-dist\SHA256SUMS.txt"
+          ./scripts/extract-release-notes.ps1 `
+            -Version $env:RELEASE_VERSION `
+            -Sha256SumsPath $sumsFile `
+            -OutputFile $notesFile `
+            -AllowFallback
+          $hasNotes = if (Test-Path -LiteralPath $notesFile -PathType Leaf) { 'true' } else { 'false' }
+          "has_notes=$hasNotes" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "path=$notesFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -118,6 +136,15 @@ jobs:
           path: |
             ${{ runner.temp }}\release-dist\MeaPet-win64-core-v${{ steps.meta.outputs.version }}.zip
             ${{ runner.temp }}\release-dist\SHA256SUMS.txt
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload rendered release notes
+        if: steps.notes.outputs.has_notes == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: meapet-release-notes-v${{ steps.meta.outputs.version }}
+          path: ${{ steps.notes.outputs.path }}
           retention-days: 7
           if-no-files-found: error
 
@@ -129,11 +156,15 @@ jobs:
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
           IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          HAS_NOTES: ${{ steps.notes.outputs.has_notes }}
+          NOTES_FILE: ${{ steps.notes.outputs.path }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:RELEASE_TAG
           $version = $env:RELEASE_VERSION
           $isPre = $env:IS_PRERELEASE -eq 'true'
+          $hasNotes = $env:HAS_NOTES -eq 'true'
+          $notesFile = $env:NOTES_FILE
           $zip = "$env:RUNNER_TEMP\release-dist\MeaPet-win64-core-v$version.zip"
           $sums = "$env:RUNNER_TEMP\release-dist\SHA256SUMS.txt"
 
@@ -141,8 +172,17 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             & gh release upload $tag $zip $sums --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+            if ($hasNotes -and (Test-Path -LiteralPath $notesFile -PathType Leaf)) {
+              & gh release edit $tag --notes-file $notesFile
+              if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
+            }
           } else {
-            $ghArgs = @('release', 'create', $tag, $zip, $sums, '--title', "MeaPet $tag", '--generate-notes')
+            $ghArgs = @('release', 'create', $tag, $zip, $sums, '--title', "MeaPet $tag")
+            if ($hasNotes -and (Test-Path -LiteralPath $notesFile -PathType Leaf)) {
+              $ghArgs += @('--notes-file', $notesFile)
+            } else {
+              $ghArgs += '--generate-notes'
+            }
             if ($isPre) {
               $ghArgs += '--prerelease'
             }
