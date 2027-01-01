@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **原生面板记忆全量清空 / 会话轮换与 22 家模型服务商预设闭环（`PanelCommand::ClearMemory`、`PanelCommand::ListProviderPresets`）**：为 `ClearMemory` 补齐传输层 `privileged` 门禁、宿主 `verified_panel` 纵深校验与后台通道路由，在「记忆」页提供模式感知二次确认入口（直连模式清空全部本地记忆与时间线并重置视图；Agent 模式轮换 `session_id` 且只读保留旧时间线）；在「设置 → 模型提供商」非阻塞接入全部 22 家内置服务商预设（支持多协议与空地址 Azure 预设、展示预设说明、按服务隔离草稿 API 密钥且不自动预填未核验模型，列表树自动识别服务商名称），原生面板 IPC 覆盖达 49 / 53（余 4 项为已废弃或非面板控制命令）。
+
 ## [0.2.0-rc.1] - 2027-01-01
 
 首个基于原生 Win32 面板、Direct 原生工具调用与 StaticCrt 免依赖打包闭环的公开预发布版本（Windows x64 Core）。
@@ -13,8 +17,7 @@
 - **Windows 原生控制面板（`apps/meapet-native-panel`，零 WebView / 零 `node_modules`）**：
   - 8 标签页界面（对话、养成、记忆、工具、任务、插件、设置、诊断），支持 Ink-Sakura Night 深色与 Warm Light 浅色主题、Markdown 渲染与拖拽选字复制、中文 IME 组合输入保护及多 DPI（96–192 DPI）零重叠布局回归；
   - 实时接入后端连通性与 TTS 试听探针（`doctor.rs`）、看屏目标窗口枚举与选择（`chat.rs`）、麦克风枚举与本机离线语音包扫描（`settings.rs`）、以及实时桌宠操控（待机穿透、音量、立绘/Live2D 视口缩放偏移、表情与动作触发）；
-  - **离线语音包一键安装与选用闭环（`crates/meapet-protocol`、`crates/meapet-core`、`apps/meapet-native-panel`）**：新增受本机交互面板鉴权保护的 `PanelCommand::InstallVoicePack { preset }`（后台 IPC 通道、600s 有界超时），后端 `AppRuntime::install_voice_pack` 直接复用 `meapet-addons::voice::install`（HTTPS 限流、固定 SHA-256、路径安全防护与原子落盘至 `<data>/addons/onnx-<sha>`），具备并发防重入、已就绪快路径与中文脱敏报错，且绝不改动用户既有配置；在「设置 → 语音与听写」提供「安装内置语音包 (AISHELL-3)」与已就绪语音包（Sherpa ONNX / VITS / GPT-SoVITS）「设为当前语音目录」一键热重载，同时保留其他设置分组未保存草稿；
-  - **记忆全量清空 / 会话轮换与 22 家模型服务商预设闭环（`PanelCommand::ClearMemory`、`PanelCommand::ListProviderPresets`）**：为 `ClearMemory` 补齐传输层 `privileged` 门禁、宿主 `verified_panel` 纵深校验与后台通道路由，在「记忆」页提供模式感知二次确认入口（直连模式清空全部本地记忆与时间线并重置视图；Agent 模式轮换 `session_id` 且只读保留旧时间线）；在「设置 → 模型提供商」非阻塞接入全部 22 家内置服务商预设（支持多协议与空地址 Azure 预设、展示预设说明、按服务隔离草稿 API 密钥且不自动预填未核验模型，列表树自动识别服务商名称），原生面板 IPC 覆盖达 49 / 53（余 4 项为已废弃或非面板控制命令）。
+  - **离线语音包一键安装与选用闭环（`crates/meapet-protocol`、`crates/meapet-core`、`apps/meapet-native-panel`）**：新增受本机交互面板鉴权保护的 `PanelCommand::InstallVoicePack { preset }`（后台 IPC 通道、600s 有界超时），后端 `AppRuntime::install_voice_pack` 直接复用 `meapet-addons::voice::install`（HTTPS 限流、固定 SHA-256、路径安全防护与原子落盘至 `<data>/addons/onnx-<sha>`），具备并发防重入、已就绪快路径与中文脱敏报错，且绝不改动用户既有配置；在「设置 → 语音与听写」提供「安装内置语音包 (AISHELL-3)」与已就绪语音包（Sherpa ONNX / VITS / GPT-SoVITS）「设为当前语音目录」一键热重载，同时保留其他设置分组未保存草稿。
 - **Direct 原生工具调用与本机生态**：
   - 统一工具目录与证据校验执行（`tools_status`、`onebot_*`、`local_skill`、`memory_profile`、`todo_edit`、`compact_context`、`connector_request`、本机回环 `mcp_*`）；
   - 可信主人通道的 OneBot 7 项操作与任务完成主动通知。
