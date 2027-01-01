@@ -6,7 +6,7 @@ pub(crate) mod save_error;
 
 use crate::ui::{Ctx, Event, Page, Ui};
 use fields::{text, yes, Field, Kind, GROUPS, VECTOR};
-use live::{LiveState, VOICE_INPUT_DEVICE};
+use live::{voice_pack_kind_cn, voice_pack_target, LiveState, VOICE_INPUT_DEVICE};
 use meapet_protocol::PanelCommand;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -21,6 +21,14 @@ fn reverse_scope(host: &str) -> Option<bool> {
     meapet_config::OneBotReverseWsConfig::bind_ip(host).map(|ip| !ip.is_loopback())
 }
 
+#[derive(Clone)]
+struct PendingVoicePack {
+    engine: &'static str,
+    dir_field: &'static str,
+    path: String,
+    label: String,
+}
+
 #[derive(Default)]
 pub struct Screen {
     config: Value,
@@ -29,6 +37,7 @@ pub struct Screen {
     expanded: [bool; 7],
     vector: bool,
     pending: Option<&'static str>,
+    pending_voice_pack: Option<PendingVoicePack>,
     notice: String,
     test_busy: bool,
     test_result: &'static str,
@@ -437,6 +446,10 @@ impl Screen {
             return;
         }
         self.pending = None;
+        if matches!(tag, "voice_pack_prepare" | "voice_pack_save") {
+            self.handle_voice_pack_config(tag, reply, cx);
+            return;
+        }
         match reply {
             Ok(result) if tag == "save" && result["saved_settings"]["model_router"].is_object() => {
                 self.edits.clear();
@@ -557,6 +570,113 @@ impl Screen {
         }
     }
 
+    fn clear_tts_pack_draft(&mut self, dir_field: &'static str, cx: &mut Ctx) {
+        for path in ["/tts/enabled", "/tts/engine", dir_field] {
+            self.edits.remove(path);
+            if let Some(field) = all_fields().find(|f| f.0 == path) {
+                cx.reset(&field.key());
+            }
+        }
+    }
+
+    fn handle_voice_pack_config(&mut self, tag: &str, reply: &Result<Value, String>, cx: &mut Ctx) {
+        match reply {
+            Ok(data) if tag == "voice_pack_prepare" && data["model_router"].is_object() => {
+                let Some(pack) = self.pending_voice_pack.clone() else {
+                    self.refresh_base(data);
+                    cx.redraw();
+                    return;
+                };
+                let mut next = data.clone();
+                let applied = next.get_mut("tts").and_then(Value::as_object_mut).is_some()
+                    && next.pointer_mut(pack.dir_field).is_some();
+                if !applied {
+                    self.pending_voice_pack = None;
+                    self.notice = "桌宠设置结构已变化，请重新读取后再选用语音目录。".into();
+                    self.refresh_base(data);
+                    cx.status(&self.notice);
+                    cx.redraw();
+                    return;
+                }
+                next["tts"]["enabled"] = Value::Bool(true);
+                next["tts"]["engine"] = Value::String(pack.engine.into());
+                if let Some(slot) = next.pointer_mut(pack.dir_field) {
+                    *slot = Value::String(pack.path.clone());
+                }
+                if next != *data {
+                    self.pending = Some("voice_pack_save");
+                    cx.save_config("voice_pack_save", next);
+                    cx.redraw();
+                    return;
+                }
+                self.pending_voice_pack = None;
+                self.clear_tts_pack_draft(pack.dir_field, cx);
+                self.refresh_base(data);
+                cx.status(&format!("当前已使用语音包「{}」。", pack.label));
+            }
+            Ok(result) if tag == "voice_pack_save" => {
+                let saved = if result["saved_settings"]["model_router"].is_object() {
+                    &result["saved_settings"]
+                } else if result["model_router"].is_object() {
+                    result
+                } else {
+                    self.pending_voice_pack = None;
+                    self.notice = "未能确认语音目录保存结果，请重新读取设置核对。".into();
+                    cx.status(&self.notice);
+                    cx.redraw();
+                    return;
+                };
+                let pack = self.pending_voice_pack.take();
+                if let Some(ref p) = pack {
+                    self.clear_tts_pack_draft(p.dir_field, cx);
+                }
+                self.refresh_base(saved);
+                let msg = pack.map_or_else(
+                    || "已更新当前语音目录并重载朗读引擎。".into(),
+                    |p| format!("已将「{}」设为当前语音目录并重载朗读引擎。", p.label),
+                );
+                cx.status(&msg);
+            }
+            Err(e) if tag == "voice_pack_save" => {
+                self.pending_voice_pack = None;
+                if let Some((_, hint)) = save_error::explain(e) {
+                    self.notice = hint;
+                } else {
+                    self.notice = "未能应用所选语音目录，请检查桌宠连接后重试。".into();
+                }
+                cx.status(&self.notice);
+            }
+            _ => {
+                self.pending_voice_pack = None;
+                self.notice = "暂时读不到设置，请检查桌宠连接后重试。".into();
+                cx.status(&self.notice);
+            }
+        }
+        cx.redraw();
+    }
+
+    fn apply_voice_pack(&mut self, index: usize, cx: &mut Ctx) {
+        if !self.config.is_object() || self.pending.is_some() {
+            return;
+        }
+        let Some(pack) = self.live.audio.packs.get(index) else {
+            return;
+        };
+        if !pack.ready || pack.path.trim().is_empty() {
+            return;
+        }
+        let Some((engine, dir_field)) = voice_pack_target(&pack.kind) else {
+            return;
+        };
+        self.pending_voice_pack = Some(PendingVoicePack {
+            engine,
+            dir_field,
+            path: pack.path.clone(),
+            label: format!("{} · {}", voice_pack_kind_cn(&pack.kind), pack.name),
+        });
+        self.request(cx, "voice_pack_prepare");
+    }
+
     fn apply_onebot_local_preset(&mut self, cx: &mut Ctx) {
         if !self.config.is_object() || self.pending.is_some() {
             return;
@@ -616,10 +736,10 @@ impl Screen {
 impl Page for Screen {
     fn render(&self, ui: &mut Ui) {
         if let Some(tag) = self.pending {
-            ui.progress(if tag == "config" {
-                "正在读取设置…"
-            } else {
-                "正在保存设置…"
+            ui.progress(match tag {
+                "config" => "正在读取设置…",
+                "voice_pack_prepare" | "voice_pack_save" => "正在应用语音目录…",
+                _ => "正在保存设置…",
             });
             return;
         }
@@ -758,6 +878,11 @@ impl Page for Screen {
                     }
                     self.notice.clear();
                     cx.redraw();
+                }
+                name if name.starts_with("audio.use_pack:") => {
+                    if let Ok(idx) = name["audio.use_pack:".len()..].parse::<usize>() {
+                        self.apply_voice_pack(idx, cx);
+                    }
                 }
                 name if name.starts_with("group_") => {
                     if let Some(i) = GROUPS.iter().position(|g| g.key == &name[6..]) {
@@ -1551,6 +1676,218 @@ mod tests {
             r,
             Node::Pair(l, v) if l == "GPT-SoVITS · mea-gsv" && v == "缺少 2 项文件"
         )));
+        assert!(packs_ui.rows.iter().any(|r| matches!(
+            r,
+            Node::Actions(items, _)
+                if items.iter().any(|(k, label)| k == "audio.use_pack:0" && label == "设为当前语音目录")
+        )));
+        assert!(!packs_ui.rows.iter().any(|r| matches!(
+            r,
+            Node::Actions(items, _) if items.iter().any(|(k, _)| k == "audio.use_pack:1")
+        )));
+    }
+
+    #[test]
+    fn audio_voice_pack_install_guards_busy_sanitizes_errors_and_refreshes_list() {
+        let cfg = serde_json::to_value(meapet_config::ConfigV2::default()).unwrap();
+        let mut page = Screen::default();
+        let mut cx = Ctx::default();
+        page.on(&Event::Open("audio".into()), &mut cx);
+        page.on(&Event::Reply("config".into(), Ok(cfg)), &mut cx);
+        page.on(
+            &Event::Reply("audio.packs".into(), Ok(json!({ "packs": [] }))),
+            &mut cx,
+        );
+        cx.effects.clear();
+
+        // Trigger install and verify re-entrant clicks are ignored
+        page.on(&Event::Action("audio.install_onnx".into()), &mut cx);
+        page.on(&Event::Action("audio.install_onnx".into()), &mut cx);
+        let install_reqs = cx
+            .effects
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    Effect::Request(tag, PanelCommand::InstallVoicePack { preset })
+                        if tag == "audio.install_onnx" && preset == "aishell3_onnx"
+                )
+            })
+            .count();
+        assert_eq!(install_reqs, 1);
+        assert!(page.live.audio.pack_installing);
+
+        let mut busy_ui = Ui::default();
+        page.render(&mut busy_ui);
+        assert!(busy_ui.rows.iter().any(|r| matches!(
+            r,
+            Node::Label(crate::ui::Tone::Progress, s) if s.contains("AISHELL-3")
+        )));
+        assert!(!busy_ui.rows.iter().any(|r| matches!(
+            r,
+            Node::Actions(items, _) if items.iter().any(|(k, _)| k == "audio.install_onnx")
+        )));
+
+        // Sanitize error containing secret/path
+        page.on(
+            &Event::Reply(
+                "audio.install_onnx".into(),
+                Err(r"C:\Users\secret\token=xyz failed".into()),
+            ),
+            &mut cx,
+        );
+        assert!(!page.live.audio.pack_installing);
+        assert!(page.live.audio.pack_install_error);
+        assert!(!page.live.audio.pack_install_result.contains("secret"));
+        assert!(!page.live.audio.pack_install_result.contains("token"));
+
+        // Retry install -> succeeds, populates packs without altering config, and triggers ListVoicePacks refresh
+        cx.effects.clear();
+        page.on(&Event::Action("audio.install_onnx".into()), &mut cx);
+        page.on(
+            &Event::Reply(
+                "audio.install_onnx".into(),
+                Ok(json!({
+                    "preset": "aishell3_onnx",
+                    "already_installed": false,
+                    "packs": [{
+                        "kind": "sherpa_onnx",
+                        "name": live::BUILTIN_ONNX_PACK_NAME,
+                        "path": "C:\\data\\addons\\onnx-ab468db3a3308cdd861495e0db2f25d79418a0c00639f74944c7cdf5dd8c6ec1",
+                        "ready": true,
+                        "files_found": ["model.onnx", "tokens.txt"],
+                        "missing_files": []
+                    }]
+                })),
+            ),
+            &mut cx,
+        );
+        assert!(!page.live.audio.pack_installing);
+        assert!(!page.live.audio.pack_install_error);
+        assert!(page.edits.is_empty(), "install must never modify config");
+        assert!(cx.effects.iter().any(|e| matches!(
+            e,
+            Effect::Request(tag, PanelCommand::ListVoicePacks) if tag == "audio.packs"
+        )));
+    }
+
+    #[test]
+    fn audio_use_voice_pack_maps_all_engines_and_preserves_unrelated_edits() {
+        let base_cfg = serde_json::to_value(meapet_config::ConfigV2::default()).unwrap();
+        let mut page = Screen::default();
+        let mut cx = Ctx::default();
+        page.on(&Event::Open("audio".into()), &mut cx);
+        page.on(
+            &Event::Reply("config".into(), Ok(base_cfg.clone())),
+            &mut cx,
+        );
+        page.on(
+            &Event::Reply(
+                "audio.packs".into(),
+                Ok(json!({
+                    "packs": [
+                        {
+                            "kind": "sherpa_onnx",
+                            "name": "aishell3",
+                            "path": "C:\\data\\addons\\onnx-demo",
+                            "ready": true,
+                            "files_found": ["model.onnx", "tokens.txt"],
+                            "missing_files": []
+                        },
+                        {
+                            "kind": "vits",
+                            "name": "mea-vits",
+                            "path": "C:\\data\\voice_packs\\mea-vits",
+                            "ready": true,
+                            "files_found": ["model.onnx", "tokens.txt", "lexicon.txt"],
+                            "missing_files": []
+                        },
+                        {
+                            "kind": "gpt_sovits",
+                            "name": "mea-gsv",
+                            "path": "C:\\data\\voice_packs\\mea-gsv",
+                            "ready": true,
+                            "files_found": ["t2s_encoder.onnx"],
+                            "missing_files": []
+                        }
+                    ]
+                })),
+            ),
+            &mut cx,
+        );
+
+        // Stage an unrelated draft edit + a stale TTS dir edit
+        page.edits.insert("/display/fps", "60".into());
+        page.edits
+            .insert("/tts/onnx_model_dir", "C:\\old\\onnx".into());
+
+        let cases = [
+            (
+                0usize,
+                "sherpa_onnx",
+                "onnx_model_dir",
+                "C:\\data\\addons\\onnx-demo",
+            ),
+            (
+                1usize,
+                "vits_onnx",
+                "vits_model_dir",
+                "C:\\data\\voice_packs\\mea-vits",
+            ),
+            (
+                2usize,
+                "gpt_sovits",
+                "gsv_root",
+                "C:\\data\\voice_packs\\mea-gsv",
+            ),
+        ];
+        let mut current_cfg = base_cfg;
+        for (idx, expected_engine, field_key, expected_path) in cases {
+            cx.effects.clear();
+            page.on(&Event::Action(format!("audio.use_pack:{idx}")), &mut cx);
+            assert!(matches!(
+                cx.effects.last(),
+                Some(Effect::Request(tag, PanelCommand::GetConfig)) if tag == "voice_pack_prepare"
+            ));
+            page.on(
+                &Event::Reply("voice_pack_prepare".into(), Ok(current_cfg.clone())),
+                &mut cx,
+            );
+            let Some(Effect::Request(tag, PanelCommand::SaveConfig { config_json })) =
+                cx.effects.last()
+            else {
+                panic!("expected SaveConfig for pack {idx}");
+            };
+            assert_eq!(tag, "voice_pack_save");
+            let saved: Value = serde_json::from_str(config_json).unwrap();
+            assert_eq!(saved["tts"]["enabled"], json!(true));
+            assert_eq!(saved["tts"]["engine"], json!(expected_engine));
+            assert_eq!(saved["tts"][field_key], json!(expected_path));
+            // Unrelated draft edit must NOT be silently saved
+            assert_eq!(saved["display"]["fps"], current_cfg["display"]["fps"]);
+
+            current_cfg = saved.clone();
+            page.on(&Event::Reply("voice_pack_save".into(), Ok(saved)), &mut cx);
+            assert_eq!(
+                page.edits.get("/display/fps").map(String::as_str),
+                Some("60")
+            );
+            assert!(!page.edits.contains_key("/tts/onnx_model_dir"));
+            // Status feedback must never leak raw local path
+            assert!(!cx.message.contains("C:\\"));
+
+            let mut ui = Ui::default();
+            page.render(&mut ui);
+            assert!(ui.rows.iter().any(|r| matches!(
+                r,
+                Node::Pair(_, v) if v.starts_with("当前已选用")
+            )));
+            assert!(!ui.rows.iter().any(|r| matches!(
+                r,
+                Node::Actions(items, _)
+                    if items.iter().any(|(k, _)| k == &format!("audio.use_pack:{idx}"))
+            )));
+        }
     }
 
     #[test]

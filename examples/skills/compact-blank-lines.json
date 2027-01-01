@@ -1,0 +1,51 @@
+{
+  "aliases": [
+    "清理空行",
+    "去除空行",
+    "移除空白行"
+  ],
+  "description": "清理多行文本中每行的首尾空格与制表符并移除纯空白行，保留原有行顺序与内容，以换行连接。",
+  "id": "compact-blank-lines",
+  "name": "去除空行与首尾空白",
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "skill": 1,
+  "tests": [
+    {
+      "expect": "第一行\n第二行\n第一行",
+      "input": "\n  第一行 \t\n   \n\t第二行\n\n第一行  "
+    }
+  ],
+  "version": "1.0.0",
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "rhai": null,
+    "steps": [
+      {
+        "from": [
+          "input"
+        ],
+        "id": "s1",
+        "op": "lines.split.v1"
+      },
+      {
+        "from": [
+          "s1"
+        ],
+        "id": "s2",
+        "op": "lines.capture.v1",
+        "pattern": "^[ \\t]*([^ \\t].*?)[ \\t]*$"
+      },
+      {
+        "from": [
+          "s2"
+        ],
+        "id": "s3",
+        "op": "lines.join.v1"
+      }
+    ]
+  }
+}

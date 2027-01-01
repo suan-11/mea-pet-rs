@@ -1,5 +1,16 @@
 # MeaPet Rust 交接 · 2027-01-01
 
+## 1 月 1 日（上午）· 第二批：原生面板离线语音包闭环与 Skill v1 实用模板扩充
+
+- **原生面板离线语音包一键安装与选用闭环**：
+  - **IPC 与权限门禁（[`crates/meapet-protocol/src/messages.rs`](crates/meapet-protocol/src/messages.rs)、[`crates/meapet-protocol/src/ipc.rs`](crates/meapet-protocol/src/ipc.rs)）**：新增 `PanelCommand::InstallVoicePack { preset }` 并纳入 `privileged` 本机交互面板门禁；[`apps/meapet-native-panel/src/bridge.rs`](apps/meapet-native-panel/src/bridge.rs) 将其路由至独立后台通道并配置 600s 有界超时。
+  - **复用底层安装器（[`crates/meapet-core/src/lib.rs`](crates/meapet-core/src/lib.rs)、[`crates/meapet-addons/src/voice.rs`](crates/meapet-addons/src/voice.rs)）**：`AppRuntime::install_voice_pack` 直接复用 `meapet_addons::voice::{ONNX_URL, ONNX_SHA, install}`（不重造下载器，落盘 `<data>/addons/onnx-<sha>`），增加 `AtomicBool` 并发防重入守卫、已就绪目录零网络快路径、残缺目录 fail-closed 保护、中文报错脱敏与「绝不改动用户既有配置」约束；同步补齐 `meapet-addons` ONNX `tar.bz2` 解压边界单测。
+  - **原生面板交互与热重载（[`apps/meapet-native-panel/src/settings/live.rs`](apps/meapet-native-panel/src/settings/live.rs)、[`apps/meapet-native-panel/src/settings.rs`](apps/meapet-native-panel/src/settings.rs)、[`apps/meapet-native-panel/src/native/layout.rs`](apps/meapet-native-panel/src/native/layout.rs)）**：在「设置 → 语音与听写」接入「安装内置语音包 (AISHELL-3)」（进度条防重入、失败脱敏、成功后自动触发 `ListVoicePacks` 刷新），并为已扫描到的就绪语音包（Sherpa ONNX / VITS / GPT-SoVITS）提供「设为当前语音目录」快捷按钮，经专用读-改-存流程按引擎安全写入 `/tts/onnx_model_dir`、`/tts/vits_model_dir` 或 `/tts/gsv_root` 并触发后端 `rebuild_tts` 热重载，同时完整保留其他设置分组未保存草稿、状态文案零路径泄露。
+- **Skill v1 实用模板扩充（沿用现有 16 算子，不改协议）**：
+  - 新增 5 个纯文本/日志/Markdown 实用模板：[`tally-log-levels.json`](examples/skills/tally-log-levels.json)（日志级别统计）、[`extract-markdown-headings.json`](examples/skills/extract-markdown-headings.json)（Markdown 标题提取）、[`extract-urls.json`](examples/skills/extract-urls.json)（链接/URL 提取）、[`extract-kv-config.json`](examples/skills/extract-kv-config.json)（`KEY=VALUE` 配置项提取）与 [`compact-blank-lines.json`](examples/skills/compact-blank-lines.json)（去除空行与首尾空白）；
+  - 在 [`crates/meapet-skills/src/validation.rs`](crates/meapet-skills/src/validation.rs) 与 [`crates/meapet-skills/src/generation.rs`](crates/meapet-skills/src/generation.rs) 为 5 个新 `Contract` 补齐无冲突识别词（同时修复 `"级别"` 误触全局否定词 `"别"` 的边界）、独立宿主 reference oracle 与保留样例，并在 [`crates/meapet-skills/tests/lifecycle.rs`](crates/meapet-skills/tests/lifecycle.rs) 扩展隔离 `meapet-skill-worker` 端到端验收；同步接入 [`scripts/stage-examples.ps1`](scripts/stage-examples.ps1) 与 [`docs/mcp-loopback-guide.zh-CN.md`](docs/mcp-loopback-guide.zh-CN.md)。
+- **验证结果**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings` 全绿；`meapet-protocol`（16/16）、`meapet-addons`（lib 4/4 + `chat_defaults` 7/7 + `cli_connections` 1/1 + `registry` 10/10）、`meapet-core`（lib 112/112 + 集成 19/19 + `meapet-ask` 2/2 + `owner_private_test` 1/1）、`meapet-native-panel`（158/158，含 96–192 DPI 零重叠回归）、`meapet-skills --test lifecycle`（16/16）及 `scripts/test-skills.ps1`（1 + 34 共 35 项）全部通过；`scripts/package-release-windows.ps1 -Profile debug` 打包（32 文件，5 个新增模板全数随包且零用户数据泄露）与 `--doctor` 冒烟通过。
+
 ## 1 月 1 日（早）· `v0.2.0-rc.1` 预发布准备与更新检查器预发布通道修复
 
 - **版本对齐（`0.2.0-rc.1`）**：因远端 `origin` 已存在指向早期 Phase 3 里程碑 `e72a7f2` 的 `v0.1.0` 标签，首个公开预发布版本对齐为 `0.2.0-rc.1`（[`Cargo.toml`](Cargo.toml) + `Cargo.lock` 全仓 20 个 crate/app 同步），后续转正对应 `v0.2.0`。

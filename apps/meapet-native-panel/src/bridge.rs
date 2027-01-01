@@ -262,6 +262,7 @@ fn background(cmd: &PanelCommand) -> bool {
         | PanelCommand::TestOnebotPrivate { .. }
         | PanelCommand::RunDoctor
         | PanelCommand::CheckUpdates
+        | PanelCommand::InstallVoicePack { .. }
         | PanelCommand::TestConnectivity { .. }
         | PanelCommand::ManageControlToken { .. }
         | PanelCommand::TriggerWatchNow { .. }
@@ -293,6 +294,7 @@ fn timeout(cmd: &PanelCommand) -> Duration {
         {
             615
         }
+        PanelCommand::InstallVoicePack { .. } => 600,
         PanelCommand::ManageControlToken { .. } | PanelCommand::TriggerWatchNow { .. } => 180,
         // The host enforces the configured reply limit. Allow separate time
         // for the OneBot receipt and IPC without imposing a second short cap.
@@ -657,5 +659,15 @@ mod tests {
         }
         assert!(matches!(bridge.poll(), Some(Message::Close)));
         assert!(bridge.poll().is_none());
+    }
+
+    #[test]
+    fn install_voice_pack_uses_background_lane_with_bounded_long_timeout() {
+        let cmd = PanelCommand::InstallVoicePack {
+            preset: "aishell3_onnx".into(),
+        };
+        assert!(background(&cmd));
+        assert!(!dialogue_turn(&cmd));
+        assert!(timeout(&cmd) >= Duration::from_secs(600));
     }
 }

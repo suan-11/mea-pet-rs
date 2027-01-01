@@ -1,0 +1,58 @@
+{
+  "aliases": [
+    "提取标题",
+    "标题大纲",
+    "提取大纲"
+  ],
+  "description": "从 Markdown 文档中提取 1 至 6 级 ATX 标题（# 至 ######），去除首尾空白并按首次出现顺序去重，以换行连接。",
+  "id": "extract-markdown-headings",
+  "name": "Markdown 标题提取",
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "skill": 1,
+  "tests": [
+    {
+      "expect": "# 项目说明\n## 快速开始\n### 环境要求",
+      "input": "# 项目说明\n正文段落\n  ## 快速开始  \n### 环境要求\n## 快速开始"
+    }
+  ],
+  "version": "1.0.0",
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "rhai": null,
+    "steps": [
+      {
+        "from": [
+          "input"
+        ],
+        "id": "s1",
+        "op": "lines.split.v1"
+      },
+      {
+        "from": [
+          "s1"
+        ],
+        "id": "s2",
+        "op": "lines.capture.v1",
+        "pattern": "^[ \\t]*(#{1,6}[ \\t]+[^ \\t].*?)[ \\t]*$"
+      },
+      {
+        "from": [
+          "s2"
+        ],
+        "id": "s3",
+        "op": "lines.unique.v1"
+      },
+      {
+        "from": [
+          "s3"
+        ],
+        "id": "s4",
+        "op": "lines.join.v1"
+      }
+    ]
+  }
+}

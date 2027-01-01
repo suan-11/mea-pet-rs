@@ -17,7 +17,12 @@ pub enum Contract {
     SortedUnique,
     ModuleChecklist,
     LogErrors,
+    LogLevels,
     MarkdownTodos,
+    MarkdownHeadings,
+    ExtractUrls,
+    KeyValuePairs,
+    CompactLines,
     FrequencyTally,
     Sum,
     Trim,
@@ -32,9 +37,10 @@ impl Contract {
     /// still permits ordinary FTS lookup and manual selection. Never dispatch here.
     pub fn recognize(query: &str) -> Option<Self> {
         let q = query.trim().to_lowercase();
+        let q_neg = q.replace("级别", "");
         if ["别", "不", "无需", "取消", "降序", "倒序", "逆序", "忽略"]
             .iter()
-            .any(|s| q.contains(s))
+            .any(|s| q_neg.contains(s))
         {
             return None;
         }
@@ -72,8 +78,40 @@ impl Contract {
                 Self::LogErrors,
             ),
             (
+                q.contains("日志级别") || q.contains("日志等级"),
+                Self::LogLevels,
+            ),
+            (
                 q.contains("提取待办") || q.contains("未完成待办") || q.contains("待办提取"),
                 Self::MarkdownTodos,
+            ),
+            (
+                q.contains("提取标题")
+                    || q.contains("标题大纲")
+                    || q.contains("markdown 标题")
+                    || q.contains("提取大纲"),
+                Self::MarkdownHeadings,
+            ),
+            (
+                q.contains("提取链接")
+                    || q.contains("提取网址")
+                    || q.contains("提取 url")
+                    || q.contains("提取url"),
+                Self::ExtractUrls,
+            ),
+            (
+                q.contains("配置项提取")
+                    || q.contains("提取配置项")
+                    || q.contains("提取键值")
+                    || q.contains("提取环境变量"),
+                Self::KeyValuePairs,
+            ),
+            (
+                q.contains("清理空行")
+                    || q.contains("去除空行")
+                    || q.contains("删除空行")
+                    || q.contains("移除空白行"),
+                Self::CompactLines,
             ),
             (
                 q.contains("频次统计") || q.contains("标签统计") || q.contains("统计频次"),
@@ -100,7 +138,12 @@ impl Contract {
             | Self::SortedUnique
             | Self::ModuleChecklist
             | Self::LogErrors
+            | Self::LogLevels
             | Self::MarkdownTodos
+            | Self::MarkdownHeadings
+            | Self::ExtractUrls
+            | Self::KeyValuePairs
+            | Self::CompactLines
             | Self::FrequencyTally
             | Self::Trim
             | Self::Uppercase => (Text, Text),
@@ -183,6 +226,134 @@ impl Contract {
                         rows.push(line);
                     }
                 }
+                json!(rows.join("\n"))
+            }
+            Self::LogLevels => {
+                let mut counts = BTreeMap::<&str, usize>::new();
+                for line in input.as_str().ok_or("日志文本无效")?.lines() {
+                    if let Some(level) = line
+                        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                        .find(|tok| {
+                            matches!(
+                                *tok,
+                                "TRACE" | "DEBUG" | "INFO" | "WARN" | "ERROR" | "FATAL" | "PANIC"
+                            )
+                        })
+                    {
+                        *counts.entry(level).or_insert(0) += 1;
+                    }
+                }
+                json!(counts
+                    .iter()
+                    .map(|(k, n)| format!("{k}: {n}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+            Self::MarkdownHeadings => {
+                let mut rows = Vec::new();
+                for raw in input.as_str().ok_or("文本无效")?.lines() {
+                    let trimmed = raw.trim_matches([' ', '\t']);
+                    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+                    if (1..=6).contains(&hashes) {
+                        let rest = &trimmed[hashes..];
+                        if rest.starts_with([' ', '\t'])
+                            && !rest.trim_matches([' ', '\t']).is_empty()
+                            && !rows.contains(&trimmed)
+                        {
+                            rows.push(trimmed);
+                        }
+                    }
+                }
+                json!(rows.join("\n"))
+            }
+            Self::ExtractUrls => {
+                let is_url_start = |b: u8| b.is_ascii_alphanumeric();
+                let is_url_char = |b: u8| {
+                    b.is_ascii_alphanumeric()
+                        || matches!(
+                            b,
+                            b'.' | b'_'
+                                | b'~'
+                                | b':'
+                                | b'/'
+                                | b'?'
+                                | b'#'
+                                | b'@'
+                                | b'!'
+                                | b'$'
+                                | b'&'
+                                | b'*'
+                                | b'+'
+                                | b','
+                                | b';'
+                                | b'='
+                                | b'%'
+                                | b'-'
+                        )
+                };
+                let mut rows = Vec::new();
+                for line in input.as_str().ok_or("文本无效")?.lines() {
+                    let bytes = line.as_bytes();
+                    let mut i = 0;
+                    let mut found = None;
+                    while i < bytes.len() {
+                        let scheme_len = if bytes[i..].starts_with(b"https://") {
+                            Some(8)
+                        } else if bytes[i..].starts_with(b"http://") {
+                            Some(7)
+                        } else {
+                            None
+                        };
+                        if let Some(len) = scheme_len {
+                            let start = i + len;
+                            if start < bytes.len() && is_url_start(bytes[start]) {
+                                let mut end = start + 1;
+                                while end < bytes.len() && is_url_char(bytes[end]) {
+                                    end += 1;
+                                }
+                                found = Some(&line[i..end]);
+                                break;
+                            }
+                        }
+                        i += 1;
+                    }
+                    if let Some(url) = found {
+                        if !rows.contains(&url) {
+                            rows.push(url);
+                        }
+                    }
+                }
+                json!(rows.join("\n"))
+            }
+            Self::KeyValuePairs => {
+                let mut rows = Vec::new();
+                for raw in input.as_str().ok_or("文本无效")?.lines() {
+                    let trimmed = raw.trim_matches([' ', '\t']);
+                    let Some((key_raw, _)) = trimmed.split_once('=') else {
+                        continue;
+                    };
+                    let key = key_raw.trim_end_matches([' ', '\t']);
+                    let valid_key = key
+                        .as_bytes()
+                        .first()
+                        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+                        && key
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+                    if valid_key && !rows.contains(&trimmed) {
+                        rows.push(trimmed);
+                    }
+                }
+                json!(rows.join("\n"))
+            }
+            Self::CompactLines => {
+                let rows = input
+                    .as_str()
+                    .ok_or("文本无效")?
+                    .lines()
+                    .map(|l| l.trim_matches([' ', '\t']))
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>();
                 json!(rows.join("\n"))
             }
             Self::MarkdownTodos => {
@@ -290,6 +461,33 @@ impl Contract {
                 json!("2026 INFO boot ok\n2026 ERROR db timeout\n2026 WARN retry 1\n2026 ERROR db timeout"),
                 json!("debug line\r\nFATAL disk full\r\nPANIC thread main\r\ninfo done"),
                 json!("error lowercase ignored\nwarn lowercase ignored"),
+            ],
+            Self::LogLevels => vec![
+                json!(""),
+                json!("2027 INFO boot\n2027 WARN retry\n2027 ERROR db\n2027 INFO ready\n2027 ERROR timeout"),
+                json!("[FATAL] crash\r\nPANIC thread\r\nTRACE detail\r\nDEBUG x\r\nINFO ok WARN second"),
+                json!("MY_ERROR=1\nERROR_CODE=2\nerror lowercase\n中文ERROR\nplain text"),
+            ],
+            Self::MarkdownHeadings => vec![
+                json!(""),
+                json!("# 标题一\n正文\n  ##   二级标题  \n###### 六级\n# 标题一"),
+                json!("#no-space\n####### 七级忽略\n##   \n\t###\tA\r\n# 末尾"),
+            ],
+            Self::ExtractUrls => vec![
+                json!(""),
+                json!("参考 [文档](https://example.invalid/docs?v=2#top)\n本地 http://127.0.0.1:8765/mcp\n重复 https://example.invalid/docs?v=2#top"),
+                json!("中文前导https://example.invalid/a，以及跳过第二条 https://example.invalid/b\r\n无效 https:// 后接有效 https://ok.invalid/x\r\n<http://localhost:8080/health>"),
+                json!("no url here\nftp://example.invalid/file\nhttps://"),
+            ],
+            Self::KeyValuePairs => vec![
+                json!(""),
+                json!("# 注释=1\n; 注释=2\n  HOST = 127.0.0.1  \nPORT=8080\nPORT=8080"),
+                json!("a.b-c_1=x=y\r\nEMPTY=\r\n1BAD=1\r\nplain line\r\n\t_KEY=val\t"),
+            ],
+            Self::CompactLines => vec![
+                json!(""),
+                json!("\n  alpha \t\n   \n\tbeta\nalpha  \n"),
+                json!("   \r\n\t\r\n单字\r\n  a  \r\n单字"),
             ],
             Self::MarkdownTodos => vec![
                 json!(""),

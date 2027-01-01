@@ -230,4 +230,64 @@ mod tests {
         assert!(out.write("large", &b"xx"[..]).is_err());
         assert_eq!(fs::read(stage.0.join("nested/ok")).unwrap(), b"abc");
     }
+
+    #[test]
+    fn onnx_tar_bz2_unpack_skips_rule_far_and_validates_entries() {
+        fn build_tar_bz2(path: &Path, files: &[(&str, &[u8])]) {
+            let file = File::create(path).unwrap();
+            let enc = bzip2::write::BzEncoder::new(file, bzip2::Compression::fast());
+            let mut tar = tar::Builder::new(enc);
+            for (name, data) in files {
+                let mut hdr = tar::Header::new_gnu();
+                hdr.set_size(data.len() as u64);
+                hdr.set_mode(0o644);
+                hdr.set_cksum();
+                tar.append_data(&mut hdr, name, *data).unwrap();
+            }
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+
+        let base = std::env::temp_dir().join(format!("mea-onnx-tar-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let _stage = Stage(base.clone());
+
+        let valid = base.join("valid.tar.bz2");
+        build_tar_bz2(
+            &valid,
+            &[
+                ("vits-icefall-zh-aishell3/model.onnx", b"onnx-bytes"),
+                ("vits-icefall-zh-aishell3/tokens.txt", b"a 1\n"),
+                ("vits-icefall-zh-aishell3/lexicon.txt", b"a a\n"),
+                ("vits-icefall-zh-aishell3/rule.far", b"skip-me"),
+            ],
+        );
+        let ok_dest = base.join("ok");
+        fs::create_dir(&ok_dest).unwrap();
+        unpack(File::open(&valid).unwrap(), ok_dest.clone(), true).unwrap();
+        assert!(ok_dest.join("model.onnx").is_file());
+        assert!(ok_dest.join("tokens.txt").is_file());
+        assert!(!ok_dest.join("rule.far").exists());
+
+        let missing_tokens = base.join("missing.tar.bz2");
+        build_tar_bz2(
+            &missing_tokens,
+            &[("vits-icefall-zh-aishell3/model.onnx", b"onnx-bytes")],
+        );
+        let bad_dest1 = base.join("bad1");
+        fs::create_dir(&bad_dest1).unwrap();
+        assert!(unpack(File::open(&missing_tokens).unwrap(), bad_dest1, true).is_err());
+
+        let two_onnx = base.join("two.tar.bz2");
+        build_tar_bz2(
+            &two_onnx,
+            &[
+                ("vits-icefall-zh-aishell3/a.onnx", b"1"),
+                ("vits-icefall-zh-aishell3/b.onnx", b"2"),
+                ("vits-icefall-zh-aishell3/tokens.txt", b"tok"),
+            ],
+        );
+        let bad_dest2 = base.join("bad2");
+        fs::create_dir(&bad_dest2).unwrap();
+        assert!(unpack(File::open(&two_onnx).unwrap(), bad_dest2, true).is_err());
+    }
 }

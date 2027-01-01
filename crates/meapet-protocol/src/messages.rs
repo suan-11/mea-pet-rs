@@ -189,6 +189,10 @@ pub enum PanelCommand {
     },
     ListProviderPresets,
     ListVoicePacks,
+    /// Installs a verified built-in offline voice pack side-by-side without modifying config.
+    InstallVoicePack {
+        preset: String,
+    },
     /// Device names only. No recording stream is opened.
     ListInputDevices,
     /// Host-owned tasks. Only the authenticated local panel can use this endpoint.
@@ -628,7 +632,13 @@ mod tests {
                 },
             ),
             PanelToPet::new(6, PanelCommand::SetStandbyClickThrough { enabled: true }),
-            PanelToPet::new(7, PanelCommand::Shutdown),
+            PanelToPet::new(
+                7,
+                PanelCommand::InstallVoicePack {
+                    preset: "aishell3_onnx".to_string(),
+                },
+            ),
+            PanelToPet::new(8, PanelCommand::Shutdown),
         ];
 
         for msg in samples {

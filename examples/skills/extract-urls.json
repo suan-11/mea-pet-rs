@@ -1,0 +1,58 @@
+{
+  "aliases": [
+    "提取链接",
+    "提取网址",
+    "提取URL"
+  ],
+  "description": "从 Markdown 或纯文本中提取每行首个 http:// 或 https:// 链接并去重，按首次出现顺序以换行连接。纯文本提取，不发起网络请求。",
+  "id": "extract-urls",
+  "name": "链接与 URL 提取",
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "skill": 1,
+  "tests": [
+    {
+      "expect": "https://example.invalid/docs?v=2#top\nhttp://127.0.0.1:8765/mcp",
+      "input": "查看 [文档](https://example.invalid/docs?v=2#top)\n本机端点：http://127.0.0.1:8765/mcp\n重复：https://example.invalid/docs?v=2#top"
+    }
+  ],
+  "version": "1.0.0",
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "rhai": null,
+    "steps": [
+      {
+        "from": [
+          "input"
+        ],
+        "id": "s1",
+        "op": "lines.split.v1"
+      },
+      {
+        "from": [
+          "s1"
+        ],
+        "id": "s2",
+        "op": "lines.capture.v1",
+        "pattern": "^.*?(https?://[A-Za-z0-9][A-Za-z0-9._~:/?#@!$&*+,;=%-]*).*$"
+      },
+      {
+        "from": [
+          "s2"
+        ],
+        "id": "s3",
+        "op": "lines.unique.v1"
+      },
+      {
+        "from": [
+          "s3"
+        ],
+        "id": "s4",
+        "op": "lines.join.v1"
+      }
+    ]
+  }
+}

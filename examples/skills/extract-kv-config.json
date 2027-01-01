@@ -1,0 +1,58 @@
+{
+  "aliases": [
+    "配置项提取",
+    "提取配置项",
+    "提取键值"
+  ],
+  "description": "从 .env 或 .ini 风格文本中跳过空行与 # / ; 注释行，提取合法的 KEY=VALUE 配置项并去重，去除首尾空白后以换行连接。",
+  "id": "extract-kv-config",
+  "name": "键值配置项提取",
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "skill": 1,
+  "tests": [
+    {
+      "expect": "APP_PORT=8080\nlog.level = info",
+      "input": "# 服务配置\n  APP_PORT=8080  \n; 临时注释\nlog.level = info\nAPP_PORT=8080"
+    }
+  ],
+  "version": "1.0.0",
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "rhai": null,
+    "steps": [
+      {
+        "from": [
+          "input"
+        ],
+        "id": "s1",
+        "op": "lines.split.v1"
+      },
+      {
+        "from": [
+          "s1"
+        ],
+        "id": "s2",
+        "op": "lines.capture.v1",
+        "pattern": "^[ \\t]*([A-Za-z_][A-Za-z0-9_.-]*[ \\t]*=.*?)[ \\t]*$"
+      },
+      {
+        "from": [
+          "s2"
+        ],
+        "id": "s3",
+        "op": "lines.unique.v1"
+      },
+      {
+        "from": [
+          "s3"
+        ],
+        "id": "s4",
+        "op": "lines.join.v1"
+      }
+    ]
+  }
+}

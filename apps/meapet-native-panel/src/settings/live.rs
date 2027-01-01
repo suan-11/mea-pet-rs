@@ -7,6 +7,73 @@ use meapet_protocol::PanelCommand;
 use serde_json::Value;
 
 pub(super) const VOICE_INPUT_DEVICE: &str = "/voice_input/input_device_name";
+pub(super) const BUILTIN_ONNX_PACK_NAME: &str =
+    "onnx-ab468db3a3308cdd861495e0db2f25d79418a0c00639f74944c7cdf5dd8c6ec1";
+
+pub(super) fn voice_pack_target(kind: &str) -> Option<(&'static str, &'static str)> {
+    match kind {
+        "sherpa_onnx" => Some(("sherpa_onnx", "/tts/onnx_model_dir")),
+        "vits" | "vits_onnx" => Some(("vits_onnx", "/tts/vits_model_dir")),
+        "gpt_sovits" => Some(("gpt_sovits", "/tts/gsv_root")),
+        _ => None,
+    }
+}
+
+fn same_dir_path(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.trim().replace('\\', "/").trim_end_matches('/').to_owned();
+    let a = norm(a);
+    let b = norm(b);
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(&b)
+    } else {
+        a == b
+    }
+}
+
+fn parse_voice_packs(v: &Value) -> Option<Vec<VoicePackSummary>> {
+    let arr = v.get("packs").and_then(Value::as_array)?;
+    let mut packs = Vec::with_capacity(arr.len());
+    for item in arr {
+        let kind = item
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("未命名语音包")
+            .to_owned();
+        let path = item
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        let ready = item.get("ready").and_then(Value::as_bool).unwrap_or(false);
+        let found_count = item
+            .get("files_found")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let missing_count = item
+            .get("missing_files")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        packs.push(VoicePackSummary {
+            kind,
+            name,
+            path,
+            ready,
+            found_count,
+            missing_count,
+        });
+    }
+    Some(packs)
+}
 
 const EXPR_CHOICES: &[(&str, &str)] = &[
     ("neutral", "自然 (neutral)"),
@@ -56,7 +123,7 @@ fn round_step(v: f32) -> f32 {
     }
 }
 
-fn voice_pack_kind_cn(kind: &str) -> &'static str {
+pub(super) fn voice_pack_kind_cn(kind: &str) -> &'static str {
     match kind {
         "sherpa_onnx" => "Sherpa ONNX",
         "vits" | "vits_onnx" => "VITS",
@@ -79,6 +146,7 @@ fn render_mode_cn(mode: &str, loading: bool) -> &'static str {
 pub(super) struct VoicePackSummary {
     pub kind: String,
     pub name: String,
+    pub path: String,
     pub ready: bool,
     pub found_count: usize,
     pub missing_count: usize,
@@ -97,6 +165,9 @@ pub(super) struct AudioLive {
     pub packs_loaded: bool,
     pub packs: Vec<VoicePackSummary>,
     pub packs_error: String,
+    pub pack_installing: bool,
+    pub pack_install_result: String,
+    pub pack_install_error: bool,
 }
 
 impl AudioLive {
@@ -165,21 +236,58 @@ impl AudioLive {
             ("audio.scan_packs", "扫描离线语音包"),
         ]);
 
+        let builtin_ready = self
+            .packs
+            .iter()
+            .any(|p| p.ready && p.kind == "sherpa_onnx" && p.name == BUILTIN_ONNX_PACK_NAME);
+        if self.pack_installing {
+            ui.progress("正在下载并校验内置离线语音包（AISHELL-3，约 30 MB）…");
+        } else if builtin_ready {
+            ui.muted("内置离线语音包（AISHELL-3）已安装，可在下方直接选用。");
+        } else {
+            ui.button("audio.install_onnx", "安装内置语音包 (AISHELL-3)");
+        }
+        if !self.pack_install_result.is_empty() {
+            if self.pack_install_error {
+                ui.warn(&self.pack_install_result);
+            } else {
+                ui.text(&self.pack_install_result);
+            }
+        }
+
         if self.packs_loading {
             ui.muted("正在扫描本机离线语音包…");
         } else if !self.packs_error.is_empty() {
             ui.warn(&self.packs_error);
-        } else if self.packs_loaded && self.packs.is_empty() {
+        }
+        if self.packs_loaded && self.packs.is_empty() && !self.packs_loading {
             ui.muted("暂未扫描到本机离线语音包。");
-        } else if self.packs_loaded {
-            for pack in &self.packs {
+        } else if self.packs_loaded && !self.packs.is_empty() {
+            let saved_enabled = config
+                .pointer("/tts/enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let saved_engine = text(config, "/tts/engine");
+            for (idx, pack) in self.packs.iter().enumerate() {
+                let target = voice_pack_target(&pack.kind);
+                let active = pack.ready
+                    && !pack.path.is_empty()
+                    && saved_enabled
+                    && target.is_some_and(|(engine, dir_field)| {
+                        saved_engine == engine && same_dir_path(text(config, dir_field), &pack.path)
+                    });
                 let label = format!("{} · {}", voice_pack_kind_cn(&pack.kind), pack.name);
-                let value = if pack.ready {
+                let value = if active {
+                    format!("当前已选用（{} 项文件）", pack.found_count)
+                } else if pack.ready {
                     format!("已就绪（{} 项文件）", pack.found_count)
                 } else {
                     format!("缺少 {} 项文件", pack.missing_count)
                 };
                 ui.pair(&label, &value);
+                if pack.ready && !active && !pack.path.is_empty() && target.is_some() {
+                    ui.button(&format!("audio.use_pack:{idx}"), "设为当前语音目录");
+                }
             }
         }
         ui.card_end();
@@ -235,6 +343,23 @@ impl AudioLive {
                     cx.request("audio.packs", PanelCommand::ListVoicePacks);
                     cx.status("正在扫描本机离线语音包…");
                 }
+                true
+            }
+            "audio.install_onnx" => {
+                if self.pack_installing {
+                    return true;
+                }
+                self.pack_installing = true;
+                self.pack_install_result.clear();
+                self.pack_install_error = false;
+                cx.request(
+                    "audio.install_onnx",
+                    PanelCommand::InstallVoicePack {
+                        preset: "aishell3_onnx".into(),
+                    },
+                );
+                cx.status("正在下载并校验内置离线语音包（AISHELL-3）…");
+                cx.redraw();
                 true
             }
             _ => false,
@@ -311,40 +436,7 @@ impl AudioLive {
                 self.packs_loading = false;
                 match outcome {
                     Ok(v) => {
-                        let mut packs = Vec::new();
-                        if let Some(arr) = v.get("packs").and_then(Value::as_array) {
-                            for item in arr {
-                                let kind = item
-                                    .get("kind")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_owned();
-                                let name = item
-                                    .get("name")
-                                    .and_then(Value::as_str)
-                                    .filter(|s| !s.trim().is_empty())
-                                    .unwrap_or("未命名语音包")
-                                    .to_owned();
-                                let ready =
-                                    item.get("ready").and_then(Value::as_bool).unwrap_or(false);
-                                let found_count = item
-                                    .get("files_found")
-                                    .and_then(Value::as_array)
-                                    .map_or(0, Vec::len);
-                                let missing_count = item
-                                    .get("missing_files")
-                                    .and_then(Value::as_array)
-                                    .map_or(0, Vec::len);
-                                packs.push(VoicePackSummary {
-                                    kind,
-                                    name,
-                                    ready,
-                                    found_count,
-                                    missing_count,
-                                });
-                            }
-                        }
-                        self.packs = packs;
+                        self.packs = parse_voice_packs(v).unwrap_or_default();
                         self.packs_loaded = true;
                         self.packs_error.clear();
                     }
@@ -355,6 +447,45 @@ impl AudioLive {
                         );
                     }
                 }
+                cx.redraw();
+                true
+            }
+            "audio.install_onnx" => {
+                self.pack_installing = false;
+                match outcome {
+                    Ok(v) => {
+                        self.pack_install_error = false;
+                        if let Some(packs) = parse_voice_packs(v) {
+                            self.packs = packs;
+                            self.packs_loaded = true;
+                            self.packs_error.clear();
+                        }
+                        self.pack_install_result = if v
+                            .get("already_installed")
+                            .and_then(Value::as_bool)
+                            == Some(true)
+                        {
+                            "内置离线语音包（AISHELL-3）已安装，配置未改动，可在下方直接选用。"
+                                .into()
+                        } else {
+                            "内置离线语音包（AISHELL-3）安装完成，配置未改动，可在下方直接选用。"
+                                .into()
+                        };
+                        if !self.packs_loading {
+                            self.packs_loading = true;
+                            self.packs_error.clear();
+                            cx.request("audio.packs", PanelCommand::ListVoicePacks);
+                        }
+                    }
+                    Err(e) => {
+                        self.pack_install_error = true;
+                        self.pack_install_result = sanitize_feedback(
+                            e,
+                            "安装离线语音包失败，请检查网络连接或磁盘权限后重试。",
+                        );
+                    }
+                }
+                cx.status(&self.pack_install_result);
                 cx.redraw();
                 true
             }

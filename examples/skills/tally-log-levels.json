@@ -1,0 +1,66 @@
+{
+  "aliases": [
+    "日志级别统计",
+    "统计日志等级",
+    "日志级别"
+  ],
+  "description": "从多行日志中提取每行首个标准日志级别（TRACE、DEBUG、INFO、WARN、ERROR、FATAL 或 PANIC），按 Unicode 升序统计各级别出现次数，输出格式为“级别: 次数”。仅处理已粘贴文本，不读取磁盘文件。",
+  "id": "tally-log-levels",
+  "name": "日志级别统计",
+  "permissions": [
+    "input.read",
+    "output.preview"
+  ],
+  "skill": 1,
+  "tests": [
+    {
+      "expect": "ERROR: 2\nINFO: 1\nWARN: 1",
+      "input": "2027-01-01 INFO boot ok\n2027-01-01 WARN retry #1\n2027-01-01 ERROR db timeout\n2027-01-01 ERROR cache miss"
+    }
+  ],
+  "version": "1.0.0",
+  "workflow": {
+    "input": "text",
+    "output": "text",
+    "rhai": null,
+    "steps": [
+      {
+        "from": [
+          "input"
+        ],
+        "id": "s1",
+        "op": "lines.split.v1"
+      },
+      {
+        "from": [
+          "s1"
+        ],
+        "id": "s2",
+        "op": "lines.capture.v1",
+        "pattern": "^.*?\\b(TRACE|DEBUG|INFO|WARN|ERROR|FATAL|PANIC)\\b.*$"
+      },
+      {
+        "from": [
+          "s2"
+        ],
+        "id": "s3",
+        "op": "lines.sort.v1"
+      },
+      {
+        "from": [
+          "s3"
+        ],
+        "id": "s4",
+        "op": "lines.tally.v1",
+        "template": "{key}: {count}"
+      },
+      {
+        "from": [
+          "s4"
+        ],
+        "id": "s5",
+        "op": "lines.join.v1"
+      }
+    ]
+  }
+}

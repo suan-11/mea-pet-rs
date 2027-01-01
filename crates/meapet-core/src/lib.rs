@@ -70,8 +70,9 @@ use meapet_protocol::{
     TurnTranscript,
 };
 use meapet_tts::{
-    non_empty_path, scan_voice_packs, GsvConfig, GsvReferenceAudio, MimoTtsConfig,
-    TranslationRouterConfig, TtsEngineKind, TtsRouter, TtsRouterConfig, VoicePackInfo,
+    inspect_voice_pack_dir, non_empty_path, scan_voice_packs, GsvConfig, GsvReferenceAudio,
+    MimoTtsConfig, TranslationRouterConfig, TtsEngineKind, TtsRouter, TtsRouterConfig,
+    VoicePackInfo,
 };
 use meapet_vision::{
     build_watch_prompt, compute_next_watch_delay_ms, enumerate_visible_windows,
@@ -195,6 +196,7 @@ pub struct AppRuntime {
     watcher_cancel: Mutex<Option<CancellationToken>>,
     consolidation_cancel: Mutex<Option<CancellationToken>>,
     consolidation_running: Arc<AtomicBool>,
+    voice_pack_installing: AtomicBool,
     standby: AtomicBool,
     last_interaction_at: Mutex<Instant>,
     event_tx: broadcast::Sender<RuntimeEvent>,
@@ -335,6 +337,7 @@ impl AppRuntime {
             watcher_cancel: Mutex::new(None),
             consolidation_cancel: Mutex::new(None),
             consolidation_running: Arc::new(AtomicBool::new(false)),
+            voice_pack_installing: AtomicBool::new(false),
             standby: AtomicBool::new(false),
             last_interaction_at: Mutex::new(Instant::now()),
             event_tx,
@@ -1978,6 +1981,61 @@ impl AppRuntime {
             }
         }
         scan_voice_packs(&roots)
+    }
+
+    /// Installs a verified built-in offline voice pack side-by-side in `<data>/addons/`
+    /// via `meapet_addons::voice::install` without modifying the user's config.
+    pub async fn install_voice_pack(&self, preset: &str) -> Result<Value, String> {
+        if preset != "aishell3_onnx" {
+            return Err("暂不支持该离线语音包预设。".to_string());
+        }
+        let Some(data_dir) = self.config_path.as_deref().and_then(Path::parent) else {
+            return Err("当前以临时配置运行，无法安装离线语音包。".to_string());
+        };
+        if self
+            .voice_pack_installing
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err("正在安装离线语音包，请等待当前安装完成。".to_string());
+        }
+        struct ResetFlag<'a>(&'a AtomicBool);
+        impl Drop for ResetFlag<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _guard = ResetFlag(&self.voice_pack_installing);
+
+        let pack_name = format!("onnx-{}", meapet_addons::voice::ONNX_SHA);
+        let dest = data_dir.join("addons").join(&pack_name);
+        if dest.try_exists().unwrap_or(false) {
+            if inspect_voice_pack_dir(&dest).is_some_and(|p| p.ready) {
+                return Ok(json!({
+                    "preset": preset,
+                    "name": pack_name,
+                    "already_installed": true,
+                    "packs": self.list_voice_packs(),
+                }));
+            }
+            return Err("内置语音包目录已存在但文件不完整，请先手动清理后再重试。".to_string());
+        }
+
+        meapet_addons::voice::install(
+            data_dir,
+            meapet_addons::voice::ONNX_URL,
+            meapet_addons::voice::ONNX_SHA,
+            true,
+        )
+        .await
+        .map_err(|err| sanitize_voice_pack_install_error(&err.to_string()))?;
+
+        Ok(json!({
+            "preset": preset,
+            "name": pack_name,
+            "already_installed": false,
+            "packs": self.list_voice_packs(),
+        }))
     }
 
     /// Persist before replacing the listener's credential. No chat, active
@@ -4301,6 +4359,30 @@ impl AppRuntime {
                     payload: json!({ "packs": packs }),
                 }
             }
+            PanelCommand::InstallVoicePack { preset } => {
+                if !req.verified_panel {
+                    return PetToPanel::JsonResponse {
+                        id,
+                        ok: false,
+                        detail: "此操作需要本机控制面板确认。".to_string(),
+                        payload: json!({}),
+                    };
+                }
+                match rt_handle.block_on(self.install_voice_pack(&preset)) {
+                    Ok(payload) => PetToPanel::JsonResponse {
+                        id,
+                        ok: true,
+                        detail: "ok".to_string(),
+                        payload,
+                    },
+                    Err(detail) => PetToPanel::JsonResponse {
+                        id,
+                        ok: false,
+                        detail,
+                        payload: json!({}),
+                    },
+                }
+            }
             PanelCommand::ListWindows => {
                 let windows = enumerate_visible_windows();
                 PetToPanel::JsonResponse {
@@ -5306,6 +5388,30 @@ fn tts_reference_path(config_dir: Option<&Path>, path: &str) -> String {
     config_dir
         .map(|root| root.join(raw).display().to_string())
         .unwrap_or_else(|| raw.to_owned())
+}
+
+fn sanitize_voice_pack_install_error(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("sha-256") || lower.contains("sha256") {
+        "语音包完整性校验失败，已自动丢弃下载文件。".to_string()
+    } else if lower.contains("too large") || lower.contains("size limit") {
+        "语音包体积超出安全上限，已中止安装。".to_string()
+    } else if lower.contains("already exists") {
+        "内置离线语音包已存在，请刷新列表查看。".to_string()
+    } else if lower.contains("dns")
+        || lower.contains("connect")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("http")
+        || lower.contains("tls")
+        || lower.contains("status")
+        || lower.contains("request")
+        || lower.contains("hyper")
+    {
+        "下载离线语音包失败，请检查网络连接后重试。".to_string()
+    } else {
+        "离线语音包安装失败，请检查网络、磁盘空间与目录权限后重试。".to_string()
+    }
 }
 
 fn build_tts_router(cfg: &ConfigV2, config_dir: Option<&Path>) -> TtsRouter {
@@ -7026,6 +7132,128 @@ mod tests {
             "sk-sleep-secret"
         );
         assert_eq!(after.memory.embedding.api_key, "sk-embed-secret");
+
+        rt.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn install_voice_pack_guards_privilege_concurrency_already_installed_and_hot_reloads() {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("meapet_core_voice_pack_{ts}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg_path = dir.join("config.json");
+        let cfg = ConfigV2::default();
+        cfg.save(&cfg_path).unwrap();
+
+        let opts = RuntimeOptions {
+            config_path: Some(cfg_path.clone()),
+            memory_db_path: None,
+            enable_audio_output: false,
+            ..RuntimeOptions::headless_in_memory()
+        };
+        let rt = AppRuntime::start(opts).await.expect("start runtime");
+        let before_cfg = rt.config_snapshot();
+
+        // 1. Unknown preset rejected cleanly
+        let err = rt.install_voice_pack("unknown_pack").await.unwrap_err();
+        assert!(err.contains("暂不支持"));
+
+        // 2. Unverified IPC request rejected even if handler is reached directly
+        let handle = tokio::runtime::Handle::current();
+        let rt_unverified = Arc::clone(&rt);
+        let resp = tokio::task::spawn_blocking(move || {
+            rt_unverified.handle_ipc_request(
+                meapet_protocol::PanelToPet {
+                    verified_panel: false,
+                    id: 11,
+                    sent_unix_nanos: 0,
+                    command: PanelCommand::InstallVoicePack {
+                        preset: "aishell3_onnx".to_string(),
+                    },
+                },
+                &handle,
+                PetSnapshot::default,
+            )
+        })
+        .await
+        .unwrap();
+        assert!(matches!(resp, PetToPanel::JsonResponse { ok: false, .. }));
+
+        // 3. Concurrency guard rejects re-entrant install
+        rt.voice_pack_installing.store(true, Ordering::Release);
+        let busy_err = rt.install_voice_pack("aishell3_onnx").await.unwrap_err();
+        assert!(busy_err.contains("正在安装"));
+        rt.voice_pack_installing.store(false, Ordering::Release);
+
+        // 4. Incomplete existing directory fails closed without deleting files
+        let pack_dir = dir
+            .join("addons")
+            .join(format!("onnx-{}", meapet_addons::voice::ONNX_SHA));
+        std::fs::create_dir_all(&pack_dir).unwrap();
+        std::fs::write(pack_dir.join("tokens.txt"), b"a 1\n").unwrap();
+        let incomplete_err = rt.install_voice_pack("aishell3_onnx").await.unwrap_err();
+        assert!(incomplete_err.contains("不完整"));
+        assert!(pack_dir.join("tokens.txt").is_file());
+
+        // 5. Complete existing pack returns already_installed=true + refreshed packs without modifying config
+        std::fs::write(pack_dir.join("model.onnx"), b"onnx-fixture").unwrap();
+        let handle2 = tokio::runtime::Handle::current();
+        let rt_verified = Arc::clone(&rt);
+        let resp2 = tokio::task::spawn_blocking(move || {
+            rt_verified.handle_ipc_request(
+                meapet_protocol::PanelToPet {
+                    verified_panel: true,
+                    id: 12,
+                    sent_unix_nanos: 0,
+                    command: PanelCommand::InstallVoicePack {
+                        preset: "aishell3_onnx".to_string(),
+                    },
+                },
+                &handle2,
+                PetSnapshot::default,
+            )
+        })
+        .await
+        .unwrap();
+        match resp2 {
+            PetToPanel::JsonResponse {
+                ok: true, payload, ..
+            } => {
+                assert_eq!(payload["already_installed"], json!(true));
+                let packs = payload["packs"].as_array().expect("packs array");
+                assert!(packs.iter().any(|p| {
+                    p["kind"] == "sherpa_onnx"
+                        && p["ready"] == true
+                        && p["name"] == format!("onnx-{}", meapet_addons::voice::ONNX_SHA)
+                }));
+            }
+            other => panic!("expected ok JsonResponse, got {other:?}"),
+        }
+        assert_eq!(rt.config_snapshot().tts, before_cfg.tts);
+
+        // 6. Sanitizer never leaks raw URLs or local paths
+        let sanitized = sanitize_voice_pack_install_error(
+            r"error sending request for url (https://github.com/secret/token=abc): C:\Users\me\path",
+        );
+        assert!(!sanitized.contains("https://"));
+        assert!(!sanitized.contains("C:\\"));
+        assert!(!sanitized.contains("token"));
+
+        // 7. Selecting the voice pack directory via reload_config updates config & hot-reloads TTS
+        let mut next = rt.config_snapshot();
+        next.tts.enabled = true;
+        next.tts.engine = "sherpa_onnx".to_string();
+        next.tts.onnx_model_dir = pack_dir.display().to_string();
+        rt.reload_config(next).await.expect("reload tts config");
+        let after = rt.config_snapshot();
+        assert!(after.tts.enabled);
+        assert_eq!(after.tts.engine, "sherpa_onnx");
+        assert_eq!(after.tts.onnx_model_dir, pack_dir.display().to_string());
+        assert!(rt.capabilities.read().unwrap().tts_enabled);
 
         rt.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);

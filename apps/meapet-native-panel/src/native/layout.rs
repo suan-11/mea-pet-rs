@@ -1822,6 +1822,7 @@ mod tests {
                         {
                             "kind": "sherpa_onnx",
                             "name": "mea-zh-vits",
+                            "path": "C:\\packs\\mea-zh-vits",
                             "ready": true,
                             "files_found": ["model.onnx", "tokens.txt", "lexicon.txt"],
                             "missing_files": []
@@ -1829,6 +1830,7 @@ mod tests {
                         {
                             "kind": "gpt_sovits",
                             "name": "mea-gsv-custom",
+                            "path": "C:\\packs\\mea-gsv-custom",
                             "ready": false,
                             "files_found": ["ref.wav"],
                             "missing_files": ["gpt.ckpt", "sovits.pth"]
@@ -1936,6 +1938,8 @@ mod tests {
                     "audio.mic_pick",
                     "audio.scan_mics",
                     "audio.scan_packs",
+                    "audio.install_onnx",
+                    "audio.use_pack:0",
                 ],
             ),
             (

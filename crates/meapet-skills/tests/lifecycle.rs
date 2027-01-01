@@ -645,11 +645,46 @@ fn practical_skill_templates_pass_independent_oracles_in_isolated_worker() {
             "ERROR failed\nWARN retry",
         ),
         (
+            "tally-log-levels",
+            "log_levels",
+            include_str!("../../../examples/skills/tally-log-levels.json"),
+            "2027 INFO boot\n2027 WARN retry\n2027 ERROR db\n2027 ERROR cache\nMY_ERROR=1",
+            "ERROR: 2\nINFO: 1\nWARN: 1",
+        ),
+        (
             "extract-markdown-todos",
             "markdown_todos",
             include_str!("../../../examples/skills/extract-markdown-todos.json"),
             "- [x] done\n- [ ] write docs\n  * [ ] verify dpi \n- [ ] write docs",
             "write docs\nverify dpi",
+        ),
+        (
+            "extract-markdown-headings",
+            "markdown_headings",
+            include_str!("../../../examples/skills/extract-markdown-headings.json"),
+            "# 总览\n普通文本\n  ## 第二章  \n#no-space\n## 第二章",
+            "# 总览\n## 第二章",
+        ),
+        (
+            "extract-urls",
+            "extract_urls",
+            include_str!("../../../examples/skills/extract-urls.json"),
+            "文档：[指南](https://example.invalid/guide?lang=zh)\n本机：http://127.0.0.1:8765/mcp\n重复：https://example.invalid/guide?lang=zh",
+            "https://example.invalid/guide?lang=zh\nhttp://127.0.0.1:8765/mcp",
+        ),
+        (
+            "extract-kv-config",
+            "key_value_pairs",
+            include_str!("../../../examples/skills/extract-kv-config.json"),
+            "# comment\n  APP_PORT=8080 \n; skip\nlog.level = info\nAPP_PORT=8080",
+            "APP_PORT=8080\nlog.level = info",
+        ),
+        (
+            "compact-blank-lines",
+            "compact_lines",
+            include_str!("../../../examples/skills/compact-blank-lines.json"),
+            "\n  first \t\n   \n\tsecond\nfirst  ",
+            "first\nsecond\nfirst",
         ),
         (
             "tally-tags",
@@ -672,4 +707,31 @@ fn practical_skill_templates_pass_independent_oracles_in_isolated_worker() {
         assert_eq!(reused["verified"], true, "{id} reuse: {reused}");
         decide(&host, &reused, "once").unwrap();
     }
+
+    // Verify unambiguous host recognition for all new practical contracts without colliding
+    use meapet_skills::Contract;
+    assert_eq!(
+        Contract::recognize("请做日志级别统计"),
+        Some(Contract::LogLevels)
+    );
+    assert_eq!(
+        Contract::recognize("帮我提取标题大纲"),
+        Some(Contract::MarkdownHeadings)
+    );
+    assert_eq!(
+        Contract::recognize("从笔记中提取链接"),
+        Some(Contract::ExtractUrls)
+    );
+    assert_eq!(
+        Contract::recognize("做一下配置项提取"),
+        Some(Contract::KeyValuePairs)
+    );
+    assert_eq!(
+        Contract::recognize("帮我清理空行"),
+        Some(Contract::CompactLines)
+    );
+    // Compound & negated queries must still return None
+    assert_eq!(Contract::recognize("提取链接并清理空行"), None);
+    assert_eq!(Contract::recognize("不要清理空行"), None);
+    assert_eq!(Contract::recognize("别做日志级别统计"), None);
 }

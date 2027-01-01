@@ -12,7 +12,12 @@ $files = [ordered]@{
     'examples\skills\double-rhai.json'    = 'examples\skills\double-rhai.json'
     'examples\skills\git-module-checklist.json' = 'examples\skills\git-module-checklist.json'
     'examples\skills\extract-error-lines.json'  = 'examples\skills\extract-error-lines.json'
+    'examples\skills\tally-log-levels.json'     = 'examples\skills\tally-log-levels.json'
     'examples\skills\extract-markdown-todos.json' = 'examples\skills\extract-markdown-todos.json'
+    'examples\skills\extract-markdown-headings.json' = 'examples\skills\extract-markdown-headings.json'
+    'examples\skills\extract-urls.json'         = 'examples\skills\extract-urls.json'
+    'examples\skills\extract-kv-config.json'    = 'examples\skills\extract-kv-config.json'
+    'examples\skills\compact-blank-lines.json'  = 'examples\skills\compact-blank-lines.json'
     'examples\skills\tally-tags.json'     = 'examples\skills\tally-tags.json'
     'docs\mcp-loopback-guide.zh-CN.md'    = 'mcp-loopback-guide.zh-CN.md'
 }
